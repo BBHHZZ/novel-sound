@@ -92,7 +92,8 @@ void main() {
                   'title': '第1章 入室者',
                   'order': '1',
                   'volume_name': '作品正文卷',
-                  'version': 'f9b836da08911fb1427fd8d317c86393_1_ce2c7e9293bc5aa',
+                  'version':
+                      'f9b836da08911fb1427fd8d317c86393_1_ce2c7e9293bc5aa',
                   'chapter_word_number': 2181,
                 },
             ],
@@ -107,10 +108,7 @@ void main() {
     final rows = await api.chapterInfosBatch(const ['7535560160094194750']);
 
     expect(requests.single.url.path, '/api/v1/chapters/infos');
-    expect(
-      requests.single.url.queryParameters['ids'],
-      '7535560160094194750',
-    );
+    expect(requests.single.url.queryParameters['ids'], '7535560160094194750');
     expect(rows.single['volume_name'], '作品正文卷');
     expect(rows.single['chapter_word_number'], 2181);
   });
