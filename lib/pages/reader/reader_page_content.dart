@@ -99,7 +99,9 @@ extension _ReaderPageContent on _ReaderPageState {
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        final layout = _prepareLayout(constraints);
+        final layout = _nativeEpub
+            ? _prepareNativeEpubLayout(constraints)
+            : _prepareLayout(constraints);
         // A global custom palette can replace the layout's display preset.
         // The saved e-ink choice must still suppress ripple and allow swipes.
         final suppressRipple =

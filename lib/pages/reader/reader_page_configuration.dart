@@ -341,6 +341,9 @@ extension _ReaderPageConfiguration on _ReaderPageState {
           bookId: widget.bookId,
           onChanged: () => unawaited(_reloadReaderContentSettings()),
           onReplacement: () => unawaited(_showTextReplacement()),
+          onEpubLayoutChanged: _nativeEpub
+              ? () => unawaited(_reloadEpubLayoutSettings())
+              : null,
           epub: _isEpub,
         );
       case ReaderBottomTool.floating:
@@ -381,12 +384,15 @@ extension _ReaderPageConfiguration on _ReaderPageState {
     ),
   );
 
+  Future<void> _reloadEpubLayoutSettings() async {
+    final features = await ReaderEpubLayoutPreferences.load(widget.bookId);
+    if (!mounted) return;
+    _setState(() => _epubFeatures = features);
+  }
+
   Future<void> _reloadReaderContentSettings() async {
-    if (_nativeEpub) {
-      final features = await ReaderEpubLayoutPreferences.load(widget.bookId);
-      if (!mounted) return;
-      _setState(() => _epubFeatures = features);
-    }
+    if (_nativeEpub) await _reloadEpubLayoutSettings();
+    if (!mounted) return;
     await _onReplacementChanged();
   }
 
