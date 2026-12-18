@@ -241,7 +241,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Open Appearance category on mobile layout or view directly if expanded.
-    final appearanceTile = find.text('外觀設定');
+    final appearanceTile = find.text('外觀與顯示');
     if (appearanceTile.evaluate().isNotEmpty) {
       await tester.tap(appearanceTile.first);
       await tester.pumpAndSettle();
