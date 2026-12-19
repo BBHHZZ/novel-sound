@@ -282,7 +282,7 @@ void main() {
           AppUiHost(store: store, home: const SettingsPage()),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('settings-entry-外观设置')));
+        await tester.tap(find.byKey(const ValueKey('settings-entry-外观与显示')));
         await tester.pumpAndSettle();
         final row = find.byKey(const ValueKey('settings-shelf-header-style'));
         expect(row, findsOneWidget);
@@ -315,10 +315,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(
-          find.byKey(const ValueKey('settings-entry-外观设置')),
+          find.byKey(const ValueKey('settings-entry-外观与显示')),
           findsOneWidget,
         );
-        await tester.tap(find.byKey(const ValueKey('settings-entry-外观设置')));
+        await tester.tap(find.byKey(const ValueKey('settings-entry-外观与显示')));
         await tester.pumpAndSettle();
         expect(find.text('轻频道三行'), findsOneWidget);
       },
@@ -336,7 +336,7 @@ void main() {
         AppUiHost(store: store, home: const SettingsPage()),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('settings-entry-外观设置')));
+      await tester.tap(find.byKey(const ValueKey('settings-entry-外观与显示')));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('settings-shelf-header-style')),
@@ -357,7 +357,7 @@ void main() {
           AppUiHost(store: store, home: const SettingsPage()),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('settings-entry-外观设置')));
+        await tester.tap(find.byKey(const ValueKey('settings-entry-外观与显示')));
         await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const ValueKey('settings-shelf-header-style')),
