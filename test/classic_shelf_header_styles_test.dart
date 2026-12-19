@@ -184,6 +184,67 @@ void main() {
     });
 
     testWidgets(
+      'style A hides today reading time in row and filter panel, B and C keep it',
+      (tester) async {
+        await tester.runAsync(
+          () => LibraryStore.instance.accumulateReadTime('book-1', 'book', 600),
+        );
+        await _pumpLibrary(tester);
+
+        // A: no today text inline, even with reading minutes available.
+        expect(find.textContaining('今日'), findsNothing);
+        await tester.tap(find.byKey(const Key('classic-shelf-filter-toggle')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('classic-shelf-filter-panel')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('今日'), findsNothing);
+
+        // Active filters used to move A's today text into the filter card.
+        await tester.runAsync(
+          () => ShelfViewStore.instance.setFilter(ShelfReadingFilter.unread),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('classic-shelf-active-filters')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('今日'), findsNothing);
+        await tester.runAsync(
+          () => ShelfViewStore.instance.setFilter(ShelfReadingFilter.all),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('classic-shelf-filter-toggle')));
+        await tester.pumpAndSettle();
+
+        // B keeps its short inline label and the filter-card text.
+        await ClassicShelfHeaderPreferences.instance.setStyle(
+          ClassicShelfHeaderStyle.channel,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('今日 10 分'), findsOneWidget);
+        expect(find.text('今日已读10分钟'), findsNothing);
+        await tester.tap(find.byKey(const Key('classic-shelf-filter-toggle')));
+        await tester.pumpAndSettle();
+        expect(find.text('今日已读10分钟'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('classic-shelf-filter-toggle')));
+        await tester.pumpAndSettle();
+
+        // C keeps the filter-card text and still has no inline label.
+        await ClassicShelfHeaderPreferences.instance.setStyle(
+          ClassicShelfHeaderStyle.pills,
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('今日'), findsNothing);
+        await tester.tap(find.byKey(const Key('classic-shelf-filter-toggle')));
+        await tester.pumpAndSettle();
+        expect(find.text('今日已读10分钟'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'filter panel selects kind and clears it without duplicate rows',
       (tester) async {
         await _pumpLibrary(tester);

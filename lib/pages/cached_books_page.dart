@@ -23,10 +23,10 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../models/media_item.dart';
 import '../models/text_replacement_rule.dart';
-import '../services/api_client.dart';
 import '../services/book_txt_export.dart';
 import '../services/book_epub_export.dart';
 import '../services/chapter_cache_store.dart';
+import '../services/chapter_download_source.dart';
 import '../services/chapter_text_formatter.dart';
 import '../services/library_store.dart';
 import '../services/book_updates.dart';
@@ -285,7 +285,7 @@ class _CachedBooksPageState extends State<CachedBooksPage> {
         );
         return res.paragraphs.join('\n');
       }
-      return ApiClient.instance.contentText(chapter.itemId);
+      return loadChapterForDownload(chapter);
     }
     return loadShuqiChapter(
       shuqiId,

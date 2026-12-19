@@ -4,12 +4,43 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/media_item.dart';
+import 'app_log.dart';
 import 'chapter_cache_store.dart';
 import 'chapter_illustration_download.dart';
 import 'chapter_text_formatter.dart';
 import 'wic_heif_decoder.dart';
 
 typedef _ChapterPrefetch = ({ChapterContent? content, Object? error});
+
+/// The real failure, in one short line fit for the download report.
+///
+/// The old batch reported every failure as a network problem. Keep the actual
+/// cause instead: transport timeouts, the API's own message, an empty chapter,
+/// or at least the thrown type. URLs are stripped so an error that embeds a
+/// request cannot leak query parameters into a snackbar or the log.
+String _downloadFailureReason(Object error) {
+  if (error is TimeoutException) return '请求超时';
+  if (error is http.ClientException) return '网络请求失败';
+  if (error is StateError) {
+    final text = _oneLineFailure(error.message);
+    return text.isEmpty ? '下载失败（StateError）' : text;
+  }
+  if (error is FormatException) return '返回数据解析失败';
+  final text = _oneLineFailure(error.toString());
+  if (text.isEmpty || text.startsWith('Instance of ')) {
+    return '下载失败（${error.runtimeType}）';
+  }
+  return text;
+}
+
+String _oneLineFailure(String raw, {int limit = 160}) {
+  var text = raw
+      .replaceAll(RegExp(r'https?://\S+'), '<url>')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (text.length > limit) text = '${text.substring(0, limit)}…';
+  return text;
+}
 
 /// Progress of one chapter batch, in the shape both surfaces render: the
 /// reader's cache panel and the detail page's download action.
@@ -150,6 +181,7 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
         );
 
     http.Client? imageClient;
+    Chapter? activeChapter;
     value = snapshot(running: true);
     try {
       if (offline != null) _imageClient = imageClient = http.Client();
@@ -189,6 +221,7 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
       for (var index = 0; index < chapters.length; index++) {
         if (!_alive(job)) return;
         final chapter = chapters[index];
+        activeChapter = chapter;
         final ahead = await prefetched.removeAt(0);
         if (!_alive(job)) return;
 
@@ -315,15 +348,24 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
                   ? '缓存完成，可从书架的离线缓存入口继续阅读'
                   : '已保存 $completed/${chapters.length} 章，其中 $remaining 章插图未更新，联网后可重试'),
       );
-    } catch (_) {
+    } catch (error, stack) {
       if (!_alive(job)) return;
       // Fence already-started prefetches before reporting the ordered failure.
       // Their futures capture errors, so results no longer consumed are inert.
       ++_job;
+      final reason = _downloadFailureReason(error);
+      AppLog.e(
+        'chapter-download',
+        '整书缓存中断 book=${book.id} '
+            'chapter=${activeChapter?.itemId ?? '-'} '
+            'completed=$completed/${chapters.length} '
+            'type=${error.runtimeType} reason=${_oneLineFailure(error.toString())}',
+        stack: stack,
+      );
       value = snapshot(
         message: retryMissing
-            ? '补下载未完成，检查网络后可重试'
-            : '缓存未完成，已保存 $completed/${chapters.length} 章。检查网络后可重试',
+            ? '补下载未完成，已保存 $completed/${chapters.length} 章。原因：$reason'
+            : '缓存未完成，已保存 $completed/${chapters.length} 章。原因：$reason',
       );
     } finally {
       imageClient?.close();

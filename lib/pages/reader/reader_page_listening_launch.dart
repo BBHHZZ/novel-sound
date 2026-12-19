@@ -26,7 +26,10 @@ extension _ReaderPageListeningLaunch on _ReaderPageState {
       if (block is! ChapterParagraph) continue;
       if (paragraphUnderlineId(paraIndex: block.paraIndex, blockIndex: i) ==
           textId) {
-        return offset;
+        // Starting at the chapter's first body paragraph keeps offset 0 so
+        // narration opens with the chapter title, like smart audio does.
+        if (offset == 0) return 0;
+        return offset + systemTtsTitlePrefixLength(_chapter.title, body);
       }
       offset += block.text.length + 1;
     }

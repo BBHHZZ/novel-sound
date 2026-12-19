@@ -9,6 +9,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fqapp/models/media_item.dart';
+import 'package:fqapp/models/shelf_view_state.dart';
 import 'package:fqapp/pages/library_page.dart';
 import 'package:fqapp/services/app_theme.dart';
 import 'package:fqapp/services/app_theme_style.dart';
@@ -319,6 +320,13 @@ void main() {
       testWidgets(
         'classic shelf header ${style.storageValue} ($appearance) renders',
         (tester) async {
+          await tester.runAsync(
+            () => LibraryStore.instance.accumulateReadTime(
+              'preview-0',
+              'book',
+              12 * 60,
+            ),
+          );
           await pumpShelf(
             tester,
             classic: true,
@@ -330,6 +338,11 @@ void main() {
             find.byKey(const Key('shelf-in-search-toggle')),
             findsOneWidget,
           );
+          if (style == ClassicShelfHeaderStyle.channel) {
+            expect(find.text('今日 12 分'), findsOneWidget);
+          } else {
+            expect(find.textContaining('今日'), findsNothing);
+          }
           expect(tester.takeException(), isNull);
           await _capture(
             tester,
@@ -338,5 +351,46 @@ void main() {
         },
       );
     }
+  }
+
+  for (final dark in [false, true]) {
+    final appearance = dark ? 'dark' : 'light';
+    testWidgets(
+      'classic shelf header minimal filter card ($appearance) omits today',
+      (tester) async {
+        await tester.runAsync(() async {
+          await LibraryStore.instance.accumulateReadTime(
+            'preview-0',
+            'book',
+            12 * 60,
+          );
+          // Active filters used to move A's today text from the row into the
+          // filter card; sorting by title also keeps the grid order stable.
+          await ShelfViewStore.instance.setSort(ShelfSort.title);
+        });
+        await pumpShelf(
+          tester,
+          classic: true,
+          dark: dark,
+          headerStyle: ClassicShelfHeaderStyle.minimal,
+        );
+        await tester.tap(find.byKey(const Key('classic-shelf-filter-toggle')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('classic-shelf-filter-panel')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('classic-shelf-active-filters')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('今日'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await _capture(
+          tester,
+          'classic-shelf-header-minimal-filter-$appearance',
+        );
+      },
+    );
   }
 }

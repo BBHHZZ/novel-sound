@@ -688,12 +688,12 @@ mixin _LibraryClassicHeader on _LibraryClassicChrome {
       };
 
   /// A · Two rows: top tabs + two icon actions; one compact toolbar row with
-  /// group, filters, today, in-shelf search and layout. Type chips live in
-  /// the collapsible inline filter card.
+  /// group, filters, in-shelf search and layout. Type chips live in the
+  /// collapsible inline filter card. A deliberately omits the today-reading
+  /// text both in the row and in the filter card.
   Widget _classicMinimalToolbar(HomePalette palette, int tab) {
     final search = _buildShelfSearchBar(tab);
     final panel = _classicFilterPanelOpen;
-    final showToday = _todayMinutes > 0 && _activeFilters == 0;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         ShelfTokens.screenPadding,
@@ -715,10 +715,6 @@ mixin _LibraryClassicHeader on _LibraryClassicChrome {
                         _classicHeaderGroupTrigger(palette, tab: tab),
                         const SizedBox(width: 6),
                         _classicFilterToggle(palette),
-                        if (showToday) ...[
-                          const SizedBox(width: 8),
-                          _classicTodayText(palette),
-                        ],
                       ],
                     ),
                   ),
@@ -737,11 +733,7 @@ mixin _LibraryClassicHeader on _LibraryClassicChrome {
               ],
             ),
           if (panel)
-            _classicFilterPanel(
-              palette,
-              showKinds: tab == 0,
-              showToday: _todayMinutes > 0 && !showToday,
-            ),
+            _classicFilterPanel(palette, showKinds: tab == 0, showToday: false),
           search,
         ],
       ),
