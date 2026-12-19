@@ -3,17 +3,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ "$(uname -s)" != Darwin ]]; then echo 'macOS with Xcode is required.' >&2; exit 1; fi
 version="$(sed -n 's/^version:[[:space:]]*//p' "$ROOT/pubspec.yaml" | tr -d '\r')"
-if [[ "$version" != '1.0.207+217' ]]; then
+if [[ "$version" != '1.0.207+218' ]]; then
   echo "No verified iOS archives for App version $version" >&2; exit 1
 fi
 core="$ROOT/prebuilt/core"
-# SHA256 pinned for core-v1.0.207+217 at 3036fa5878300ee498a3586c3e31d397c128475b; verified from novel-core Release metadata.
+# SHA256 pinned for core-v1.0.207+218 at 1844e1d5805c09df950fba3d115e86abc15072cb; verified from novel-core Release metadata.
 (
   cd "$core"
   shasum -a 256 -c <<'SUMS'
-f51c37ead1c05b9172a805fe96970d73c2fe16e5a97d8793460299b5abb9ac8c  fqapi_core-1.0.207+217-ios-arm64.a
-d6c7016c196aa729d000f5903ac9856f42a36d1436f12415924dc060d79c2f2e  fqapi_core-1.0.207+217-ios-sim-arm64.a
-c417f00ea5fb818584c3bc6b251e3b2af26d68ff568c39a746c5ccb84c3e0821  fqapi_core-1.0.207+217-ios-sim-x86_64.a
+f5641dcbdcc0c01571396a027b9152679cfccff31715ed6fd8ae8a3e1b6c4a9a  fqapi_core-1.0.207+218-ios-arm64.a
+18056a947e0189bf01a57e1dcd33c93df504beb597187be88dee51c56bf3c695  fqapi_core-1.0.207+218-ios-sim-arm64.a
+3a94b3233a0dcd82164335f7d21272f61ce8583a513b700c7ebf27789df7796d  fqapi_core-1.0.207+218-ios-sim-x86_64.a
 SUMS
 )
 device="$core/fqapi_core-$version-ios-arm64.a"
