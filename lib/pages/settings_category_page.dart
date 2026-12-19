@@ -66,6 +66,10 @@ class SettingsCategory {
   /// Optional live trailing value builder for settings home rows.
   final Widget Function(BuildContext context)? valueBuilder;
 
+  /// Optional banner rendered above the first subsection inside the category
+  /// page (e.g. an experimental-feature notice).
+  final WidgetBuilder? bannerBuilder;
+
   /// Additional search keywords matched against the category entry itself.
   final List<String> keywords;
 
@@ -82,6 +86,7 @@ class SettingsCategory {
     this.pageBuilder,
     this.value,
     this.valueBuilder,
+    this.bannerBuilder,
     this.keywords = const [],
   });
 
@@ -120,6 +125,10 @@ class SettingsItem {
   /// the standard icon/title/trailing fields are ignored.
   final Widget Function(BuildContext context)? rowBuilder;
 
+  /// Whether the row is interactive. Disabled rows render dimmed and ignore
+  /// taps without removing the underlying callback.
+  final bool enabled;
+
   /// Extra search terms (synonyms, sub-options, platform capabilities).
   final List<String> keywords;
 
@@ -131,6 +140,7 @@ class SettingsItem {
     this.trailingBuilder,
     this.onTap,
     this.rowBuilder,
+    this.enabled = true,
     this.keywords = const [],
   });
 }
@@ -168,6 +178,7 @@ class SettingsCategoryPage extends StatefulWidget {
   final List<SettingsCategorySection> Function(BuildContext context)?
   sectionsBuilder;
 
+  final WidgetBuilder? bannerBuilder;
   final String? code;
   final String? highlightedTitle;
 
@@ -178,6 +189,7 @@ class SettingsCategoryPage extends StatefulWidget {
     this.sections = const [],
     this.itemsBuilder,
     this.sectionsBuilder,
+    this.bannerBuilder,
     this.code,
     this.highlightedTitle,
   });
@@ -336,6 +348,10 @@ class _SettingsCategoryPageState extends State<SettingsCategoryPage> {
                   24 + safe.bottom,
                 ),
                 children: [
+                  if (widget.bannerBuilder != null) ...[
+                    widget.bannerBuilder!(context),
+                    const SizedBox(height: 12),
+                  ],
                   for (var s = 0; s < sections.length; s++) ...[
                     if (sections[s].title != null)
                       _buildSectionTitle(
@@ -391,6 +407,10 @@ class _SettingsCategoryPageState extends State<SettingsCategoryPage> {
           controller: _scroll,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           children: [
+            if (widget.bannerBuilder != null) ...[
+              widget.bannerBuilder!(context),
+              const SizedBox(height: 12),
+            ],
             for (var s = 0; s < sections.length; s++) ...[
               if (sections[s].title != null)
                 _buildSectionTitle(
@@ -429,6 +449,10 @@ class _SettingsCategoryPageState extends State<SettingsCategoryPage> {
               ),
             ),
             children: [
+              if (widget.bannerBuilder != null) ...[
+                widget.bannerBuilder!(context),
+                const SizedBox(height: 14),
+              ],
               for (var s = 0; s < sections.length; s++) ...[
                 if (sections[s].title != null)
                   _buildSectionTitle(
@@ -475,10 +499,19 @@ class _SettingsCategoryPageState extends State<SettingsCategoryPage> {
 
   Widget _buildRow(SettingsItem item, BuildContext context) {
     final rowBuilder = item.rowBuilder;
-    if (rowBuilder != null) return rowBuilder(context);
+    if (rowBuilder != null) {
+      final built = rowBuilder(context);
+      return item.enabled
+          ? built
+          : Semantics(
+              enabled: false,
+              child: IgnorePointer(child: Opacity(opacity: 0.45, child: built)),
+            );
+    }
     final trailing = item.trailingBuilder?.call(context) ?? item.trailing;
+    final Widget row;
     if (!isWindowsDesktop || AppStyleTokens.of(context).isClassic) {
-      return SettingsRow(
+      row = SettingsRow(
         icon: isWindowsDesktop
             ? classicSettingsIcon(item.title, item.icon)
             : settingsPresentationIcon(item.title, item.icon),
@@ -488,7 +521,7 @@ class _SettingsCategoryPageState extends State<SettingsCategoryPage> {
             ? null
             : item.subtitle,
         trailing: trailing,
-        onTap: item.onTap == null
+        onTap: !item.enabled || item.onTap == null
             ? null
             : () {
                 if (!isWindowsDesktop &&
@@ -498,13 +531,21 @@ class _SettingsCategoryPageState extends State<SettingsCategoryPage> {
                 item.onTap!(context, setState);
               },
       );
+    } else {
+      row = SettingsLinkRow(
+        icon: item.icon,
+        title: item.title,
+        subtitle: item.subtitle,
+        trailing: trailing,
+        onTap: !item.enabled || item.onTap == null
+            ? null
+            : () => item.onTap!(context, setState),
+      );
     }
-    return SettingsLinkRow(
-      icon: item.icon,
-      title: item.title,
-      subtitle: item.subtitle,
-      trailing: trailing,
-      onTap: item.onTap == null ? null : () => item.onTap!(context, setState),
+    if (item.enabled) return row;
+    return Semantics(
+      enabled: false,
+      child: IgnorePointer(child: Opacity(opacity: 0.45, child: row)),
     );
   }
 }
