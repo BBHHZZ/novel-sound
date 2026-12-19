@@ -966,6 +966,8 @@ void main() {
             );
           }
           var probes = 0;
+          String? openedBookId;
+          int? openedStartIndex;
           final observer = _PushObserver();
           final style = _style();
           await pumpReaderWidget(
@@ -980,6 +982,21 @@ void main() {
                   probes++;
                   return (online: false, metered: false);
                 },
+                debugRecentReaderBuilder:
+                    (
+                      _, {
+                      required bookId,
+                      required title,
+                      required startIndex,
+                      required chapters,
+                      required item,
+                    }) {
+                      openedBookId = bookId;
+                      openedStartIndex = startIndex;
+                      return const SizedBox(
+                        key: ValueKey('cached-resume-stub'),
+                      );
+                    },
               ),
             ),
           );
@@ -990,9 +1007,12 @@ void main() {
           );
           await pumpReaderAndSettle(tester);
           expect(observer.pushes, 1);
-          final reader = tester.widget<ReaderPage>(find.byType(ReaderPage));
-          expect(reader.startIndex, 1);
-          expect(reader.bookId, '123');
+          expect(
+            find.byKey(const ValueKey('cached-resume-stub')),
+            findsOneWidget,
+          );
+          expect(openedStartIndex, 1);
+          expect(openedBookId, '123');
           expect(find.byType(DetailPage, skipOffstage: false), findsNothing);
           expect(probes, 0);
           expect(tester.takeException(), isNull);
