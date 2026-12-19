@@ -764,7 +764,11 @@ extension _ReaderPageProgress on _ReaderPageState {
     final generation = ++_readerNavigationGeneration;
     if (_changingChapter) return;
     if (_index >= _chapters.length - 1) {
-      _showMessage('已是最后一章');
+      if (automatic) {
+        _showMessage('已是最后一章');
+      } else {
+        unawaited(_maybeOfferBookEndRecommendation());
+      }
       return;
     }
     // 同 [_prev]：主动翻到下一章也要退出跟随。
