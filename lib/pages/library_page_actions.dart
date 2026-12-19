@@ -792,6 +792,7 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
             cache: widget.cacheStore,
             readerStore: widget.readerStore,
             directoryLoader: widget.directoryLoader,
+            readerBuilder: widget.debugRecentReaderBuilder,
           )) {
         return;
       }
@@ -815,6 +816,7 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
           readerStore: widget.readerStore,
           directoryLoader: widget.directoryLoader,
           offlineOnly: offlineOnly,
+          readerBuilder: widget.debugRecentReaderBuilder,
         )) {
       return;
     }

@@ -165,6 +165,11 @@ class LibraryPage extends StatefulWidget {
   @visibleForTesting
   final ValueNotifier<int>? debugVisibleProjectionBuildCount;
 
+  /// Optional lightweight reader target for widget tests verifying shelf
+  /// cached-resume routing without mounting the full [ReaderPage] I/O stack.
+  @visibleForTesting
+  final RecentBookReaderBuilder? debugRecentReaderBuilder;
+
   const LibraryPage({
     super.key,
     this.onBrowse,
@@ -178,6 +183,7 @@ class LibraryPage extends StatefulWidget {
     this.updateCheckInterval = const Duration(minutes: 10),
     this.shellIndex = 2,
     this.debugVisibleProjectionBuildCount,
+    this.debugRecentReaderBuilder,
   });
 
   @override
