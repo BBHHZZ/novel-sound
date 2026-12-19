@@ -103,6 +103,7 @@ mixin _ReaderPageFields on State<ReaderPage> {
   ReaderEpubPosition? _epubPosition;
   String? _epubPositionChapterId;
   ReaderChapterLayout? _epubProjectionLayout;
+  String _epubWindowShape = '';
   Future<_ReaderEpubPreparedWindow>? _epubWindowFuture;
   _ReaderEpubPreparedWindow? _epubPreparedWindow;
   final _epubPreparedChapters = <int, _ReaderEpubPreparedChapter>{};

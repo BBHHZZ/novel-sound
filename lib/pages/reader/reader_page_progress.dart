@@ -3,23 +3,43 @@ part of '../reader_page.dart';
 /// Paging layout, scroll/progress persistence, chapter turns and e-ink refresh
 /// bookkeeping.
 extension _ReaderPageProgress on _ReaderPageState {
+  ReaderLayoutSpec _readerLayoutSpec(BoxConstraints constraints) =>
+      ReaderLayoutSpec(
+        viewport: constraints.biggest,
+        textScaler: MediaQuery.textScalerOf(context),
+        preferences: _displayPreferences.copyWith(
+          pageMode: _effectivePageMode,
+          style: _displayPreferences.style.update({
+            'titleFontFamily': _titleFontFamily,
+            '_removeSameTitle': ReaderStyleStore.instance
+                .book(widget.bookId)
+                .flag('removeSameTitle', true),
+          }),
+        ),
+        fontFamily: _displayPreferences.builtinSerifFont
+            ? 'Home Serif'
+            : _fontFamily ?? Theme.of(context).textTheme.bodyLarge?.fontFamily,
+      );
+
+  /// Native EPUB uses the existing layout only as a source/display mapping.
+  /// Visual typography is applied live by the WebView runtime, so changing
+  /// font size, fonts, spacing, colors or theme must not measure the chapter
+  /// again or rebuild its projection.
+  ReaderChapterLayout _prepareNativeEpubLayout(BoxConstraints constraints) {
+    final existing = _chapterLayout;
+    if (existing != null &&
+        _layoutIdeasRevision == _ideasRevision &&
+        _layoutUnderlineRevision == _underlineRevision &&
+        _layoutBubblesVisible == _preferences.showParagraphBubbles &&
+        _layoutSceneRevision == _readerSceneRevision &&
+        _layoutDisplayRevision == _aiRevision) {
+      return existing;
+    }
+    return _prepareLayout(constraints);
+  }
+
   ReaderChapterLayout _prepareLayout(BoxConstraints constraints) {
-    final spec = ReaderLayoutSpec(
-      viewport: constraints.biggest,
-      textScaler: MediaQuery.textScalerOf(context),
-      preferences: _displayPreferences.copyWith(
-        pageMode: _effectivePageMode,
-        style: _displayPreferences.style.update({
-          'titleFontFamily': _titleFontFamily,
-          '_removeSameTitle': ReaderStyleStore.instance
-              .book(widget.bookId)
-              .flag('removeSameTitle', true),
-        }),
-      ),
-      fontFamily: _displayPreferences.builtinSerifFont
-          ? 'Home Serif'
-          : _fontFamily ?? Theme.of(context).textTheme.bodyLarge?.fontFamily,
-    );
+    final spec = _readerLayoutSpec(constraints);
     if (_chapterLayout?.spec == spec &&
         _layoutMode == _effectivePageMode &&
         _layoutIdeasRevision == _ideasRevision &&
