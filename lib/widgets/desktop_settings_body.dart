@@ -116,6 +116,7 @@ class _DesktopSettingsBodyState extends State<DesktopSettingsBody> {
                             sections: category.sections,
                             itemsBuilder: category.itemsBuilder,
                             sectionsBuilder: category.sectionsBuilder,
+                            bannerBuilder: category.bannerBuilder,
                             highlightedTitle: _highlightedTitle,
                           ),
                     ),

@@ -67,6 +67,12 @@ import 'reader_preferences_page.dart';
 import 'ai_reading/settings/ai_settings_page.dart';
 
 /// Application settings share one category inventory across both layouts.
+/// One-switch gate for the "书源与扩展" entries (书源插件 / Legado 书源 / 核心库).
+///
+/// Flip to `true` to restore all three entries and remove the experimental
+/// banner without touching any underlying feature code or stored user data.
+const bool kExtensionsEntriesEnabled = false;
+
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -554,6 +560,9 @@ class _SettingsPageState extends State<SettingsPage> {
         subtitle: '书源插件、Legado 书源与核心库',
         group: SettingsCategoryGroup.dataAndExtensions,
         keywords: const ['书源插件', 'Legado 书源', '核心库', 'ZIP', 'JSON', '扩展'],
+        bannerBuilder: kExtensionsEntriesEnabled
+            ? null
+            : _buildExtensionsExperimentalBanner,
         sections: [
           SettingsCategorySection(
             title: '书源管理',
@@ -563,6 +572,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: '书源插件',
                 subtitle: '导入、启用或卸载本地 ZIP 书源插件',
                 keywords: const ['ZIP', '插件', 'WASM', '扩展'],
+                enabled: kExtensionsEntriesEnabled,
                 onTap: (context, _) => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const PluginManagerPage()),
@@ -573,6 +583,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: 'Legado 书源',
                 subtitle: '导入社区 Legado JSON 书源、管理分组与批量校验',
                 keywords: const ['JSON', '社区书源', '导入书源', '校验'],
+                enabled: kExtensionsEntriesEnabled,
                 onTap: (context, _) => Navigator.push(
                   context,
                   MaterialPageRoute(
@@ -590,6 +601,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: '核心库',
                 subtitle: isIOSPlatform ? '查看内置核心，iOS 不支持导入' : '查看、导入或恢复本机核心库',
                 keywords: const ['核心', '动态库', 'Rust', 'so', 'dll'],
+                enabled: kExtensionsEntriesEnabled,
                 onTap: (context, _) => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const CoreLibraryPage()),
@@ -715,11 +727,67 @@ class _SettingsPageState extends State<SettingsPage> {
               sections: category.sections,
               itemsBuilder: category.itemsBuilder,
               sectionsBuilder: category.sectionsBuilder,
+              bannerBuilder: category.bannerBuilder,
               highlightedTitle: itemTitle,
             ),
       ),
     );
     if (mounted && _search.text.isNotEmpty) _clearSearch();
+  }
+
+  Widget _buildExtensionsExperimentalBanner(BuildContext context) {
+    final palette = HomePalette.of(context);
+    final accent = palette.accentText;
+    return Container(
+      key: const ValueKey('extensions-experimental-banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: palette.dark ? 0.14 : 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: accent.withValues(alpha: palette.dark ? 0.36 : 0.24),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(
+              CupertinoIcons.info_circle_fill,
+              size: 18,
+              color: palette.accentText,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '实验功能',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.3,
+                    fontWeight: FontWeight.w600,
+                    color: palette.ink,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '书源插件、Legado 书源与核心库仍在稳定中，暂未开放。已导入数据已保留，后续开放后可继续使用。',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: palette.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // ── 外观 ──────────────────────────────────────────────────────────────
