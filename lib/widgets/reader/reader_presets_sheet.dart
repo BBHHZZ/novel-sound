@@ -1,4 +1,3 @@
-import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -123,11 +122,12 @@ class _ReaderPresetsState extends State<_ReaderPresets> {
           label: '排版 JSON',
           extensions: ['json'],
           mimeTypes: ['application/json'],
+          uniformTypeIdentifiers: ['public.json', 'public.plain-text'],
         ),
       ],
     );
     if (file != null) {
-      await store.importJson(await File(file.path).readAsString());
+      await store.importJson(await file.readAsString());
     }
   }
 
