@@ -169,10 +169,7 @@ class PluginHostFfi {
           'libfq_plugin_host.so',
         ];
       case 'windows':
-        return [
-          '${exeDir.path}/fq_plugin_host.dll',
-          'fq_plugin_host.dll',
-        ];
+        return ['${exeDir.path}/fq_plugin_host.dll', 'fq_plugin_host.dll'];
       case 'android':
         return const ['libfq_plugin_host.so'];
       default:

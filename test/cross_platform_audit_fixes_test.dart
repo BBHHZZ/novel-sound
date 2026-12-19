@@ -55,10 +55,12 @@ void main() {
 
       final winCandidates = PluginHostFfi.libraryCandidates(
         operatingSystem: 'windows',
-        resolvedExecutable: r'C:\Program Files\fqapp\fqapp.exe',
+        resolvedExecutable: 'C:/Program Files/fqapp/fqapp.exe',
       );
-      expect(winCandidates.first.replaceAll(r'\', '/'),
-          'C:/Program Files/fqapp/fq_plugin_host.dll');
+      expect(
+        winCandidates.first.replaceAll(r'\', '/'),
+        'C:/Program Files/fqapp/fq_plugin_host.dll',
+      );
       expect(winCandidates.last, 'fq_plugin_host.dll');
 
       final androidCandidates = PluginHostFfi.libraryCandidates(
