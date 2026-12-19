@@ -1316,8 +1316,8 @@ class DesktopPlatform with WindowListener {
       );
       return;
     }
-    if (isIOSPlatform) {
-      // iOS 只有一个进程级亮屏开关,reader/player 两份投票已经在 _setAwake
+    if (isIOSPlatform || isMacOSDesktop) {
+      // iOS / macOS 只有一个进程级亮屏开关,reader/player 两份投票已经在 _setAwake
       // 里合成为一个值:某一方撤回自己的票,不能让另一方的常亮跟着一起没。
       if (_readerAwake || _playerAwake) {
         await WakelockPlus.enable();
@@ -1354,11 +1354,6 @@ class DesktopPlatform with WindowListener {
       }
       return;
     }
-    final call = DynamicLibrary.open('kernel32.dll')
-        .lookupFunction<Uint32 Function(Uint32), int Function(int)>(
-          'SetThreadExecutionState',
-        );
-    call(0x80000000 | (_readerAwake || _playerAwake ? 3 : 0));
   }
 
   String _safeName(String name) =>
