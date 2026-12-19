@@ -50,7 +50,9 @@ extension _ReaderPageIdeas on _ReaderPageState {
       // for the network behind its back.
       return;
     }
-    if (!await _commentsAllowedByServer()) return;
+    // Only the production path asks the server for the switch; an injected
+    // loader is authoritative and must not pay an extra round trip.
+    if (loader == null && !await _commentsAllowedByServer()) return;
     if (!mounted || generation != _loadGeneration) return;
     try {
       final ideas = await (loader ?? _defaultIdeas)(chapter.itemId);
