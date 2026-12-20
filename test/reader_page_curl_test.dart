@@ -520,6 +520,9 @@ void main() {
         ),
       );
       final finder = find.byType(ReaderPageRipple);
+      // The turn overlay mounts through an OverlayPortal shown in a
+      // post-frame callback; give it one extra frame to appear.
+      await tester.pump();
       var previous = tester.state(finder);
       for (final next in [
         ReaderPageTurnStyle.softWipe,
@@ -582,6 +585,9 @@ void main() {
         ),
       ),
     );
+    // The turn overlay mounts through an OverlayPortal shown in a
+    // post-frame callback; give it one extra frame to appear.
+    await tester.pump();
     expect(find.byType(ReaderPageRipple), findsOneWidget);
 
     update(() => style = ReaderPageTurnStyle.none);
