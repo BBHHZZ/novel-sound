@@ -242,6 +242,7 @@ extension _ReaderPageContent on _ReaderPageState {
                                 },
                                 chapterTurn: _chapterTurnRequest,
                                 onChapterTurnCompleted: _onChapterTurnCompleted,
+                                fullPageTurnController: _fullPageTurnController,
                                 imageProviderFactory:
                                     widget.imageProviderFactory,
                                 onParagraphLongPress: (block, position) =>

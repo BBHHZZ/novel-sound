@@ -147,23 +147,32 @@ extension _ReaderPageConfiguration on _ReaderPageState {
     return true;
   }
 
-  Widget _configuredTips({required bool header, Widget? player}) =>
-      ReaderConfigurableTips(
-        style: _preferences.style,
-        header: header,
-        preset: _effectivePreset,
-        status: _deviceStatus,
-        bookTitle: widget.title,
-        chapterTitle: _displayChapterTitle,
-        progress: _chapterProgress(),
-        chapterIndex: _index,
-        chapterCount: _chapters.length,
-        pageIndex: _pageIndex,
-        pageCount: _readerPageCount,
-        playerControl: player,
-        onBack: () => Navigator.of(context).pop(),
-        showProgress: !_controlsVisible,
-      );
+  Widget _configuredTips({
+    required bool header,
+    Widget? player,
+    String? chapterTitle,
+    int? chapterIndex,
+    int? chapterCount,
+    int? pageIndex,
+    int? pageCount,
+    double? progress,
+    bool interactive = true,
+  }) => ReaderConfigurableTips(
+    style: _preferences.style,
+    header: header,
+    preset: _effectivePreset,
+    status: _deviceStatus,
+    bookTitle: widget.title,
+    chapterTitle: chapterTitle ?? _displayChapterTitle,
+    progress: progress ?? _chapterProgress(),
+    chapterIndex: chapterIndex ?? _index,
+    chapterCount: chapterCount ?? _chapters.length,
+    pageIndex: pageIndex ?? _pageIndex,
+    pageCount: pageCount ?? _readerPageCount,
+    playerControl: player,
+    onBack: interactive ? () => Navigator.of(context).pop() : null,
+    showProgress: !_controlsVisible,
+  );
 
   Widget _readerPageProgressControl(ReaderThemePreset preset) {
     final count = _readerPageCount ?? 1;

@@ -513,6 +513,14 @@ extension _ReaderPageProgress on _ReaderPageState {
           _bookmarkedPagesFor(layout).contains(_pageIndex),
       bookmarkColor: _effectivePreset.selectionAccentColor,
       rippleOriginY: _pagedKey.currentState?.rippleOriginY ?? 0.5,
+      chrome: ReaderPageChromeSnapshot(
+        chapterTitle: _displayChapterTitle,
+        chapterIndex: _index,
+        chapterCount: _chapters.length,
+        pageIndex: _pageIndex,
+        pageCount: _readerPageCount,
+        progress: _chapterProgress(),
+      ),
       queuedDirections: _preferences.pageTurnStyle.usesPageShader
           ? _pagedKey.currentState?.pendingTurnDirections ?? <int>[]
           : <int>[],
@@ -654,6 +662,26 @@ extension _ReaderPageProgress on _ReaderPageState {
       'time': DateTime.now().millisecondsSinceEpoch,
     };
     await _history.save(entry, createHistory: createHistory);
+  }
+
+  double _pagedProgressFor(
+    ReaderChapterLayout layout,
+    int pageIndex, {
+    int? chapterIndex,
+  }) {
+    if (_chapters.isEmpty) return 0;
+    if (chapterIndex == null &&
+        identical(layout, _chapterLayout) &&
+        pageIndex == _pageIndex) {
+      return _chapterProgress();
+    }
+    final offset = layout.pages.isEmpty
+        ? 0
+        : layout.pages[pageIndex.clamp(0, layout.pages.length - 1)].start;
+    final fraction = layout.sourceTextLength > 0
+        ? layout.sourceOffsetForDisplay(offset) / layout.sourceTextLength
+        : 0.0;
+    return ((chapterIndex ?? _index) + fraction) / _chapters.length;
   }
 
   double _chapterProgress({double? position, double? maxScroll, int? index}) {
