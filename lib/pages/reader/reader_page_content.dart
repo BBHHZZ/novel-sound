@@ -104,11 +104,11 @@ extension _ReaderPageContent on _ReaderPageState {
             : _prepareLayout(constraints);
         // A global custom palette can replace the layout's display preset.
         // The saved e-ink choice must still suppress ripple and allow swipes.
+        // 系统的无障碍/关闭动画/减弱动态效果不再降级翻页动效。
         final suppressRipple =
             _preferences.pageTurnStyle.usesPageShader &&
             (_preferences.themePreset == ReaderThemePreset.eink ||
-                preset.isEink ||
-                _reduceReaderMotion);
+                preset.isEink);
         if (_nativeEpub) {
           return _withEpubLayoutNotice(
             _buildEpubContent(layout, preset, windowPadding),

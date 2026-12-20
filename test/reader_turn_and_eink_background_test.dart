@@ -8,6 +8,8 @@ import 'package:fqapp/services/reader_style_store.dart';
 import 'package:fqapp/widgets/reader/reader_appearance_sheet.dart';
 import 'package:fqapp/widgets/reader/reader_floating_rail.dart';
 import 'package:fqapp/widgets/reader/reader_page_curl.dart';
+import 'package:fqapp/widgets/reader/reader_turn_motion.dart';
+import 'package:fqapp/widgets/wenku/src/performance_preferences.dart';
 import 'package:fqapp/widgets/reader/settings/reader_settings_widgets.dart';
 import 'package:fqapp/widgets/reader/settings/reader_turn_settings.dart';
 import 'package:material_ui/material_ui.dart';
@@ -116,7 +118,104 @@ void main() {
       );
     });
 
-    testWidgets('系统关闭动画或墨水屏门控时翻页设置给出明确原因提示', (tester) async {
+    testWidgets('显式翻页方式不受无障碍浏览、关闭动画与低动效模式降级', (tester) async {
+      late BuildContext captured;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(400, 800),
+              disableAnimations: true,
+              accessibleNavigation: true,
+            ),
+            child: PerformanceScope(
+              preferences: const PerformancePreferences(enabled: true),
+              explicitReduceMotion: true,
+              child: Builder(
+                builder: (context) {
+                  captured = context;
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      const explicitStyles = [
+        ReaderPageTurnStyle.curl,
+        ReaderPageTurnStyle.cover,
+        ReaderPageTurnStyle.slide,
+        ReaderPageTurnStyle.ink,
+        ReaderPageTurnStyle.softWipe,
+        ReaderPageTurnStyle.cloud,
+      ];
+      for (final style in explicitStyles) {
+        expect(
+          effectiveReaderTurnStyle(captured, style: style),
+          style,
+          reason: '${style.name} 应照常生效',
+        );
+        expect(
+          readerTurnMotionSuppressionReason(captured, style: style),
+          isNull,
+          reason: '${style.name} 不应出现系统降级提示',
+        );
+      }
+
+      // 墨水屏模式与点击立即翻页仍保持零动画。
+      for (final style in explicitStyles) {
+        expect(
+          effectiveReaderTurnStyle(captured, style: style, eink: true),
+          ReaderPageTurnStyle.none,
+        );
+        expect(
+          effectiveReaderTurnStyle(captured, style: style, instantSwipe: true),
+          ReaderPageTurnStyle.none,
+        );
+      }
+      expect(
+        effectiveReaderTurnStyle(captured, style: ReaderPageTurnStyle.none),
+        ReaderPageTurnStyle.none,
+      );
+
+      // 只有墨水屏模式会给出停用原因。
+      expect(
+        readerTurnMotionSuppressionReason(
+          captured,
+          style: ReaderPageTurnStyle.curl,
+          globalEink: true,
+        ),
+        contains('全局墨水屏'),
+      );
+      expect(
+        readerTurnMotionSuppressionReason(
+          captured,
+          style: ReaderPageTurnStyle.curl,
+          einkPreset: true,
+        ),
+        contains('墨水屏纸色'),
+      );
+      expect(
+        readerTurnMotionSuppressionReason(
+          captured,
+          style: ReaderPageTurnStyle.none,
+          globalEink: true,
+        ),
+        isNull,
+      );
+      expect(
+        readerTurnMotionSuppressionReason(
+          captured,
+          style: ReaderPageTurnStyle.curl,
+          globalEink: true,
+          instantSwipe: true,
+        ),
+        isNull,
+      );
+    });
+
+    testWidgets('翻页设置仅在墨水屏门控下给出停用提示，系统动效信号不降级', (tester) async {
       Future<void> pumpTurnSettings({
         required ReaderPreferences value,
         bool disableAnimations = false,
@@ -151,25 +250,29 @@ void main() {
         findsNothing,
       );
 
-      // System disableAnimations: explains system animation off.
+      // System disableAnimations: explicit turn style stays active, no notice.
       await pumpTurnSettings(
         value: const ReaderPreferences(pageTurnStyle: ReaderPageTurnStyle.curl),
         disableAnimations: true,
       );
       expect(
         find.byKey(const ValueKey('reader-turn-motion-reason')),
-        findsOneWidget,
+        findsNothing,
       );
-      expect(find.textContaining('系统已开启减弱动态效果或关闭动画'), findsOneWidget);
+      expect(find.textContaining('系统已开启减弱动态效果或关闭动画'), findsNothing);
 
-      // Accessible navigation: explains accessibility navigation.
+      // Accessible navigation: explicit turn style stays active, no notice.
       await pumpTurnSettings(
         value: const ReaderPreferences(
           pageTurnStyle: ReaderPageTurnStyle.cover,
         ),
         accessibleNavigation: true,
       );
-      expect(find.textContaining('系统无障碍浏览已开启'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('reader-turn-motion-reason')),
+        findsNothing,
+      );
+      expect(find.textContaining('系统无障碍浏览已开启'), findsNothing);
 
       // E-ink paper preset: explains e-ink paper preset.
       await pumpTurnSettings(
@@ -197,6 +300,50 @@ void main() {
         find.byKey(const ValueKey('reader-turn-motion-reason')),
         findsNothing,
       );
+    });
+
+    testWidgets('系统关闭动画与无障碍浏览开启时阅读页仿真翻页仍正常动画', (tester) async {
+      await const ReaderPreferences(
+        pageMode: ReaderPageMode.paged,
+        pageTurnStyle: ReaderPageTurnStyle.curl,
+      ).save();
+
+      final longBody = List.generate(
+        80,
+        (i) => '第 ${i + 1} 段正文内容用于保证单章分页数量大于两页，以便测试系统动效门控下仿真翻页仍生效。',
+      ).join('\n\n');
+
+      await pumpReaderWidget(
+        tester,
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(disableAnimations: true, accessibleNavigation: true),
+            child: child!,
+          ),
+          home: ReaderPage(
+            bookId: 'motion-system-book',
+            title: '系统动效门控测试',
+            chapters: [Chapter(itemId: 'ch1', title: '第一章', volumeName: '')],
+            startIndex: 0,
+            localOnly: true,
+            readerStore: ControlledReaderStore(),
+            chapterLoader: (_) async => longBody,
+          ),
+        ),
+      );
+      await pumpReaderAndSettle(tester);
+
+      // Tap right edge to turn page: curl overlay must animate, not hard-cut.
+      await tester.tapAt(const Offset(360, 400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(ReaderPageCurl), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderPageCurl), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('阅读页从墨水屏纸色切回普通纸色后翻页特效（仿真）立即恢复', (tester) async {

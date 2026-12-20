@@ -1,27 +1,24 @@
 import 'package:flutter/widgets.dart';
 
 import '../../services/reader_preferences.dart';
-import '../../services/renderer_capabilities.dart';
-import '../wenku/src/performance_preferences.dart';
 
 /// Resolve display policy without rewriting the user's saved animation.
+///
+/// 用户显式选择的翻页方式（仿真/覆盖/平移，以及水墨消散等）照常生效：
+/// 系统的无障碍浏览、关闭动画、减弱动态效果只影响菜单/浮层等装饰性动效，
+/// 不再降级正文翻页。只有墨水屏模式（全局或墨水屏纸色）与“点击立即翻页”
+/// 保持零动画。
 ReaderPageTurnStyle effectiveReaderTurnStyle(
   BuildContext context, {
   required ReaderPageTurnStyle style,
   bool eink = false,
   bool instantSwipe = false,
-}) =>
-    eink ||
-        instantSwipe ||
-        MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.accessibleNavigationOf(context) ||
-        PerformanceScope.reduceMotionOf(context) ||
-        !PerformanceScope.of(context).motion
-    ? ReaderPageTurnStyle.none
-    : style;
+}) => eink || instantSwipe ? ReaderPageTurnStyle.none : style;
 
 /// Explains why a non-instant saved [style] is currently downgraded to a hard
 /// cut, so settings UIs do not silently ignore the user's choice.
+///
+/// 仅墨水屏模式会停用翻页动效；系统动效偏好不会降级显式选择的翻页方式。
 String? readerTurnMotionSuppressionReason(
   BuildContext context, {
   required ReaderPageTurnStyle style,
@@ -35,16 +32,6 @@ String? readerTurnMotionSuppressionReason(
   }
   if (einkPreset) {
     return '当前使用墨水屏纸色，翻页动效已停用，切换其他纸色即可恢复';
-  }
-  if (usesSoftwareGpuRendering || !PerformanceScope.of(context).motion) {
-    return '当前设备已启用低动效性能模式，翻页动效已停用';
-  }
-  if (MediaQuery.accessibleNavigationOf(context)) {
-    return '系统无障碍浏览已开启，翻页已降级为无动画';
-  }
-  if (MediaQuery.disableAnimationsOf(context) ||
-      PerformanceScope.reduceMotionOf(context)) {
-    return '系统已开启减弱动态效果或关闭动画，翻页已降级为无动画';
   }
   return null;
 }
