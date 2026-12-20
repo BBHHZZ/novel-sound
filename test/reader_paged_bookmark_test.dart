@@ -460,6 +460,7 @@ Future<ReaderPagedViewState> _pumpTurnPager(
     RepaintBoundary(
       key: _turnCaptureKey,
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         home: Stack(
           fit: StackFit.expand,
           children: [
@@ -533,11 +534,17 @@ Future<Uint8List> _captureTurnFrame(
     unawaited(pager.turnPage(direction));
     await tester.pump();
   }
-  await tester.pump(const Duration(milliseconds: 100));
-  if (style == ReaderPageTurnStyle.curl) {
+  final isCurl = style == ReaderPageTurnStyle.curl;
+  // The fullscreen curl sheet is 400x420. At 1/3 a forward curl's fold and
+  // shadow bands cross the short-page sample area, while at 2/3 a backward
+  // curl's reflected flap does. Pick the mid-turn frame where the short
+  // page's blank paper sits under the sample for each direction.
+  final progress = isCurl && direction > 0 ? 2 / 3 : 1 / 3;
+  await tester.pump(Duration(milliseconds: (progress * 300).round()));
+  if (isCurl) {
     expect(
       tester.widget<ReaderPageCurl>(find.byType(ReaderPageCurl)).progress,
-      closeTo(1 / 3, .001),
+      closeTo(progress, .001),
     );
   } else if (!crossingChapter) {
     final from = direction > 0 ? 0 : 1;
