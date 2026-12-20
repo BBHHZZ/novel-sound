@@ -839,14 +839,19 @@ extension _ReaderPageBuild on _ReaderPageState {
         final state = _fullPageTurnController.state;
         final pendingTurn = _chapterTurnRequest;
         if (state == null) {
-          final holdOutgoing =
+          // While the next/previous chapter is still loading, Layer 1 holds
+          // the outgoing body and chrome directly (preserving its negative-
+          // brightness filter and single-instance text widgets). Only hold an
+          // outgoing sheet on the single transition frame after loading ends
+          // before ReaderPagedView attaches its chapter-turn animation.
+          final holdAfterLoad =
+              !_loading &&
               pendingTurn != null &&
-              (_loading ||
-                  (_preferences.pageTurnStyle != ReaderPageTurnStyle.none &&
-                      !_preferences.instantSwipeTurn &&
-                      !einkModeNotifier.value &&
-                      !_reduceReaderMotion));
-          if (!holdOutgoing) return const SizedBox.shrink();
+              _preferences.pageTurnStyle != ReaderPageTurnStyle.none &&
+              !_preferences.instantSwipeTurn &&
+              !einkModeNotifier.value &&
+              !_reduceReaderMotion;
+          if (!holdAfterLoad) return const SizedBox.shrink();
           final chrome =
               pendingTurn.chrome ??
               ReaderPageChromeSnapshot(
@@ -1126,6 +1131,7 @@ extension _ReaderPageBuild on _ReaderPageState {
     final overlayStyle = preset.isDark
         ? SystemUiOverlayStyle.light
         : SystemUiOverlayStyle.dark;
+    final loadingTurnChrome = _loading ? _chapterTurnRequest?.chrome : null;
     final surface = PopScope<Object?>(
       canPop: !_controlsVisible && !_autoRead.isActive,
       onPopInvokedWithResult: (didPop, _) {
@@ -1165,7 +1171,16 @@ extension _ReaderPageBuild on _ReaderPageState {
                     SafeArea(
                       child: Column(
                         children: [
-                          ?_buildReaderHeader(context, preset),
+                          ?_buildReaderHeader(
+                            context,
+                            preset,
+                            chapterTitle: loadingTurnChrome?.chapterTitle,
+                            chapterIndex: loadingTurnChrome?.chapterIndex,
+                            chapterCount: loadingTurnChrome?.chapterCount,
+                            pageIndex: loadingTurnChrome?.pageIndex,
+                            pageCount: loadingTurnChrome?.pageCount,
+                            progress: loadingTurnChrome?.progress,
+                          ),
                           Expanded(
                             child: ReaderPlayerPillHost(
                               key: _playerPillHostKey,
@@ -1206,6 +1221,15 @@ extension _ReaderPageBuild on _ReaderPageState {
                                       context,
                                       preset,
                                       player: player,
+                                      chapterTitle:
+                                          loadingTurnChrome?.chapterTitle,
+                                      chapterIndex:
+                                          loadingTurnChrome?.chapterIndex,
+                                      chapterCount:
+                                          loadingTurnChrome?.chapterCount,
+                                      pageIndex: loadingTurnChrome?.pageIndex,
+                                      pageCount: loadingTurnChrome?.pageCount,
+                                      progress: loadingTurnChrome?.progress,
                                     )
                                   : _preferences.showReadingInfo
                                   ? (player) => ListenableBuilder(
@@ -1215,10 +1239,22 @@ extension _ReaderPageBuild on _ReaderPageState {
                                             context,
                                             preset,
                                             player: player,
-                                            pageIndex: _chapterLayout == null
+                                            chapterTitle:
+                                                loadingTurnChrome?.chapterTitle,
+                                            chapterIndex:
+                                                loadingTurnChrome?.chapterIndex,
+                                            chapterCount:
+                                                loadingTurnChrome?.chapterCount,
+                                            pageIndex: loadingTurnChrome != null
+                                                ? loadingTurnChrome.pageIndex
+                                                : _chapterLayout == null
                                                 ? null
                                                 : _pageIndex,
-                                            pageCount: _readerPageCount,
+                                            pageCount: loadingTurnChrome != null
+                                                ? loadingTurnChrome.pageCount
+                                                : _readerPageCount,
+                                            progress:
+                                                loadingTurnChrome?.progress,
                                           )!,
                                     )
                                   : null,
