@@ -278,11 +278,7 @@ void main() {
               label: 'chapter-$label',
             );
 
-            if (style != ReaderPageTurnStyle.curl) {
-              // 仿真卷页刻意铺满整屏（覆盖状态栏/页脚区域），不再要求
-              // 裁剪到阅读区；其它翻页样式仍必须裁剪。
-              _expectViewportClipped(acrossChapter, label);
-            }
+            _expectViewportClipped(acrossChapter, label);
             // This area belongs to the short page throughout this frame. Its
             // blank paper must mask the long page beneath it, independently of
             // the reference comparison (cover/curl used to leak there too).
@@ -315,9 +311,6 @@ void main() {
     final newMarks = find.byWidgetPredicate(
       (widget) => widget is ReaderBookmarkRibbon && widget.color == _newColor,
     );
-    // The turn overlay mounts through an OverlayPortal shown in a post-frame
-    // callback; give it one extra frame before probing its ribbons.
-    await tester.pump();
     expect(oldMark, findsOneWidget);
     // The destination remains mounted underneath its animated copy.
     expect(newMarks, findsNWidgets(2));
@@ -454,14 +447,10 @@ Future<ReaderPagedViewState> _pumpTurnPager(
   final to = 1 - from;
   final key = GlobalKey<ReaderPagedViewState>();
   await tester.pumpWidget(
-    // The capture boundary must wrap the MaterialApp: the fullscreen turn
-    // overlay renders on the root Overlay (a sibling of `home`), so a
-    // boundary inside `home` would miss the animated turn painting entirely.
-    RepaintBoundary(
-      key: _turnCaptureKey,
-      child: MaterialApp(
-        debugShowCheckedModeBanner: false,
-        home: Stack(
+    MaterialApp(
+      home: RepaintBoundary(
+        key: _turnCaptureKey,
+        child: Stack(
           fit: StackFit.expand,
           children: [
             const ColoredBox(color: _outsideColor),
@@ -534,17 +523,11 @@ Future<Uint8List> _captureTurnFrame(
     unawaited(pager.turnPage(direction));
     await tester.pump();
   }
-  final isCurl = style == ReaderPageTurnStyle.curl;
-  // The fullscreen curl sheet is 400x420. At 1/3 a forward curl's fold and
-  // shadow bands cross the short-page sample area, while at 2/3 a backward
-  // curl's reflected flap does. Pick the mid-turn frame where the short
-  // page's blank paper sits under the sample for each direction.
-  final progress = isCurl && direction > 0 ? 2 / 3 : 1 / 3;
-  await tester.pump(Duration(milliseconds: (progress * 300).round()));
-  if (isCurl) {
+  await tester.pump(const Duration(milliseconds: 100));
+  if (style == ReaderPageTurnStyle.curl) {
     expect(
       tester.widget<ReaderPageCurl>(find.byType(ReaderPageCurl)).progress,
-      closeTo(progress, .001),
+      closeTo(1 / 3, .001),
     );
   } else if (!crossingChapter) {
     final from = direction > 0 ? 0 : 1;
