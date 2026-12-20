@@ -528,12 +528,14 @@ class _ReaderPageState extends State<ReaderPage>
     unawaited(_applyChapterOrder());
   }
 
+  bool get _reduceReaderMotion =>
+      _effectivePreset.isEink || _ambientReduceReaderMotion;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     AudioFloatingRouteScope.configure(context, hidden: true);
-    _reduceReaderMotion =
-        _effectivePreset.isEink ||
+    _ambientReduceReaderMotion =
         MediaQuery.disableAnimationsOf(context) ||
         MediaQuery.accessibleNavigationOf(context) ||
         !PerformanceScope.of(context).motion;
@@ -739,6 +741,7 @@ class _ReaderPageState extends State<ReaderPage>
   void _onEinkModeChanged() {
     if (!mounted) return;
     _syncEinkRefreshMode();
+    setState(() {});
   }
 
   /// 软件白闪：盖一张全屏白帧 150ms 再撤掉。白帧本身就是一次可见闪烁，

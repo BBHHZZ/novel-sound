@@ -434,27 +434,7 @@ extension _ReaderPageConfiguration on _ReaderPageState {
   }
 
   void _selectReaderAnimation(int index) {
-    final styles = [
-      ReaderPageTurnStyle.curl,
-      ReaderPageTurnStyle.cover,
-      ReaderPageTurnStyle.slide,
-      ReaderPageTurnStyle.none,
-      ...ReaderPageTurnStyle.shaderStyles,
-    ];
-    _previewPreferences(
-      index == 3
-          ? _preferences.copyWith(pageMode: ReaderPageMode.scroll)
-          : _preferences.copyWith(
-              pageMode: ReaderPageMode.paged,
-              pageTurnStyle:
-                  styles[index >= 5
-                      ? index - 1
-                      : index == 4
-                      ? 3
-                      : index.clamp(0, 2)],
-              instantSwipeTurn: false,
-            ),
-    );
+    _previewPreferences(applyReaderFloatingPageAnim(_preferences, index));
     unawaited(_savePreferences());
   }
 

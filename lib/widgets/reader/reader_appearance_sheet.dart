@@ -314,23 +314,29 @@ class _ReaderAppearanceSheetState
     });
   }
 
+  ReaderPreferences _withCustomBackgroundImage(String path) {
+    // 墨水屏纸色预设会强制纯白并绕过背景图；从背景行选用自定义图片时
+    // 自动切离墨水屏纸色预设，使所选图片立刻生效。
+    final nextPreset = value.themePreset == ReaderThemePreset.eink
+        ? ReaderThemePreset.light
+        : value.themePreset;
+    final suffix = nextPreset.isDark ? 'Night' : '';
+    return value.copyWith(
+      themePreset: nextPreset,
+      customImagePath: path,
+      useCustomImage: true,
+      clearCustomBackground: true,
+      style: value.style.update({'bgType$suffix': 2, 'bgStr$suffix': path}),
+    );
+  }
+
   Future<void> _openBackgroundImagePicker() async {
     _flushAll();
     try {
       final image = await widget.onPickBackgroundImage?.call();
       if (!_alive || image == null) return;
       final previousPath = value.customImagePath;
-      _apply(
-        value.copyWith(
-          customImagePath: image.path,
-          useCustomImage: true,
-          clearCustomBackground: true,
-          style: value.style.update({
-            'bgType${value.styleModeSuffix}': 2,
-            'bgStr${value.styleModeSuffix}': image.path,
-          }),
-        ),
-      );
+      _apply(_withCustomBackgroundImage(image.path));
       flushPreferences();
       await _deleteUnusedBackgroundImage(previousPath);
     } catch (_) {
@@ -708,16 +714,7 @@ class _ReaderAppearanceSheetState
                 if (value.customImagePath.isEmpty) {
                   await _openBackgroundImagePicker();
                 } else {
-                  _apply(
-                    value.copyWith(
-                      useCustomImage: true,
-                      clearCustomBackground: true,
-                      style: value.style.update({
-                        'bgType${value.styleModeSuffix}': 2,
-                        'bgStr${value.styleModeSuffix}': value.customImagePath,
-                      }),
-                    ),
-                  );
+                  _apply(_withCustomBackgroundImage(value.customImagePath));
                 }
               },
         borderRadius: BorderRadius.circular(diameter / 2),
@@ -1609,16 +1606,7 @@ class _ReaderAppearanceSheetState
                 if (value.customImagePath.isEmpty) {
                   await _openBackgroundImagePicker();
                 } else {
-                  _apply(
-                    value.copyWith(
-                      useCustomImage: true,
-                      clearCustomBackground: true,
-                      style: value.style.update({
-                        'bgType${value.styleModeSuffix}': 2,
-                        'bgStr${value.styleModeSuffix}': value.customImagePath,
-                      }),
-                    ),
-                  );
+                  _apply(_withCustomBackgroundImage(value.customImagePath));
                 }
               },
         child: Row(
