@@ -311,6 +311,9 @@ void main() {
     final newMarks = find.byWidgetPredicate(
       (widget) => widget is ReaderBookmarkRibbon && widget.color == _newColor,
     );
+    // The turn overlay mounts through an OverlayPortal shown in a post-frame
+    // callback; give it one extra frame before probing its ribbons.
+    await tester.pump();
     expect(oldMark, findsOneWidget);
     // The destination remains mounted underneath its animated copy.
     expect(newMarks, findsNWidgets(2));
