@@ -1,0 +1,24 @@
+name: Format fix (temporary)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/fullscreen-page-curl
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart format lib/widgets/reader/reader_paged_view.dart test/reader_page_curl_test.dart test/reader_paged_bookmark_test.dart
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "style: dart format" || echo "nothing to format"
+          git push
