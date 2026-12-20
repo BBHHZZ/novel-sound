@@ -124,7 +124,7 @@ mixin _ReaderPageFields on State<ReaderPage> {
   final ValueNotifier<bool> _controlsVisibility = ValueNotifier(false);
   bool get _controlsVisible => _controlsVisibility.value;
   late final AnimationController _chrome;
-  bool _reduceReaderMotion = false;
+  bool _ambientReduceReaderMotion = false;
   bool _settingsPreviewActive = false;
   int? _settingsPreviewSourceOffset;
   int _settingsPreviewRevision = 0;

@@ -855,6 +855,9 @@ extension _ReaderPageBuild on _ReaderPageState {
                                         followSystemBrightness:
                                             _preferences.followSystemBrightness,
                                         autoReadActive: _autoRead.isActive,
+                                        pageAnim: readerFloatingPageAnimIndex(
+                                          _preferences,
+                                        ),
                                         chineseMode: ReaderContentConfig.global
                                             .integer('chineseConverterType'),
                                         onAction: (action) => unawaited(

@@ -363,10 +363,15 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     _chapterTurnAnimation = AnimationController(
       vsync: this,
       duration: Duration(milliseconds: _overlayDurationMs),
+      // A page turn is an explicit user action, not a decorative animation.
+      // `AnimationBehavior.normal` would shrink it to 5% under the system
+      // "remove animations" setting, which looks like a hard cut.
+      animationBehavior: AnimationBehavior.preserve,
     )..addStatusListener(_onChapterTurnStatus);
     _curlAnimation = AnimationController(
       vsync: this,
       duration: Duration(milliseconds: _overlayDurationMs),
+      animationBehavior: AnimationBehavior.preserve,
     )..addStatusListener(_onCurlStatus);
     _restoreChapterQueue();
     _chapterTurnOverlayActive = widget.chapterTurn != null;

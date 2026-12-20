@@ -8,9 +8,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/gestures.dart' show OneSequenceGestureRecognizer;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
-import 'package:flutter/services.dart' show StandardMessageCodec;
+import 'package:flutter/services.dart'
+    show AndroidViewController, PlatformViewsService, StandardMessageCodec;
 
 import '../models/audio_extra.dart' show RelatedWork;
 import '../models/media_item.dart';
@@ -317,7 +320,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             await (widget.contentLoader?.call(episode) ??
                 ApiClient.instance.content(
                   episode.itemId,
-                  tab: '短剧',
+                  tab: widget.kind == 'manju' ? '漫剧' : '短剧',
                   mode: 'stream',
                   // 装了内置转码器就声明自己吃 bytevc2:核心才会把这一档的
                   // 地址给出来(#466),否则仍是原来的拒绝结论。
@@ -1471,6 +1474,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         player.videoWidth <= 0 ||
         player.videoHeight <= 0;
     final playerId = player?.playerId;
+    // 普通全页播放与推荐流统一走 Texture（SurfaceProducer），避免默认
+    // AndroidView（TLHC/VirtualDisplay）承载 SurfaceView 在部分 Android 机型与
+    // 驱动下抢占解码输出导致首帧回调不触发、卡在「正在加载第 1 集」。
+    // 仅在真正进入或处于系统画中画时，才挂载 Hybrid Composition 的
+    // SurfaceView PlatformView 供系统 PiP 合成使用。
+    final usePipSurface =
+        isAndroidPlatform &&
+        _pipSupported == true &&
+        playerId != null &&
+        (inPictureInPicture || _pipEntryPending);
     return Stack(
       key: _pipVideoRectKey,
       fit: StackFit.expand,
@@ -1479,22 +1492,42 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
           RotatedBox(
             quarterTurns: _player!.videoRotationCorrection ~/ 90,
             // iOS 与桌面一样由进程内的 media_kit 出画,没有 Texture 可画。
-            child:
-                isAndroidPlatform && _pipSupported == true && playerId != null
+            child: usePipSurface
                 // PipVideoPlatformView is a passive video-output SurfaceView.
-                // Default opaque hit-testing lets RenderAndroidView enter the
-                // gesture arena ahead of VideoPlayerChrome's ancestor
-                // GestureDetector and win arena sweeps after DoubleTap times
-                // out, swallowing single taps on the video frame (#683).
+                // Use Hybrid Composition (initExpensiveAndroidView) so the
+                // SurfaceView attaches to the real window hierarchy instead of
+                // a TLHC VirtualDisplay, and keep hit-testing transparent so
+                // controls gestures stay untouched.
                 ? IgnorePointer(
                     child: ExcludeFocus(
-                      child: AndroidView(
+                      child: PlatformViewLink(
                         key: ValueKey('pip-player-surface-$playerId'),
                         viewType: 'fqapp/native_player_surface',
-                        hitTestBehavior:
-                            PlatformViewHitTestBehavior.transparent,
-                        creationParams: {'playerId': playerId},
-                        creationParamsCodec: const StandardMessageCodec(),
+                        surfaceFactory: (context, controller) =>
+                            AndroidViewSurface(
+                              controller: controller as AndroidViewController,
+                              gestureRecognizers:
+                                  const <
+                                    Factory<OneSequenceGestureRecognizer>
+                                  >{},
+                              hitTestBehavior:
+                                  PlatformViewHitTestBehavior.transparent,
+                            ),
+                        onCreatePlatformView: (params) =>
+                            PlatformViewsService.initExpensiveAndroidView(
+                                id: params.id,
+                                viewType: 'fqapp/native_player_surface',
+                                layoutDirection:
+                                    Directionality.maybeOf(context) ??
+                                    TextDirection.ltr,
+                                creationParams: {'playerId': playerId},
+                                creationParamsCodec:
+                                    const StandardMessageCodec(),
+                              )
+                              ..addOnPlatformViewCreatedListener(
+                                params.onPlatformViewCreated,
+                              )
+                              ..create(),
                       ),
                     ),
                   )
