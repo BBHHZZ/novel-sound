@@ -61,6 +61,7 @@ class ReaderPageCurl extends StatelessWidget {
                 child: ColoredBox(
                   color: backgroundColor,
                   child: Stack(
+                    fit: StackFit.expand,
                     children: [
                       outgoing,
                       const Positioned.fill(

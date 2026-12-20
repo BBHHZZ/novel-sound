@@ -572,6 +572,551 @@ extension _ReaderPageBuild on _ReaderPageState {
     );
   }
 
+  Widget? _buildReaderHeader(
+    BuildContext context,
+    ReaderThemePreset preset, {
+    String? chapterTitle,
+    int? chapterIndex,
+    int? chapterCount,
+    int? pageIndex,
+    int? pageCount,
+    double? progress,
+    bool interactive = true,
+  }) {
+    if (readerHasConfiguredTips(_preferences.style)) {
+      return _configuredTips(
+        header: true,
+        chapterTitle: chapterTitle,
+        chapterIndex: chapterIndex,
+        chapterCount: chapterCount,
+        pageIndex: pageIndex,
+        pageCount: pageCount,
+        progress: progress,
+        interactive: interactive,
+      );
+    }
+    if (_preferences.readingInfoMode == ReaderInfoMode.detailed) {
+      final header = Padding(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: preset.paletteOf(context).mutedTextColor,
+                  fontSize: 11,
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Flexible(
+              child: Text(
+                chapterTitle ?? _displayChapterTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                  color: preset.paletteOf(context).mutedTextColor,
+                  fontSize: 11,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (!interactive) return header;
+      return GestureDetector(
+        onTap: _toggleControls,
+        behavior: HitTestBehavior.opaque,
+        child: header,
+      );
+    }
+    return null;
+  }
+
+  Widget? _buildReaderFooter(
+    BuildContext context,
+    ReaderThemePreset preset, {
+    Widget? player,
+    String? chapterTitle,
+    int? chapterIndex,
+    int? chapterCount,
+    int? pageIndex,
+    int? pageCount,
+    double? progress,
+    bool includeKeys = true,
+  }) {
+    if (readerHasConfiguredTips(_preferences.style)) {
+      return _configuredTips(
+        header: false,
+        player: player,
+        chapterTitle: chapterTitle,
+        chapterIndex: chapterIndex,
+        chapterCount: chapterCount,
+        pageIndex: pageIndex,
+        pageCount: pageCount,
+        progress: progress,
+        interactive: includeKeys,
+      );
+    }
+    if (_preferences.showReadingInfo) {
+      return ReaderStatusBar(
+        playerControl: player,
+        key: includeKeys ? const ValueKey('reader-status-bar') : null,
+        includeKeys: includeKeys,
+        preset: preset,
+        compact: _preferences.readingInfoMode == ReaderInfoMode.compact,
+        showProgress: !_controlsVisible,
+        status: _deviceStatus,
+        progress: progress ?? _chapterProgress(),
+        chapterIndex: chapterIndex ?? _index,
+        chapterCount: chapterCount ?? _chapters.length,
+        paged: _paged,
+        pageIndex: pageIndex,
+        pageCount: pageCount,
+      );
+    }
+    return null;
+  }
+
+  ReaderPageChromeSnapshot _chromeSnapshotForPage(
+    ReaderChapterLayout layout,
+    int pageIndex,
+  ) {
+    final pages = layout.pages;
+    final clamped = pages.isEmpty ? 0 : pageIndex.clamp(0, pages.length - 1);
+    return ReaderPageChromeSnapshot(
+      chapterTitle: _displayChapterTitle,
+      chapterIndex: _index,
+      chapterCount: _chapters.length,
+      pageIndex: pages.isEmpty ? null : clamped,
+      pageCount: pages.length,
+      progress: _pagedProgressFor(layout, clamped),
+    );
+  }
+
+  Widget _buildFullPageBody(
+    BuildContext context,
+    ReaderThemePreset preset,
+    ReaderChapterLayout layout,
+    int index,
+  ) {
+    if (index >= layout.pages.length) {
+      return _index == _chapters.length - 1
+          ? _buildChapterEndPage(preset)
+          : const SizedBox.shrink();
+    }
+    final content = ReaderPageContent(
+      page: layout.pages[index],
+      spec: layout.spec,
+      imageProviderFactory: widget.imageProviderFactory,
+    );
+    final bookmarked =
+        AppUiScope.isClassic(context) &&
+        _bookmarkedPagesFor(layout).contains(index);
+    if (!bookmarked) return content;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        content,
+        ReaderBookmarkRibbon(
+          color: preset.paletteOf(context).selectionAccentColor,
+          textInset: layout.spec.horizontalPadding,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildChapterTurnOutgoingBody(
+    BuildContext context,
+    ReaderThemePreset preset,
+    ReaderChapterTurn turn,
+  ) {
+    final content = ReaderPageContent(
+      page: turn.page,
+      spec: turn.spec,
+      imageProviderFactory: widget.imageProviderFactory,
+    );
+    if (!turn.bookmarked) return content;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        content,
+        ReaderBookmarkRibbon(
+          color:
+              turn.bookmarkColor ??
+              preset.paletteOf(context).selectionAccentColor,
+          textInset: turn.spec.horizontalPadding,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFullPageSheet(
+    BuildContext context,
+    ReaderThemePreset preset, {
+    required Widget body,
+    required ReaderPageChromeSnapshot chrome,
+    required bool includeBackground,
+  }) {
+    final header = _buildReaderHeader(
+      context,
+      preset,
+      chapterTitle: chrome.chapterTitle,
+      chapterIndex: chrome.chapterIndex,
+      chapterCount: chrome.chapterCount,
+      pageIndex: chrome.pageIndex,
+      pageCount: chrome.pageCount,
+      progress: chrome.progress,
+      interactive: false,
+    );
+    final playerReserved =
+        _playerPillHostKey.currentState?.reservePlayerSlot ?? false;
+    final playerPlaceholder = playerReserved
+        ? SizedBox(height: ReaderPlayerPillHost.slotHeightFor(context))
+        : null;
+    final footer = _buildReaderFooter(
+      context,
+      preset,
+      player: playerPlaceholder,
+      chapterTitle: chrome.chapterTitle,
+      chapterIndex: chrome.chapterIndex,
+      chapterCount: chrome.chapterCount,
+      pageIndex: chrome.pageIndex,
+      pageCount: chrome.pageCount,
+      progress: chrome.progress,
+      includeKeys: false,
+    );
+    final effectiveFooter = footer ?? playerPlaceholder;
+    final sheetContent = SafeArea(
+      child: Column(
+        children: [
+          ?header,
+          Expanded(child: body),
+          ?effectiveFooter,
+        ],
+      ),
+    );
+    if (!includeBackground) return sheetContent;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Positioned.fill(child: _buildReadingBackground(context)),
+        sheetContent,
+      ],
+    );
+  }
+
+  Widget _wrapFullPageTurnSurface(Widget child) => ClipRect(
+    key: const ValueKey('reader-full-page-turn-overlay'),
+    child: ExcludeSemantics(
+      child: ReaderIllustrationBookScope(
+        bookId: widget.bookId,
+        child: ImageFiltered(
+          imageFilter: _readerWhitePointFilter(_preferences.negativeBrightness),
+          enabled: _preferences.negativeBrightness > 0,
+          child: child,
+        ),
+      ),
+    ),
+  );
+
+  Widget _buildFullPageTurnOverlay(
+    BuildContext context,
+    ReaderThemePreset preset,
+  ) {
+    if (!_paged || _nativeEpub) return const SizedBox.shrink();
+    final paperColor = Color.alphaBlend(
+      _effectiveBackgroundColor,
+      preset.backgroundColor,
+    );
+    return ListenableBuilder(
+      listenable: _fullPageTurnController,
+      builder: (context, _) {
+        final state = _fullPageTurnController.state;
+        final pendingTurn = _chapterTurnRequest;
+        if (state == null) {
+          final holdOutgoing =
+              pendingTurn != null &&
+              (_loading ||
+                  (_preferences.pageTurnStyle != ReaderPageTurnStyle.none &&
+                      !_preferences.instantSwipeTurn &&
+                      !einkModeNotifier.value &&
+                      !_reduceReaderMotion));
+          if (!holdOutgoing) return const SizedBox.shrink();
+          final chrome =
+              pendingTurn.chrome ??
+              ReaderPageChromeSnapshot(
+                chapterTitle: _displayChapterTitle,
+                chapterIndex: _index,
+                chapterCount: _chapters.length,
+                pageIndex: _pageIndex,
+                pageCount: _readerPageCount,
+                progress: _chapterProgress(),
+              );
+          return _wrapFullPageTurnSurface(
+            _buildFullPageSheet(
+              context,
+              preset,
+              body: _buildChapterTurnOutgoingBody(context, preset, pendingTurn),
+              chrome: chrome,
+              includeBackground: true,
+            ),
+          );
+        }
+
+        switch (state) {
+          case ReaderFullPageCurlTurn():
+            final outgoing = _buildFullPageSheet(
+              context,
+              preset,
+              body: _buildFullPageBody(
+                context,
+                preset,
+                state.layout,
+                state.fromIndex,
+              ),
+              chrome: _chromeSnapshotForPage(state.layout, state.fromIndex),
+              includeBackground: true,
+            );
+            final incoming = _buildFullPageSheet(
+              context,
+              preset,
+              body: _buildFullPageBody(
+                context,
+                preset,
+                state.layout,
+                state.toIndex,
+              ),
+              chrome: _chromeSnapshotForPage(state.layout, state.toIndex),
+              includeBackground: true,
+            );
+            if (state.style.usesPageShader) {
+              return _wrapFullPageTurnSurface(
+                ReaderPageRipple(
+                  key: ObjectKey(state.turnKey),
+                  style: state.style,
+                  outgoing: outgoing,
+                  incoming: incoming,
+                  progress: state.animation,
+                  forward: state.forward,
+                  originY: state.originY,
+                  backgroundColor: paperColor,
+                  onReady: state.onShaderReady ?? () {},
+                ),
+              );
+            }
+            return _wrapFullPageTurnSurface(
+              AnimatedBuilder(
+                animation: state.animation,
+                builder: (context, _) => ReaderPageCurl(
+                  outgoing: outgoing,
+                  incoming: incoming,
+                  progress: state.animation.value,
+                  forward: state.forward,
+                  backgroundColor: paperColor,
+                ),
+              ),
+            );
+
+          case ReaderFullPageScrollTurn():
+            final cover = state.style == ReaderPageTurnStyle.cover;
+            final leftSheet = RepaintBoundary(
+              child: _buildFullPageSheet(
+                context,
+                preset,
+                body: _buildFullPageBody(
+                  context,
+                  preset,
+                  state.layout,
+                  state.leftIndex,
+                ),
+                chrome: _chromeSnapshotForPage(state.layout, state.leftIndex),
+                includeBackground: cover,
+              ),
+            );
+            final rightSheet = RepaintBoundary(
+              child: _buildFullPageSheet(
+                context,
+                preset,
+                body: _buildFullPageBody(
+                  context,
+                  preset,
+                  state.layout,
+                  state.rightIndex,
+                ),
+                chrome: _chromeSnapshotForPage(state.layout, state.rightIndex),
+                includeBackground: cover,
+              ),
+            );
+            final fixedBackground = cover
+                ? null
+                : RepaintBoundary(child: _buildReadingBackground(context));
+            return _wrapFullPageTurnSurface(
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  return ValueListenableBuilder<double>(
+                    valueListenable: state.fraction,
+                    builder: (context, fraction, _) {
+                      if (cover) {
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            leftSheet,
+                            Transform.translate(
+                              offset: Offset((1 - fraction) * width, 0),
+                              child: rightSheet,
+                            ),
+                          ],
+                        );
+                      }
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Positioned.fill(child: fixedBackground!),
+                          Transform.translate(
+                            offset: Offset(-fraction * width, 0),
+                            child: leftSheet,
+                          ),
+                          Transform.translate(
+                            offset: Offset((1 - fraction) * width, 0),
+                            child: rightSheet,
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
+            );
+
+          case ReaderFullPageChapterTurn():
+            final turn = state.turn;
+            final outgoingChrome =
+                turn.chrome ??
+                ReaderPageChromeSnapshot(
+                  chapterTitle: _displayChapterTitle,
+                  chapterIndex: _index,
+                  chapterCount: _chapters.length,
+                  pageIndex: null,
+                  pageCount: null,
+                  progress: _chapterProgress(),
+                );
+            final incomingChrome = _chromeSnapshotForPage(
+              state.layout,
+              state.incomingIndex,
+            );
+            final slide = state.style == ReaderPageTurnStyle.slide;
+            final outgoing = RepaintBoundary(
+              child: _buildFullPageSheet(
+                context,
+                preset,
+                body: _buildChapterTurnOutgoingBody(context, preset, turn),
+                chrome: outgoingChrome,
+                includeBackground: !slide,
+              ),
+            );
+            final incoming = RepaintBoundary(
+              child: _buildFullPageSheet(
+                context,
+                preset,
+                body: _buildFullPageBody(
+                  context,
+                  preset,
+                  state.layout,
+                  state.incomingIndex,
+                ),
+                chrome: incomingChrome,
+                includeBackground: !slide,
+              ),
+            );
+            if (state.style.usesPageShader) {
+              return _wrapFullPageTurnSurface(
+                ReaderPageRipple(
+                  key: ValueKey((
+                    turn,
+                    state.layout,
+                    state.incomingIndex,
+                    state.style,
+                  )),
+                  style: state.style,
+                  outgoing: outgoing,
+                  incoming: incoming,
+                  progress: state.animation,
+                  forward: state.forward,
+                  originY: turn.rippleOriginY,
+                  backgroundColor: paperColor,
+                  onReady: state.onShaderReady ?? () {},
+                ),
+              );
+            }
+            if (state.style == ReaderPageTurnStyle.curl) {
+              return _wrapFullPageTurnSurface(
+                AnimatedBuilder(
+                  animation: state.animation,
+                  builder: (context, _) => ReaderPageCurl(
+                    outgoing: outgoing,
+                    incoming: incoming,
+                    progress: state.animation.value,
+                    forward: state.forward,
+                    backgroundColor: paperColor,
+                  ),
+                ),
+              );
+            }
+            final cover = state.style == ReaderPageTurnStyle.cover;
+            final fixedBackground = slide
+                ? RepaintBoundary(child: _buildReadingBackground(context))
+                : null;
+            return _wrapFullPageTurnSurface(
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  return AnimatedBuilder(
+                    animation: state.animation,
+                    builder: (context, _) {
+                      final t = Curves.easeOutCubic.transform(
+                        state.animation.value,
+                      );
+                      final forward = state.forward;
+                      final outgoingShift = cover && forward
+                          ? 0.0
+                          : (forward ? -width * t : width * t);
+                      final incomingShift = cover && !forward
+                          ? 0.0
+                          : (forward ? 1 - t : t - 1) * width;
+                      final outgoingSurface = Transform.translate(
+                        offset: Offset(outgoingShift, 0),
+                        child: outgoing,
+                      );
+                      final incomingSurface = Transform.translate(
+                        offset: Offset(incomingShift, 0),
+                        child: incoming,
+                      );
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (fixedBackground != null)
+                            Positioned.fill(child: fixedBackground),
+                          if (cover && !forward) incomingSurface,
+                          outgoingSurface,
+                          if (!cover || forward) incomingSurface,
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
+            );
+        }
+      },
+    );
+  }
+
   Widget _buildReaderSurface(BuildContext context) {
     final preset = _effectivePreset;
     // One decision per build, from the live scope, never from the animated
@@ -620,56 +1165,10 @@ extension _ReaderPageBuild on _ReaderPageState {
                     SafeArea(
                       child: Column(
                         children: [
-                          if (readerHasConfiguredTips(_preferences.style))
-                            _configuredTips(header: true)
-                          else if (_preferences.readingInfoMode ==
-                              ReaderInfoMode.detailed)
-                            GestureDetector(
-                              onTap: _toggleControls,
-                              behavior: HitTestBehavior.opaque,
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  20,
-                                  10,
-                                  20,
-                                  8,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        widget.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: preset
-                                              .paletteOf(context)
-                                              .mutedTextColor,
-                                          fontSize: 11,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 16),
-                                    Flexible(
-                                      child: Text(
-                                        _displayChapterTitle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        textAlign: TextAlign.end,
-                                        style: TextStyle(
-                                          color: preset
-                                              .paletteOf(context)
-                                              .mutedTextColor,
-                                          fontSize: 11,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                          ?_buildReaderHeader(context, preset),
                           Expanded(
                             child: ReaderPlayerPillHost(
+                              key: _playerPillHostKey,
                               bookId: widget.bookId,
                               deferPlayerResize: () =>
                                   (_pagedKey.currentState?.isTurning ??
@@ -703,33 +1202,24 @@ extension _ReaderPageBuild on _ReaderPageState {
                               viewportChanges: _scrollController,
                               footerBuilder:
                                   readerHasConfiguredTips(_preferences.style)
-                                  ? (player) => _configuredTips(
-                                      header: false,
+                                  ? (player) => _buildReaderFooter(
+                                      context,
+                                      preset,
                                       player: player,
                                     )
                                   : _preferences.showReadingInfo
                                   ? (player) => ListenableBuilder(
                                       listenable: _scrollController,
-                                      builder: (context, _) => ReaderStatusBar(
-                                        playerControl: player,
-                                        key: const ValueKey(
-                                          'reader-status-bar',
-                                        ),
-                                        preset: preset,
-                                        compact:
-                                            _preferences.readingInfoMode ==
-                                            ReaderInfoMode.compact,
-                                        showProgress: !_controlsVisible,
-                                        status: _deviceStatus,
-                                        progress: _chapterProgress(),
-                                        chapterIndex: _index,
-                                        chapterCount: _chapters.length,
-                                        paged: _paged,
-                                        pageIndex: _chapterLayout == null
-                                            ? null
-                                            : _pageIndex,
-                                        pageCount: _readerPageCount,
-                                      ),
+                                      builder: (context, _) =>
+                                          _buildReaderFooter(
+                                            context,
+                                            preset,
+                                            player: player,
+                                            pageIndex: _chapterLayout == null
+                                                ? null
+                                                : _pageIndex,
+                                            pageCount: _readerPageCount,
+                                          )!,
                                     )
                                   : null,
                               child: SizedBox.expand(
@@ -785,6 +1275,11 @@ extension _ReaderPageBuild on _ReaderPageState {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: _buildFullPageTurnOverlay(context, preset),
                       ),
                     ),
                     if (!classic &&

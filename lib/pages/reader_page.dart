@@ -135,6 +135,8 @@ import '../widgets/reader/reader_illustration.dart';
 import '../widgets/reader/reader_rule_rendering.dart';
 import '../widgets/reader/reader_ideas_panel.dart';
 import '../widgets/reader/reader_ideas_sheet.dart';
+import '../widgets/reader/reader_page_curl.dart';
+import '../widgets/reader/reader_page_ripple.dart';
 import '../widgets/reader/reader_paged_view.dart';
 import '../widgets/reader/reader_auto_read_sheet.dart';
 import '../services/reader_auto_read_speed.dart';
@@ -668,6 +670,7 @@ class _ReaderPageState extends State<ReaderPage>
     _einkFlashTimer?.cancel();
     _releaseEinkRefreshMode();
     _scrollController.dispose();
+    _fullPageTurnController.dispose();
     super.dispose();
   }
 

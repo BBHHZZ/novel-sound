@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart' show ClampedSimulation;
 
@@ -17,6 +18,203 @@ import 'reader_turn_motion.dart';
 import 'reader_illustration.dart';
 import 'reader_text_selection.dart';
 import 'reader_theme.dart';
+
+/// Snapshot of header/footer metadata captured for an outgoing chapter page.
+class ReaderPageChromeSnapshot {
+  final String chapterTitle;
+  final int chapterIndex;
+  final int chapterCount;
+  final int? pageIndex;
+  final int? pageCount;
+  final double progress;
+
+  const ReaderPageChromeSnapshot({
+    required this.chapterTitle,
+    required this.chapterIndex,
+    required this.chapterCount,
+    this.pageIndex,
+    this.pageCount,
+    required this.progress,
+  });
+}
+
+/// Active page-turn animation state published to a full-screen host overlay so
+/// header, footer and safe-area margins animate together with the prose body.
+sealed class ReaderFullPageTurnState {
+  const ReaderFullPageTurnState();
+}
+
+class ReaderFullPageCurlTurn extends ReaderFullPageTurnState {
+  final ReaderPageTurnStyle style;
+  final ReaderChapterLayout layout;
+  final int fromIndex;
+  final int toIndex;
+  final bool forward;
+  final Animation<double> animation;
+  final double originY;
+  final Object turnKey;
+  final VoidCallback? onShaderReady;
+
+  const ReaderFullPageCurlTurn({
+    required this.style,
+    required this.layout,
+    required this.fromIndex,
+    required this.toIndex,
+    required this.forward,
+    required this.animation,
+    required this.originY,
+    required this.turnKey,
+    this.onShaderReady,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is ReaderFullPageCurlTurn &&
+      style == other.style &&
+      identical(layout, other.layout) &&
+      fromIndex == other.fromIndex &&
+      toIndex == other.toIndex &&
+      forward == other.forward &&
+      identical(animation, other.animation) &&
+      originY == other.originY &&
+      identical(turnKey, other.turnKey);
+
+  @override
+  int get hashCode => Object.hash(
+    style,
+    identityHashCode(layout),
+    fromIndex,
+    toIndex,
+    forward,
+    identityHashCode(animation),
+    originY,
+    identityHashCode(turnKey),
+  );
+}
+
+class ReaderFullPageScrollTurn extends ReaderFullPageTurnState {
+  final ReaderPageTurnStyle style;
+  final ReaderChapterLayout layout;
+  final int leftIndex;
+  final int rightIndex;
+  final ValueListenable<double> fraction;
+
+  const ReaderFullPageScrollTurn({
+    required this.style,
+    required this.layout,
+    required this.leftIndex,
+    required this.rightIndex,
+    required this.fraction,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is ReaderFullPageScrollTurn &&
+      style == other.style &&
+      identical(layout, other.layout) &&
+      leftIndex == other.leftIndex &&
+      rightIndex == other.rightIndex &&
+      identical(fraction, other.fraction);
+
+  @override
+  int get hashCode => Object.hash(
+    style,
+    identityHashCode(layout),
+    leftIndex,
+    rightIndex,
+    identityHashCode(fraction),
+  );
+}
+
+class ReaderFullPageChapterTurn extends ReaderFullPageTurnState {
+  final ReaderPageTurnStyle style;
+  final ReaderChapterTurn turn;
+  final ReaderChapterLayout layout;
+  final int incomingIndex;
+  final bool forward;
+  final Animation<double> animation;
+  final VoidCallback? onShaderReady;
+
+  const ReaderFullPageChapterTurn({
+    required this.style,
+    required this.turn,
+    required this.layout,
+    required this.incomingIndex,
+    required this.forward,
+    required this.animation,
+    this.onShaderReady,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is ReaderFullPageChapterTurn &&
+      style == other.style &&
+      identical(turn, other.turn) &&
+      identical(layout, other.layout) &&
+      incomingIndex == other.incomingIndex &&
+      forward == other.forward &&
+      identical(animation, other.animation);
+
+  @override
+  int get hashCode => Object.hash(
+    style,
+    identityHashCode(turn),
+    identityHashCode(layout),
+    incomingIndex,
+    forward,
+    identityHashCode(animation),
+  );
+}
+
+/// Bridges [ReaderPagedView]'s active turn state to an ancestor full-page
+/// overlay without triggering notifications during build/layout callbacks.
+class ReaderFullPageTurnController extends ChangeNotifier {
+  Object? _owner;
+  ReaderFullPageTurnState? _state;
+  bool _pendingNotify = false;
+  bool _disposed = false;
+
+  ReaderFullPageTurnState? get state => _state;
+
+  void update(Object owner, ReaderFullPageTurnState? next) {
+    if (_disposed) return;
+    _owner = owner;
+    if (_state == next) return;
+    _state = next;
+    _notifySafely();
+  }
+
+  void clear(Object owner) {
+    if (_disposed || !identical(_owner, owner)) return;
+    _owner = null;
+    if (_state == null) return;
+    _state = null;
+    _notifySafely();
+  }
+
+  void _notifySafely() {
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      if (_pendingNotify) return;
+      _pendingNotify = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _pendingNotify = false;
+        if (_disposed) return;
+        notifyListeners();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
 
 /// One chapter boundary, animated instead of swapped.
 ///
@@ -35,6 +233,7 @@ class ReaderChapterTurn {
   final bool bookmarked;
   final Color? bookmarkColor;
   final double rippleOriginY;
+  final ReaderPageChromeSnapshot? chrome;
 
   /// Accepted ripple turns survive the old pager's disposal. The host may
   /// append taps while the neighbouring chapter is loading; the new pager
@@ -48,6 +247,7 @@ class ReaderChapterTurn {
     this.bookmarked = false,
     this.bookmarkColor,
     this.rippleOriginY = 0.5,
+    this.chrome,
     this.queuedDirections = const [],
   });
 }
@@ -128,6 +328,11 @@ class ReaderPagedView extends StatefulWidget {
   final ReaderChapterTurn? chapterTurn;
   final ValueChanged<ReaderChapterTurn>? onChapterTurnCompleted;
 
+  /// When provided, page-turn transitions (curl, cover, slide, shader and
+  /// chapter boundaries) are published here so the host can paint them across
+  /// the entire reader surface (including header, footer and safe-area insets).
+  final ReaderFullPageTurnController? fullPageTurnController;
+
   const ReaderPagedView({
     super.key,
     required this.layout,
@@ -151,6 +356,7 @@ class ReaderPagedView extends StatefulWidget {
     this.onBookEnd,
     this.chapterTurn,
     this.onChapterTurnCompleted,
+    this.fullPageTurnController,
     this.imageProviderFactory,
     this.onParagraphLongPress,
     this.onParagraphLongPressMoveUpdate,
@@ -224,6 +430,8 @@ class _ReaderPageScrollPhysics extends PageScrollPhysics {
 class ReaderPagedViewState extends State<ReaderPagedView>
     with TickerProviderStateMixin {
   late PageController _controller = _newController();
+  final Object _fullPageTurnOwner = Object();
+  final ValueNotifier<double> _scrollTurnFraction = ValueNotifier<double>(0);
   bool _turning = false;
   bool _boundaryPending = false;
   bool _edgeNotified = false;
@@ -355,6 +563,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
   @override
   void initState() {
     super.initState();
+    _controller.addListener(_onControllerChanged);
     _motionDisabled =
         _isEink ||
         widget.instantSwipe ||
@@ -385,6 +594,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
         }
       });
     }
+    _syncFullPageTurn();
   }
 
   @override
@@ -414,6 +624,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     _chapterTurnOverlayActive = true;
     _chapterTurnAnimation.value = from;
     _chapterTurnAnimationTurn = turn;
+    _syncFullPageTurn();
     _chapterTurnAnimation.animateTo(
       1,
       curve: ReaderPageRipple.tapCurve(_effectiveTurnStyle),
@@ -430,6 +641,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     _chapterTurnOverlayActive = false;
     _chapterTurnAnimationTurn = null;
     setState(() {});
+    _syncFullPageTurn();
     widget.onChapterTurnCompleted?.call(turn);
   }
 
@@ -462,7 +674,106 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     _releaseRippleWaiter();
     _turning = false;
     setState(() {});
+    _syncFullPageTurn();
     _drainQueuedTurns();
+  }
+
+  void _onControllerChanged() {
+    _syncFullPageTurn();
+  }
+
+  void _replaceController() {
+    _controller.removeListener(_onControllerChanged);
+    final oldController = _controller;
+    _controller = _newController();
+    _controller.addListener(_onControllerChanged);
+    oldController.dispose();
+  }
+
+  void _syncFullPageTurn() {
+    final host = widget.fullPageTurnController;
+    if (host == null || !mounted) return;
+    final chapterTurn = widget.chapterTurn;
+    if (chapterTurn != null &&
+        _chapterTurnOverlayActive &&
+        _animatesChapterTurn &&
+        widget.layout.pages.isNotEmpty) {
+      final incomingIndex = widget.pageIndex.clamp(
+        0,
+        widget.layout.pages.length - 1,
+      );
+      host.update(
+        _fullPageTurnOwner,
+        ReaderFullPageChapterTurn(
+          style: _effectiveTurnStyle,
+          turn: chapterTurn,
+          layout: widget.layout,
+          incomingIndex: incomingIndex,
+          forward: chapterTurn.direction >= 0,
+          animation: _chapterTurnAnimation,
+          onShaderReady: _effectiveTurnStyle.usesPageShader
+              ? () {
+                  if (mounted && identical(widget.chapterTurn, chapterTurn)) {
+                    _startChapterTurnAnimation(
+                      chapterTurn,
+                      from: _chapterTurnAnimation.value,
+                    );
+                  }
+                }
+              : null,
+        ),
+      );
+      return;
+    }
+    final curl = _curlTurn;
+    if (curl != null) {
+      final ready = _rippleReady;
+      host.update(
+        _fullPageTurnOwner,
+        ReaderFullPageCurlTurn(
+          style: _effectiveTurnStyle,
+          layout: widget.layout,
+          fromIndex: curl.fromIndex,
+          toIndex: curl.toIndex,
+          forward: curl.direction >= 0,
+          animation: _curlAnimation,
+          originY: _rippleOriginY,
+          turnKey: curl,
+          onShaderReady: _effectiveTurnStyle.usesPageShader
+              ? () {
+                  if (ready != null && !ready.isCompleted) ready.complete();
+                }
+              : null,
+        ),
+      );
+      return;
+    }
+    if ((_effectiveTurnStyle == ReaderPageTurnStyle.slide ||
+            _effectiveTurnStyle == ReaderPageTurnStyle.cover) &&
+        _itemCount > 1) {
+      final current = _attachedPage;
+      if (current != null) {
+        final clamped = current.clamp(0.0, (_itemCount - 1).toDouble());
+        final floor = clamped.floor();
+        final ceil = clamped.ceil();
+        final fraction = clamped - floor;
+        if (floor != ceil && fraction > 0.0005 && fraction < 0.9995) {
+          _scrollTurnFraction.value = fraction;
+          host.update(
+            _fullPageTurnOwner,
+            ReaderFullPageScrollTurn(
+              style: _effectiveTurnStyle,
+              layout: widget.layout,
+              leftIndex: floor,
+              rightIndex: ceil,
+              fraction: _scrollTurnFraction,
+            ),
+          );
+          return;
+        }
+      }
+    }
+    host.update(_fullPageTurnOwner, null);
   }
 
   void _onMotionPolicyChanged() {
@@ -481,9 +792,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     // Switching gesture wrappers remounts PageView. Reattach at the committed
     // page instead of the controller's original initialPage (keepPage is false).
     _cancelPageDrag();
-    final oldController = _controller;
-    _controller = _newController();
-    oldController.dispose();
+    _replaceController();
 
     if (disabled) {
       _cancelPageDrag();
@@ -508,6 +817,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
         _controller.jumpToPage(committed);
       }
       setState(() {});
+      _syncFullPageTurn();
       if (widget.chapterTurn != null) {
         _completeChapterTurnWithoutMotion();
       }
@@ -515,6 +825,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     }
 
     setState(() {});
+    _syncFullPageTurn();
     _warmRipple();
     if (widget.chapterTurn != null &&
         !_chapterTurnAnimation.isAnimating &&
@@ -595,6 +906,12 @@ class ReaderPagedViewState extends State<ReaderPagedView>
   @override
   void didUpdateWidget(covariant ReaderPagedView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(
+      oldWidget.fullPageTurnController,
+      widget.fullPageTurnController,
+    )) {
+      oldWidget.fullPageTurnController?.clear(_fullPageTurnOwner);
+    }
     _onMotionPolicyChanged();
     if (!identical(oldWidget.chapterTurn, widget.chapterTurn)) {
       _rippleChapterInvalidated = false;
@@ -634,8 +951,6 @@ class ReaderPagedViewState extends State<ReaderPagedView>
           ? List<_QueuedPageTurn>.of(_queuedTurns)
           : const <_QueuedPageTurn>[];
       _cancelPageDrag();
-      final oldController = _controller;
-      _controller = _newController();
       _turning = false;
       _boundaryPending = false;
       _dragStartItem = null;
@@ -651,7 +966,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
       _releaseRippleWaiter();
       _curlDragging = false;
       _curlAnimation.reset();
-      oldController.dispose();
+      _replaceController();
       _curlAnimation.duration = Duration(milliseconds: _overlayDurationMs);
       _chapterTurnAnimation.duration = Duration(
         milliseconds: _overlayDurationMs,
@@ -691,6 +1006,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
         }
       });
     }
+    _syncFullPageTurn();
   }
 
   @override
@@ -700,6 +1016,9 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     _queuedTurnGeneration++;
     _queuedTurns.clear();
     _releaseRippleWaiter();
+    widget.fullPageTurnController?.clear(_fullPageTurnOwner);
+    _controller.removeListener(_onControllerChanged);
+    _scrollTurnFraction.dispose();
     _chapterTurnAnimation.dispose();
     _curlAnimation.dispose();
     _controller.dispose();
@@ -759,6 +1078,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
             toIndex: target,
           );
         });
+        _syncFullPageTurn();
         final turn = _curlTurn;
         await _rippleReady?.future;
         if (!mounted || turn == null || !identical(turn, _curlTurn)) return;
@@ -1365,6 +1685,7 @@ class ReaderPagedViewState extends State<ReaderPagedView>
               toIndex: target,
             );
           });
+          _syncFullPageTurn();
           widget.onDragStart();
         }
         // Legado's isCancel, recomputed on every move from the finger's
@@ -1490,13 +1811,17 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     // Keep the pager mounted when overlays appear or disappear, preserving its page.
     // 章节内卷页覆盖层：IgnorePointer，不拦截跟手拖拽；覆盖层内的
     // AnimatedBuilder 只重建卷页子树，不重建整个 PageView。
+    final delegateOverlay = widget.fullPageTurnController != null;
     final content = Stack(
       fit: StackFit.expand,
       children: [
         pager,
-        if (_curlTurn != null)
+        if (!delegateOverlay && _curlTurn != null)
           Positioned.fill(child: IgnorePointer(child: _buildCurlOverlay())),
-        if (turn != null && _chapterTurnOverlayActive && _animatesChapterTurn)
+        if (!delegateOverlay &&
+            turn != null &&
+            _chapterTurnOverlayActive &&
+            _animatesChapterTurn)
           Positioned.fill(
             child: IgnorePointer(child: _buildChapterTurnOverlay(turn)),
           ),
