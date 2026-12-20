@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:smtc_windows/smtc_windows.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -948,24 +949,76 @@ class DesktopPlatform with WindowListener {
           return null;
         }
       case 'fqapp/downloads':
+        if (method == 'getDefaultExportDirectory') {
+          if (isIOSPlatform || isMacOSDesktop) return null;
+          return (await getDownloadsDirectory())?.path;
+        }
+        if (method == 'pickExportDirectory') {
+          if (isIOSPlatform) return null;
+          final picked = await getDirectoryPath(confirmButtonText: '选择导出目录');
+          if (picked == null || picked.trim().isEmpty) return null;
+          final normalized = picked.trim();
+          return {'uri': normalized, 'displayPath': normalized};
+        }
+        if (method == 'releaseExportDirectory') {
+          return null;
+        }
+        if (method == 'openFile') {
+          if (isIOSPlatform) {
+            throw PlatformException(
+              code: 'unsupported_platform',
+              message: '当前平台不支持直接打开本地文件',
+            );
+          }
+          final targetPath = ((args['path'] ?? args['uri']) as String?)?.trim();
+          if (targetPath == null || targetPath.isEmpty) {
+            throw PlatformException(
+              code: 'invalid_argument',
+              message: '文件路径为空',
+            );
+          }
+          await _openLocalFile(targetPath);
+          return true;
+        }
         if (method == 'saveText') {
           final fileName = args['fileName'] as String;
           final rawBytes = args['bytes'];
           final bytes = rawBytes is Uint8List
               ? rawBytes
               : Uint8List.fromList(utf8.encode(args['text'] as String));
-          final path = await _save(fileName, bytes, [
+          final directoryUri = (args['directoryUri'] as String?)?.trim();
+          final saveToDirectory = args['saveToDirectory'] == true;
+          final extensions = [
             switch (fileName.split('.').last.toLowerCase()) {
               'json' => 'json',
               'md' => 'md',
               _ => 'txt',
             },
-          ]);
+          ];
+          final useDirectDir =
+              !isIOSPlatform &&
+              ((directoryUri != null && directoryUri.isNotEmpty) ||
+                  saveToDirectory);
+          final String? path;
+          if (useDirectDir) {
+            path = await _saveToDirectory(
+              fileName,
+              bytes,
+              directoryPath: directoryUri,
+              fallbackExtensions: extensions,
+            );
+          } else {
+            path = await _save(fileName, bytes, extensions);
+          }
           if (path == null) {
             throw PlatformException(code: 'cancelled', message: '已取消保存');
           }
           // iOS 的分享面板写的是应用私有临时目录,不能报成「下载目录」。
-          return {'path': path, 'public': !isIOSPlatform};
+          return {
+            'path': path,
+            if (useDirectDir) 'uri': path,
+            'public': !isIOSPlatform,
+          };
         }
         if (method == 'saveBytes') {
           final fileName = args['fileName'];
@@ -986,11 +1039,31 @@ class DesktopPlatform with WindowListener {
               message: '仅允许保存 EPUB 文件',
             );
           }
-          final path = await _save(fileName, rawBytes, const ['epub']);
+          final directoryUri = (args['directoryUri'] as String?)?.trim();
+          final saveToDirectory = args['saveToDirectory'] == true;
+          final useDirectDir =
+              !isIOSPlatform &&
+              ((directoryUri != null && directoryUri.isNotEmpty) ||
+                  saveToDirectory);
+          final String? path;
+          if (useDirectDir) {
+            path = await _saveToDirectory(
+              fileName,
+              rawBytes,
+              directoryPath: directoryUri,
+              fallbackExtensions: const ['epub'],
+            );
+          } else {
+            path = await _save(fileName, rawBytes, const ['epub']);
+          }
           if (path == null) {
             throw PlatformException(code: 'cancelled', message: '已取消保存');
           }
-          return {'path': path, 'public': !isIOSPlatform};
+          return {
+            'path': path,
+            if (useDirectDir) 'uri': path,
+            'public': !isIOSPlatform,
+          };
         }
         if (method == 'saveImage') {
           final fileName = args['fileName'] as String;
@@ -1356,8 +1429,165 @@ class DesktopPlatform with WindowListener {
     }
   }
 
-  String _safeName(String name) =>
-      name.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_');
+  static final _windowsReservedStem = RegExp(
+    r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$',
+    caseSensitive: false,
+  );
+
+  String _safeName(String name) {
+    final cleaned = name
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_')
+        .replaceAll(RegExp(r'[.\s]+$'), '')
+        .trim();
+    if (cleaned.isEmpty) return '';
+    final dot = cleaned.indexOf('.');
+    final stem = dot >= 0 ? cleaned.substring(0, dot) : cleaned;
+    if (_windowsReservedStem.hasMatch(stem)) {
+      return '_$cleaned';
+    }
+    return cleaned;
+  }
+
+  Future<String?> _saveToDirectory(
+    String name,
+    Uint8List bytes, {
+    String? directoryPath,
+    required List<String> fallbackExtensions,
+  }) async {
+    final trimmedDir = directoryPath?.trim();
+    // On sandboxed macOS, getDownloadsDirectory() resolves inside the app's
+    // private container rather than ~/Downloads; use native Save As instead.
+    if (isMacOSDesktop && (trimmedDir == null || trimmedDir.isEmpty)) {
+      return _save(name, bytes, fallbackExtensions);
+    }
+    String? resolvedDir = (trimmedDir != null && trimmedDir.isNotEmpty)
+        ? trimmedDir
+        : (await getDownloadsDirectory())?.path;
+    if (resolvedDir == null || resolvedDir.isEmpty) {
+      return _save(name, bytes, fallbackExtensions);
+    }
+    try {
+      final dir = Directory(resolvedDir);
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final safeName = _safeName(name);
+      final target = _uniqueFileInDirectory(
+        dir,
+        safeName.isEmpty ? 'book.txt' : safeName,
+      );
+      await target.writeAsBytes(bytes, flush: true);
+      return target.path;
+    } on FileSystemException catch (error) {
+      if (isMacOSDesktop) {
+        return _save(name, bytes, fallbackExtensions);
+      }
+      throw PlatformException(
+        code: 'directory_unavailable',
+        message: '无法写入导出目录：${error.message}',
+      );
+    }
+  }
+
+  File _uniqueFileInDirectory(Directory dir, String fileName) {
+    var candidate = File(p.join(dir.path, fileName));
+    bool occupied(File file) =>
+        FileSystemEntity.typeSync(file.path, followLinks: false) !=
+        FileSystemEntityType.notFound;
+    if (!occupied(candidate)) return candidate;
+    final dot = fileName.lastIndexOf('.');
+    final stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+    final ext = dot > 0 ? fileName.substring(dot) : '';
+    var index = 1;
+    while (occupied(candidate)) {
+      candidate = File(p.join(dir.path, '${stem}_$index$ext'));
+      index++;
+    }
+    return candidate;
+  }
+
+  Future<void> _openLocalFile(String targetPath) async {
+    if (Platform.isWindows) {
+      _openWindowsFile(targetPath);
+      return;
+    }
+    final String executable;
+    if (Platform.isMacOS) {
+      executable = 'open';
+    } else if (Platform.isLinux) {
+      executable = 'xdg-open';
+    } else {
+      throw PlatformException(
+        code: 'unsupported_platform',
+        message: '当前平台不支持直接打开本地文件',
+      );
+    }
+    final ProcessResult result;
+    try {
+      result = await Process.run(executable, [targetPath]);
+    } on ProcessException catch (error) {
+      throw PlatformException(
+        code: 'no_app',
+        message: '系统缺少文件打开工具（$executable）：${error.message}',
+      );
+    }
+    if (result.exitCode != 0) {
+      final stderrText = (result.stderr ?? '').toString().trim();
+      final noApp =
+          (Platform.isLinux && result.exitCode == 3) ||
+          stderrText.toLowerCase().contains('no application knows how to open');
+      throw PlatformException(
+        code: noApp ? 'no_app' : 'open_failed',
+        message: noApp
+            ? '系统未安装可打开此类型文件的应用'
+            : (stderrText.isNotEmpty
+                  ? '无法打开导出文件：$stderrText'
+                  : '无法打开导出文件（退出码 ${result.exitCode}）'),
+      );
+    }
+  }
+
+  void _openWindowsFile(String targetPath) {
+    final shell32 = DynamicLibrary.open('shell32.dll');
+    final shellExecute = shell32
+        .lookupFunction<
+          IntPtr Function(
+            IntPtr hwnd,
+            Pointer<Utf16> lpOperation,
+            Pointer<Utf16> lpFile,
+            Pointer<Utf16> lpParameters,
+            Pointer<Utf16> lpDirectory,
+            Int32 nShowCmd,
+          ),
+          int Function(
+            int hwnd,
+            Pointer<Utf16> lpOperation,
+            Pointer<Utf16> lpFile,
+            Pointer<Utf16> lpParameters,
+            Pointer<Utf16> lpDirectory,
+            int nShowCmd,
+          )
+        >('ShellExecuteW');
+    final verb = 'open'.toNativeUtf16();
+    final file = targetPath.toNativeUtf16();
+    try {
+      // SW_SHOWNORMAL = 1; values <= 32 indicate an error (31 = SE_ERR_NOASSOC).
+      final code = shellExecute(0, verb, file, nullptr, nullptr, 1);
+      if (code <= 32) {
+        if (code == 31) {
+          throw PlatformException(code: 'no_app', message: '系统未安装可打开此类型文件的应用');
+        }
+        throw PlatformException(
+          code: 'open_failed',
+          message: '无法打开导出文件（错误码 $code）',
+        );
+      }
+    } finally {
+      calloc.free(verb);
+      calloc.free(file);
+    }
+  }
+
   Future<String?> _save(
     String name,
     Uint8List bytes,

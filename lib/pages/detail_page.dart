@@ -42,6 +42,7 @@ import '../services/user_facing_error.dart';
 import '../services/video_catalogue.dart';
 import '../widgets/app_ui/app_ui_scope.dart';
 import '../widgets/app_ui/content_anchor.dart';
+import '../widgets/book_export_dialog.dart';
 import '../widgets/detail/classic_detail_directory_section.dart';
 import '../widgets/detail/classic_detail_read_bar.dart';
 import '../widgets/detail/detail_archive.dart';
@@ -860,6 +861,15 @@ class _DetailPageState extends State<DetailPage> {
             icon: CupertinoIcons.headphones,
             label: '听书',
             onPressed: _openListening,
+          ),
+        if (_isBook &&
+            (_allChapters.isNotEmpty || _cachedBook != null) &&
+            constraints.maxWidth >= 420)
+          GlassIconButton(
+            key: const Key('detail_action_export'),
+            icon: CupertinoIcons.share,
+            label: '导出书籍',
+            onPressed: () => unawaited(_openExportDialog()),
           ),
         if (_isBook)
           GlassIconButton(
@@ -2394,6 +2404,26 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
+  Future<void> _openExportDialog() async {
+    if (!_isBook) return;
+    final cache = widget.chapterCache ?? ChapterCacheStore.instance;
+    final freshCachedIds = await cache.cachedChapterIds(_readerId);
+    if (!mounted) return;
+    await showBookExportFlow(
+      context,
+      item: widget.item,
+      authorOverride: _bookDetail?.author.name,
+      coverOverride: _bookDetail?.cover,
+      initialChapters: _allChapters.isNotEmpty ? _allChapters : null,
+      initialCachedChapterIds: freshCachedIds,
+    );
+    if (!mounted) return;
+    final updatedCachedIds = await cache.cachedChapterIds(_readerId);
+    if (mounted) {
+      setState(() => _cachedChapterIds = updatedCachedIds);
+    }
+  }
+
   void _toggleDownload({bool includeIllustrations = false}) {
     if (_allChapters.isEmpty) return;
     final running = _download;
@@ -2541,6 +2571,18 @@ class _DetailPageState extends State<DetailPage> {
                     unawaited(_readCached());
                   },
                 ),
+                if (_isBook)
+                  DetailSheetOption(
+                    key: const Key('detail_export_book'),
+                    icon: LucideIcons.hard_drive_download,
+                    title: '导出书籍',
+                    subtitle: '导出为 TXT 或 EPUB，可选章节范围与保存目录',
+                    enabled: _allChapters.isNotEmpty || cached,
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      unawaited(_openExportDialog());
+                    },
+                  ),
               ],
             ),
           ),

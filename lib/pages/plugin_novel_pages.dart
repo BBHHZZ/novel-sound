@@ -13,6 +13,7 @@ import '../services/plugin_media_router.dart';
 import '../services/reader_history.dart';
 import '../services/search_history_store.dart';
 import '../services/shelf_store.dart';
+import '../widgets/book_export_dialog.dart';
 import '../widgets/book_source_error.dart';
 import '../widgets/book_source_switcher.dart';
 import '../widgets/detail/classic_detail_directory_section.dart';
@@ -970,6 +971,21 @@ class _PluginNovelDetailPageState extends State<PluginNovelDetailPage> {
           ),
         ),
         actions: [
+          if (_kind == 'book' && chapters.isNotEmpty)
+            IconButton(
+              key: const Key('detail_action_export'),
+              tooltip: '导出书籍',
+              onPressed: () => unawaited(
+                showBookExportFlow(
+                  context,
+                  item: media,
+                  authorOverride: author,
+                  coverOverride: media.cover,
+                  initialChapters: chapters,
+                ),
+              ),
+              icon: const Icon(LucideIcons.hard_drive_download, size: 20),
+            ),
           if (_kind == 'book' && chapters.isNotEmpty)
             IconButton(
               key: const Key('detail_action_ai'),
