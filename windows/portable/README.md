@@ -1,6 +1,6 @@
 # Windows x64 便携 ZIP 更新
 
-这是可选的独立发行方式。默认构建保留原来的 Windows 目录、数据迁移和手动检查更新。当前工作流只增加回归测试，不发布便携包，也不接触项目签名密钥。
+这是可选的独立发行方式。默认构建保留原来的 Windows 目录、数据迁移和手动检查更新。普通构建任务不接触项目签名密钥：`windows.yml` 在 master/tag 构建时只暂存未签名的便携应用目录，签名由手动触发的 `windows-portable-sign.yml` 在受保护环境里完成（见下「发布流程」）。
 
 ## 用户操作
 
@@ -19,7 +19,17 @@
 5. 由受保护的发布任务调用 `Signer.exe approve <最终便携ZIP> <ZIP摘要> <目标清单摘要> <已测试的旧程序目录> <旧清单摘要>`。可追加多组经验证的旧目录和摘要。目录应直接包含 `slot.signed`，均使用隔离的发布产物副本。摘要为小写 SHA-256，清单摘要包含签名行。批准仅生成外层 `.zip.signed`，不再改动 ZIP。
 6. 同一 GitHub Release 保留 `fqapp-windows-v<版本>.zip` 和原更新检查需要的报告，另上传便携 ZIP 和同名附加 `.signed` 的清单。发布时复核三个资产的摘要，客户端也会核对。滚动预览复用旧构建时必须保留原始文件和签名，不能用新的标签或发布基准重标旧包。
 
-当前只信任启动器内的单个公钥。没有内置项目密钥、在线换钥或启动器自更新。更换密钥或更新启动器协议需要重新下发经核实的启动器，旧版校验失败时保留手动入口。正式的密钥托管、轮换和发布审批由项目方确定。
+当前只信任启动器内的单个公钥，公钥公开在 `windows/portable/public-key.xml`。没有在线换钥或启动器自更新。更换密钥或更新启动器协议需要重新下发经核实的启动器，旧版校验失败时保留手动入口。
+
+## 发布流程
+
+1. `windows.yml` 在 master 推送或打 `v*` tag 时，额外构建便携变体（`FQAPP_WINDOWS_PORTABLE=true` 及频道/仓库/提交 defines），把未签名应用目录和来源元数据（频道、Windows 提交、版本号、普通 ZIP 摘要）作为 artifact `novel-sound-windows-portable-app` 暂存 30 天。PR 构建不跑这一步，普通任务不接触私钥。
+2. 维护者手动触发 `windows-portable-sign.yml` 的 `pack` 模式，填目标 Release（`preview` 或 `v<版本>`）、三段版本号和上一步的 windows run id。该 workflow 只能从 master 或 `v*` tag 触发，单 job 运行在受保护 Environment `windows-signing` 里：从该 run 的提交检出源码，用 `public-key.xml` 构建启动器和签名工具，核对暂存元数据与请求一致后，把私钥经标准输入喂给 `Signer.exe pack`，将 `fqapp-windows-portable-v<版本>.zip` 上传到目标 Release。此时只有手动安装，没有自动更新。
+3. 源版本到目标版本的数据兼容验证通过后，手动触发 `approve` 模式，填目标 ZIP 摘要、目标清单摘要（pack 输出的 Inventory）和每行一个「源 Release tag 源清单摘要」。它从各源 Release 下载便携 ZIP 取 `versions/A` 作为已测试旧目录，调用 `Signer.exe approve` 生成并上传 `.zip.signed`，自动更新才对这些源版本开放。
+
+首次运行前必须由维护者在 GitHub 仓库设置里建好 Environment `windows-signing`：开启 required reviewers、部署分支只允许 master 和 `v*` tag，并把 RSA-3072 私钥 XML 存为该 Environment 的 secret `WINDOWS_PORTABLE_SIGNING_KEY`。secret 名只存在于 Environment，workflow 不读任何仓库级 secret，未配置时直接失败、不会签名。仓库级旧 secret `WINDOWS_UPDATE_SIGNING_KEY` 在私钥迁入 Environment 后应删除。注意：Environment 不存在时首次运行会被 GitHub 自动创建且无保护规则，所以必须先建好再触发。
+
+滚动预览每次刷新会重建 preview Release，先前手动签好上传的便携 ZIP 会随之消失，需要时按新 windows run 重新 pack；自动把签名并入预览组装要等 Environment 建好后再做。
 
 ## 验收
 
