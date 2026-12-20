@@ -303,6 +303,14 @@ void main() {
     });
 
     testWidgets('系统关闭动画与无障碍浏览开启时阅读页仿真翻页仍正常动画', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(
+            disableAnimations: true,
+            accessibleNavigation: true,
+          );
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
       await const ReaderPreferences(
         pageMode: ReaderPageMode.paged,
         pageTurnStyle: ReaderPageTurnStyle.curl,
