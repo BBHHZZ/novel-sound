@@ -1503,19 +1503,33 @@ class ReaderPagedViewState extends State<ReaderPagedView>
       _buildAutoReadPreview(_wrapPageDrag(_buildPager())),
     );
     // Keep the pager mounted when overlays appear or disappear, preserving its page.
-    // 章节内卷页覆盖层：IgnorePointer，不拦截跟手拖拽；覆盖层内的
-    // AnimatedBuilder 只重建卷页子树，不重建整个 PageView。
+    // 翻页覆盖层：IgnorePointer，不拦截跟手拖拽；覆盖层内的
+    // AnimatedBuilder 只重建翻页子树，不重建整个 PageView。
     //
-    // 覆盖层通过 OverlayPortal 渲染到根 Overlay：不受 SafeArea/ClipRect/
-    // 页脚约束，ReaderPageCurl/ReaderPageRipple 的 LayoutBuilder 拿到的是
+    // 只有仿真卷页（curl）通过 OverlayPortal 渲染到根 Overlay：不受
+    // SafeArea/ClipRect/页脚约束，ReaderPageCurl 的 LayoutBuilder 拿到
     // 整屏 constraints，卷页效果因此铺满全屏（页面内容仍在原区域内）。
+    // 其余样式保留在阅读区内的裁剪，平移/覆盖不会越出阅读区。
+    final fullscreenCurl = _effectiveTurnStyle == ReaderPageTurnStyle.curl;
     final content = Stack(
       fit: StackFit.expand,
-      children: [pager],
+      children: [
+        pager,
+        if (!fullscreenCurl && _curlTurn != null)
+          Positioned.fill(child: IgnorePointer(child: _buildCurlOverlay())),
+        if (!fullscreenCurl &&
+            turn != null &&
+            _chapterTurnOverlayActive &&
+            _animatesChapterTurn)
+          Positioned.fill(
+            child: IgnorePointer(child: _buildChapterTurnOverlay(turn)),
+          ),
+      ],
     );
     return OverlayPortal(
       controller: _curlPortalController,
       overlayChildBuilder: (overlayContext) {
+        if (!fullscreenCurl) return const SizedBox.shrink();
         return Positioned.fill(
           child: IgnorePointer(
             child: Stack(
@@ -1687,8 +1701,8 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     return AnimatedBuilder(
       animation: _curlAnimation,
       builder: (context, _) => ReaderPageCurl(
-        outgoing: _pageWidget(turn.fromIndex),
-        incoming: _pageWidget(turn.toIndex),
+        outgoing: _buildFullscreenPage(_pageWidget(turn.fromIndex)),
+        incoming: _buildFullscreenPage(_pageWidget(turn.toIndex)),
         progress: _curlAnimation.value,
         forward: turn.direction >= 0,
         backgroundColor: widget.backgroundColor,
@@ -1701,20 +1715,16 @@ class ReaderPagedViewState extends State<ReaderPagedView>
   Widget _pageWidget(int index) {
     final pages = widget.layout.pages;
     if (index >= pages.length) {
-      return _buildFullscreenPage(
-        _buildPageSurface(widget.endPage ?? const SizedBox.shrink()),
-      );
+      return _buildPageSurface(widget.endPage ?? const SizedBox.shrink());
     }
-    return _buildFullscreenPage(
-      _buildPageSurface(
-        _withBookmark(
-          ReaderPageContent(
-            page: pages[index],
-            spec: widget.layout.spec,
-            imageProviderFactory: widget.imageProviderFactory,
-          ),
-          bookmarked: widget.bookmarkedPages.contains(index),
+    return _buildPageSurface(
+      _withBookmark(
+        ReaderPageContent(
+          page: pages[index],
+          spec: widget.layout.spec,
+          imageProviderFactory: widget.imageProviderFactory,
         ),
+        bookmarked: widget.bookmarkedPages.contains(index),
       ),
     );
   }
@@ -1849,20 +1859,16 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     if (pages.isEmpty) return const SizedBox.shrink();
     final incomingIndex = widget.pageIndex.clamp(0, pages.length - 1);
     final incoming = pages[incomingIndex];
-    final outgoingPage = _buildFullscreenPage(
-      _buildTurnPage(
-        turn.page,
-        turn.spec,
-        bookmarked: turn.bookmarked,
-        bookmarkColor: turn.bookmarkColor,
-      ),
+    final outgoingPage = _buildTurnPage(
+      turn.page,
+      turn.spec,
+      bookmarked: turn.bookmarked,
+      bookmarkColor: turn.bookmarkColor,
     );
-    final incomingPage = _buildFullscreenPage(
-      _buildTurnPage(
-        incoming,
-        layout.spec,
-        bookmarked: widget.bookmarkedPages.contains(incomingIndex),
-      ),
+    final incomingPage = _buildTurnPage(
+      incoming,
+      layout.spec,
+      bookmarked: widget.bookmarkedPages.contains(incomingIndex),
     );
     final forward = turn.direction >= 0;
     if (_effectiveTurnStyle.usesPageShader) {
@@ -1889,8 +1895,8 @@ class ReaderPagedViewState extends State<ReaderPagedView>
       return AnimatedBuilder(
         animation: _chapterTurnAnimation,
         builder: (context, _) => ReaderPageCurl(
-          outgoing: outgoingPage,
-          incoming: incomingPage,
+          outgoing: _buildFullscreenPage(outgoingPage),
+          incoming: _buildFullscreenPage(incomingPage),
           progress: _chapterTurnAnimation.value,
           forward: forward,
           backgroundColor: widget.backgroundColor,

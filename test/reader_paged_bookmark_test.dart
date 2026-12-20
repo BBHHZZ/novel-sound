@@ -278,7 +278,11 @@ void main() {
               label: 'chapter-$label',
             );
 
-            _expectViewportClipped(acrossChapter, label);
+            if (style != ReaderPageTurnStyle.curl) {
+              // 仿真卷页刻意铺满整屏（覆盖状态栏/页脚区域），不再要求
+              // 裁剪到阅读区；其它翻页样式仍必须裁剪。
+              _expectViewportClipped(acrossChapter, label);
+            }
             // This area belongs to the short page throughout this frame. Its
             // blank paper must mask the long page beneath it, independently of
             // the reference comparison (cover/curl used to leak there too).
@@ -502,8 +506,8 @@ Future<ReaderPagedViewState> _pumpTurnPager(
             ),
           ],
         ),
-        ),
       ),
+    ),
   );
   return key.currentState!;
 }
@@ -575,35 +579,16 @@ Future<Uint8List> _captureTurnFrame(
   return pixels;
 }
 
-/// 翻页效果铺满整屏后，viewport 外允许出现这些合法涂装色：背板色、
-/// 纸色以及 pageBackgroundBuilder 用到的两个装饰色块。出现其它颜色
-/// 说明渲染异常（文字/涂装错位）。
-const _allowedOutsideColors = <List<int>>[
-  [214, 237, 172, 255], // _outsideColor
-  [229, 246, 255, 255], // _pageColor
-  [132, 219, 233, 255], // 0xff84dbe9 background band
-  [198, 161, 237, 255], // 0xffc6a1ed background patch
-];
-
 void _expectViewportClipped(Uint8List pixels, String label) {
   var leakedPixels = 0;
   for (var y = 0; y < 420; y++) {
     for (var x = 0; x < 400; x++) {
       if (_turnViewport.contains(Offset(x.toDouble(), y.toDouble()))) continue;
       final offset = (y * 400 + x) * 4;
-      final color = [
-        pixels[offset],
-        pixels[offset + 1],
-        pixels[offset + 2],
-        pixels[offset + 3],
-      ];
-      final allowed = _allowedOutsideColors.any(
-        (candidate) => candidate[0] == color[0] &&
-            candidate[1] == color[1] &&
-            candidate[2] == color[2] &&
-            candidate[3] == color[3],
-      );
-      if (!allowed) {
+      if (pixels[offset] != 214 ||
+          pixels[offset + 1] != 237 ||
+          pixels[offset + 2] != 172 ||
+          pixels[offset + 3] != 255) {
         leakedPixels++;
       }
     }
@@ -611,7 +596,7 @@ void _expectViewportClipped(Uint8List pixels, String label) {
   expect(
     leakedPixels,
     0,
-    reason: '$label must paint only known colors outside the reader viewport',
+    reason: '$label must clip paint to the reader viewport',
   );
 }
 
