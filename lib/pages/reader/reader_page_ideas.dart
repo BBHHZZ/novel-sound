@@ -230,6 +230,19 @@ extension _ReaderPageIdeas on _ReaderPageState {
               preset: _effectivePreset,
               // Each bubble opens only that paragraph's comments.
               initialParaIndex: focusParaIndex,
+              hideImages: _preferences.hideParagraphCommentImagesFor(
+                _effectivePreset,
+              ),
+              onHideImagesChanged: (hide) {
+                _previewPreferences(
+                  _preferences.copyWith(
+                    paragraphCommentImageMode: hide
+                        ? ReaderParagraphCommentImageMode.hide
+                        : ReaderParagraphCommentImageMode.show,
+                  ),
+                );
+                unawaited(_savePreferences());
+              },
               loadComments: (paragraph, cursor) async {
                 final firstPage = cursor == null || cursor.isEmpty;
                 final key =
