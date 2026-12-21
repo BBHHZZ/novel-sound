@@ -166,7 +166,7 @@ extension _ReaderPageAutoRead on _ReaderPageState {
       await route.completed;
     }
     if (!mounted) return;
-    _readerPanelOpen = false;
+    _releaseReaderPanelIfCurrent();
     if (_autoRead.isActive) {
       await _showAutoReadSheet();
     } else {

@@ -627,6 +627,7 @@ extension _ReaderPageSelection on _ReaderPageState {
       );
     } finally {
       replacement.dispose();
+      _releaseReaderPanelIfCurrent();
     }
   }
 

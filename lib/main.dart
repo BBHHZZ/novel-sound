@@ -3,6 +3,7 @@ import 'dart:io' show Platform, stderr;
 import 'services/tablet_preferences.dart';
 import 'widgets/tablet_layout.dart';
 import 'widgets/liquid_theme_reveal.dart';
+import 'widgets/system_insets_scope.dart';
 import 'services/audio_downloader.dart';
 import 'widgets/desktop_app_frame.dart';
 import 'widgets/desktop_shell_scope.dart';
@@ -458,6 +459,7 @@ class _FqAppState extends State<FqApp> {
     defaultBottomInset: isWindowsDesktop ? 0 : 72,
   );
   final _desktopRoutes = DesktopRouteObserver();
+  final _systemInsets = SystemBottomInsetController();
   // Desktop fullscreen reparents the content; keep the playback owner alive.
   final _audioScopeKey = GlobalKey();
   final _navigatorKey = isMediaDesktop
@@ -484,6 +486,7 @@ class _FqAppState extends State<FqApp> {
     if (!_localDataReady.isCompleted) _localDataReady.complete();
     BackendService.instance.cancelStartupTimeout();
     _audioRoutes.dispose();
+    _systemInsets.dispose();
     super.dispose();
   }
 
@@ -539,39 +542,47 @@ class _FqAppState extends State<FqApp> {
                         // entry read the same discrete style. It is installed in
                         // the builder (not in a page) on purpose; see
                         // [AppUiScope].
-                        Widget app = LiquidThemeReveal(
-                          brightness: Theme.of(context).brightness,
-                          enabled:
-                              themeTransitionEnabledNotifier.value &&
-                              !softwareGpu,
-                          eink: eink,
-                          child: AppUiScope(
-                            store: _styleStore,
-                            child: AnnotatedRegion<SystemUiOverlayStyle>(
-                              // Routes without an AppBar need a live fallback above
-                              // the Navigator; the covered root route cannot paint
-                              // its style. Reader/video annotations still override
-                              // this default.
-                              value:
-                                  (palette.dark
-                                          ? SystemUiOverlayStyle.light
-                                          : SystemUiOverlayStyle.dark)
-                                      .copyWith(
-                                        statusBarColor: palette.canvas,
-                                        systemNavigationBarColor:
-                                            palette.canvas,
-                                        systemNavigationBarDividerColor:
-                                            palette.canvas,
-                                        systemNavigationBarIconBrightness:
-                                            palette.dark
-                                            ? Brightness.light
-                                            : Brightness.dark,
-                                      ),
-                              child: AudioFloatingRouteScope(
-                                routes: _audioRoutes,
-                                child: isWindowsDesktop
-                                    ? DesktopAppFrame(child: playback)
-                                    : playback,
+                        // Keep a stable bottom navigation-bar floor above the
+                        // Navigator and root Overlay so bottom bars never jump
+                        // when immersive pages hide/restore system bars. Placed
+                        // inside the softwareGpu MediaQuery so disableAnimations
+                        // is preserved.
+                        Widget app = StableSystemInsetsScope(
+                          controller: _systemInsets,
+                          child: LiquidThemeReveal(
+                            brightness: Theme.of(context).brightness,
+                            enabled:
+                                themeTransitionEnabledNotifier.value &&
+                                !softwareGpu,
+                            eink: eink,
+                            child: AppUiScope(
+                              store: _styleStore,
+                              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                                // Routes without an AppBar need a live fallback above
+                                // the Navigator; the covered root route cannot paint
+                                // its style. Reader/video annotations still override
+                                // this default.
+                                value:
+                                    (palette.dark
+                                            ? SystemUiOverlayStyle.light
+                                            : SystemUiOverlayStyle.dark)
+                                        .copyWith(
+                                          statusBarColor: palette.canvas,
+                                          systemNavigationBarColor:
+                                              palette.canvas,
+                                          systemNavigationBarDividerColor:
+                                              palette.canvas,
+                                          systemNavigationBarIconBrightness:
+                                              palette.dark
+                                              ? Brightness.light
+                                              : Brightness.dark,
+                                        ),
+                                child: AudioFloatingRouteScope(
+                                  routes: _audioRoutes,
+                                  child: isWindowsDesktop
+                                      ? DesktopAppFrame(child: playback)
+                                      : playback,
+                                ),
                               ),
                             ),
                           ),

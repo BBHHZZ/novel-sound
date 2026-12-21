@@ -1135,7 +1135,14 @@ extension _ReaderPageBuild on _ReaderPageState {
     final surface = PopScope<Object?>(
       canPop: !_controlsVisible && !_autoRead.isActive,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
+        if (didPop) {
+          _poppingRoute = true;
+          _ideasSheetOpen = false;
+          _readerPanelOpen = false;
+          _syncDesktopShell();
+          _syncSystemBars();
+          return;
+        }
         if (_controlsVisible) {
           _toggleControls();
         } else if (_autoRead.isActive) {
@@ -1613,98 +1620,104 @@ extension _ReaderPageBuild on _ReaderPageState {
     bool includeDisplayEntries = true,
   }) async {
     _readerPanelOpen = true;
-    final action = await showGlassMenu<String>(
-      context: anchor,
-      reduceMotion: _reduceReaderMotion,
-      preferBelow: preferBelow,
-      compactWidth: compactWidth,
-      builder: (menu) {
-        final column = Column(
-          mainAxisSize: MainAxisSize.min,
-          // Compact classic menus hug their widest label; stretching every row
-          // to that width keeps the icons/labels on one left edge.
-          crossAxisAlignment: compactWidth
-              ? CrossAxisAlignment.stretch
-              : CrossAxisAlignment.center,
-          children: [
-            if (!widget.localOnly && !_readerBookIsImported)
+    final String? action;
+    try {
+      action = await showGlassMenu<String>(
+        context: anchor,
+        reduceMotion: _reduceReaderMotion,
+        preferBelow: preferBelow,
+        compactWidth: compactWidth,
+        useRawSystemInsets: true,
+        builder: (menu) {
+          final column = Column(
+            mainAxisSize: MainAxisSize.min,
+            // Compact classic menus hug their widest label; stretching every row
+            // to that width keeps the icons/labels on one left edge.
+            crossAxisAlignment: compactWidth
+                ? CrossAxisAlignment.stretch
+                : CrossAxisAlignment.center,
+            children: [
+              if (!widget.localOnly && !_readerBookIsImported)
+                GlassMenuItem(
+                  key: ValueKey('${keyPrefix}reader-cache'),
+                  icon: CupertinoIcons.tray_arrow_down,
+                  label: '缓存',
+                  onPressed: () => Navigator.pop(menu, 'cache'),
+                ),
+              if (_canRefreshCurrentOnlineChapter)
+                GlassMenuItem(
+                  key: ValueKey('${keyPrefix}reader-refresh-chapter'),
+                  icon: LucideIcons.refresh_cw,
+                  label: _refreshingCurrentChapter ? '正在刷新本章…' : '刷新本章',
+                  enabled: !_refreshingCurrentChapter,
+                  order: 1,
+                  onPressed: () => Navigator.pop(menu, 'refresh-chapter'),
+                ),
+              if (!_loading &&
+                  _error == null &&
+                  _ideas.total > 0 &&
+                  _chapterEndParagraph() != null)
+                GlassMenuItem(
+                  key: ValueKey('${keyPrefix}reader-toolbar-chapter-comments'),
+                  icon: CupertinoIcons.chat_bubble,
+                  label: '本章评论',
+                  order: 2,
+                  onPressed: () => Navigator.pop(menu, 'comments'),
+                ),
               GlassMenuItem(
-                key: ValueKey('${keyPrefix}reader-cache'),
-                icon: CupertinoIcons.tray_arrow_down,
-                label: '缓存',
-                onPressed: () => Navigator.pop(menu, 'cache'),
+                key: ValueKey('${keyPrefix}reader-shelf-button'),
+                icon: inShelf(_shelfEntry)
+                    ? CupertinoIcons.bookmark_fill
+                    : CupertinoIcons.bookmark,
+                label: inShelf(_shelfEntry) ? '已在书架' : '加入书架',
+                order: 3,
+                onPressed: () => Navigator.pop(menu, 'shelf'),
               ),
-            if (_canRefreshCurrentOnlineChapter)
-              GlassMenuItem(
-                key: ValueKey('${keyPrefix}reader-refresh-chapter'),
-                icon: LucideIcons.refresh_cw,
-                label: _refreshingCurrentChapter ? '正在刷新本章…' : '刷新本章',
-                enabled: !_refreshingCurrentChapter,
-                order: 1,
-                onPressed: () => Navigator.pop(menu, 'refresh-chapter'),
-              ),
-            if (!_loading &&
-                _error == null &&
-                _ideas.total > 0 &&
-                _chapterEndParagraph() != null)
-              GlassMenuItem(
-                key: ValueKey('${keyPrefix}reader-toolbar-chapter-comments'),
-                icon: CupertinoIcons.chat_bubble,
-                label: '本章评论',
-                order: 2,
-                onPressed: () => Navigator.pop(menu, 'comments'),
-              ),
-            GlassMenuItem(
-              key: ValueKey('${keyPrefix}reader-shelf-button'),
-              icon: inShelf(_shelfEntry)
-                  ? CupertinoIcons.bookmark_fill
-                  : CupertinoIcons.bookmark,
-              label: inShelf(_shelfEntry) ? '已在书架' : '加入书架',
-              order: 3,
-              onPressed: () => Navigator.pop(menu, 'shelf'),
-            ),
-            // The default eight tools leave bookmark management in overflow.
-            if (includeBookmarks)
-              GlassMenuItem(
-                key: ValueKey('${keyPrefix}reader-bookmarks-entry'),
-                icon: CupertinoIcons.bookmark,
-                label: '书签',
-                order: 4,
-                onPressed: () => Navigator.pop(menu, 'bookmarks'),
-              ),
-            if (includeDisplayEntries && !_loading && _progressReady)
-              GlassMenuItem(
-                key: ValueKey('${keyPrefix}reader-find-entry'),
-                icon: CupertinoIcons.search,
-                label: '本章查找',
-                order: 5,
-                onPressed: () => Navigator.pop(menu, 'find'),
-              ),
-            // 经典主题的菜单只保留动作项；阅读设置与隐藏控件分别由底板“设置”
-            // 和点击正文中央承担，菜单里不再重复。
-            if (includeDisplayEntries)
-              GlassMenuItem(
-                key: ValueKey('${keyPrefix}reader-more-settings'),
-                icon: CupertinoIcons.textformat,
-                label: '阅读设置',
-                order: 5,
-                onPressed: () => Navigator.pop(menu, 'settings'),
-              ),
-            if (includeDisplayEntries)
-              GlassMenuItem(
-                key: ValueKey('${keyPrefix}reader-more-hide'),
-                icon: CupertinoIcons.chevron_up,
-                label: '专注阅读 · 隐藏控件',
-                order: 6,
-                onPressed: () => Navigator.pop(menu, 'hide'),
-              ),
-          ],
-        );
-        // IntrinsicWidth resolves the widest row, then stretch fills exactly
-        // that width; without it stretch would take the whole 248dp cap.
-        return compactWidth ? IntrinsicWidth(child: column) : column;
-      },
-    );
+              // The default eight tools leave bookmark management in overflow.
+              if (includeBookmarks)
+                GlassMenuItem(
+                  key: ValueKey('${keyPrefix}reader-bookmarks-entry'),
+                  icon: CupertinoIcons.bookmark,
+                  label: '书签',
+                  order: 4,
+                  onPressed: () => Navigator.pop(menu, 'bookmarks'),
+                ),
+              if (includeDisplayEntries && !_loading && _progressReady)
+                GlassMenuItem(
+                  key: ValueKey('${keyPrefix}reader-find-entry'),
+                  icon: CupertinoIcons.search,
+                  label: '本章查找',
+                  order: 5,
+                  onPressed: () => Navigator.pop(menu, 'find'),
+                ),
+              // 经典主题的菜单只保留动作项；阅读设置与隐藏控件分别由底板“设置”
+              // 和点击正文中央承担，菜单里不再重复。
+              if (includeDisplayEntries)
+                GlassMenuItem(
+                  key: ValueKey('${keyPrefix}reader-more-settings'),
+                  icon: CupertinoIcons.textformat,
+                  label: '阅读设置',
+                  order: 5,
+                  onPressed: () => Navigator.pop(menu, 'settings'),
+                ),
+              if (includeDisplayEntries)
+                GlassMenuItem(
+                  key: ValueKey('${keyPrefix}reader-more-hide'),
+                  icon: CupertinoIcons.chevron_up,
+                  label: '专注阅读 · 隐藏控件',
+                  order: 6,
+                  onPressed: () => Navigator.pop(menu, 'hide'),
+                ),
+            ],
+          );
+          // IntrinsicWidth resolves the widest row, then stretch fills exactly
+          // that width; without it stretch would take the whole 248dp cap.
+          return compactWidth ? IntrinsicWidth(child: column) : column;
+        },
+      );
+    } finally {
+      _releaseReaderPanelIfCurrent();
+    }
     if (!mounted) return;
     switch (action) {
       case 'cache':

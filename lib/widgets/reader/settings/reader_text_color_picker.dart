@@ -3,6 +3,7 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../services/reader_preferences.dart';
+import '../../system_insets_scope.dart';
 import '../reader_theme.dart';
 
 /// Result returned by [showReaderColorPickerSheet].
@@ -55,13 +56,15 @@ Future<ReaderColorPickerResult?> showReaderColorPickerSheet(
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => _ReaderColorPickerSheet(
-      title: title,
-      initialColor: opaqueInitial,
-      companionColor: companionColor,
-      editingBackground: editingBackground,
-      allowReset: allowReset,
-      resetLabel: resetLabel,
+    builder: (_) => RawSystemInsets(
+      child: _ReaderColorPickerSheet(
+        title: title,
+        initialColor: opaqueInitial,
+        companionColor: companionColor,
+        editingBackground: editingBackground,
+        allowReset: allowReset,
+        resetLabel: resetLabel,
+      ),
     ),
   );
 }

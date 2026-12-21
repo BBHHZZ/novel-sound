@@ -13,6 +13,8 @@ extension _ReaderPagePreferences on _ReaderPageState {
   bool get _ownsDesktopShell =>
       isWindowsDesktop &&
       mounted &&
+      !_poppingRoute &&
+      !_leavingForChildRoute &&
       _chapters.isNotEmpty &&
       (_routeCurrent || _ideasSheetOpen || _readerPanelOpen);
 
@@ -189,10 +191,37 @@ extension _ReaderPagePreferences on _ReaderPageState {
     );
   }
 
+  void _releaseReaderPanelIfCurrent() {
+    if (!mounted || !_readerPanelOpen) return;
+    if (_routeCurrent) {
+      _readerPanelOpen = false;
+      _syncDesktopShell();
+      _syncSystemBars();
+    }
+  }
+
+  void _releaseSystemBarsForChildRoute() {
+    _readerPanelOpen = false;
+    _leavingForChildRoute = true;
+    _syncDesktopShell();
+    _syncSystemBars();
+  }
+
+  void _finishChildRouteNavigation() {
+    if (!mounted || !_leavingForChildRoute) return;
+    if (_routeCurrent) {
+      _leavingForChildRoute = false;
+      _syncDesktopShell();
+      _syncSystemBars();
+    }
+  }
+
   void _syncSystemBars({bool force = false}) {
     if (!_preferencesReady) return;
     final request = (
       enabled:
+          !_poppingRoute &&
+          !_leavingForChildRoute &&
           _deviceActive &&
           (_routeCurrent || _ideasSheetOpen || _readerPanelOpen) &&
           _chapters.isNotEmpty,
@@ -626,15 +655,17 @@ extension _ReaderPagePreferences on _ReaderPageState {
 
   Future<void> _showTextReplacement() async {
     _pauseAutoTurn();
-    _readerPanelOpen = false;
-    _syncDesktopShell();
-    _syncSystemBars();
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => TextReplacementPage(store: _replacementStore),
-      ),
-    );
+    _releaseSystemBarsForChildRoute();
+    try {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => TextReplacementPage(store: _replacementStore),
+        ),
+      );
+    } finally {
+      _finishChildRouteNavigation();
+    }
   }
 
   Future<void> _showAppearanceSettings({
@@ -697,6 +728,7 @@ extension _ReaderPagePreferences on _ReaderPageState {
     } finally {
       if (mounted) {
         _setSettingsPreview(false);
+        _releaseReaderPanelIfCurrent();
         // didChangeDependencies releases panel ownership after reverse motion.
         _maybeEinkRefresh();
         await _savePreferences();
@@ -782,19 +814,21 @@ extension _ReaderPagePreferences on _ReaderPageState {
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
         ),
-        builder: (context) => ChapterCacheSheet(
-          book: _cachedBook,
-          readingOrder: _chapters,
-          currentIndex: _index,
-          cache: _diskCache,
-          loader: _fetchChapter,
-          onContentAvailable: _onChapterContentAvailable,
-          shell: ChapterCacheShell.reader,
-          readerPreset: preset,
+        builder: (context) => RawSystemInsets(
+          child: ChapterCacheSheet(
+            book: _cachedBook,
+            readingOrder: _chapters,
+            currentIndex: _index,
+            cache: _diskCache,
+            loader: _fetchChapter,
+            onContentAvailable: _onChapterContentAvailable,
+            shell: ChapterCacheShell.reader,
+            readerPreset: preset,
+          ),
         ),
       );
     } finally {
-      _readerPanelOpen = false;
+      _releaseReaderPanelIfCurrent();
       _tocCachedIdsFuture = null;
       if (mounted) _setState(() {});
     }

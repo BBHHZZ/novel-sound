@@ -11,6 +11,7 @@ import '../../services/platform_channel.dart';
 import '../../services/reader_device.dart';
 import '../../services/reader_highlight_rules.dart';
 import '../../services/reader_preferences.dart';
+import '../system_insets_scope.dart';
 import 'reader_configurable_tips.dart';
 import 'reader_rule_rendering.dart';
 import 'settings/reader_settings_widgets.dart';
@@ -26,11 +27,13 @@ Future<void> showReaderAdvancedStyleSheet(
   isScrollControlled: true,
   useSafeArea: true,
   backgroundColor: Colors.transparent,
-  builder: (_) => _AdvancedStyleSheet(
-    preferences: preferences,
-    onChanged: onChanged,
-    onPickImage: onPickImage,
-    onPickFont: onPickFont,
+  builder: (_) => RawSystemInsets(
+    child: _AdvancedStyleSheet(
+      preferences: preferences,
+      onChanged: onChanged,
+      onPickImage: onPickImage,
+      onPickFont: onPickFont,
+    ),
   ),
 );
 
@@ -589,18 +592,22 @@ class _AdvancedStyleSheetState extends State<_AdvancedStyleSheet> {
       useSafeArea: true,
       showDragHandle: true,
       backgroundColor: panelStyle.background,
-      builder: (_) => ReaderSettingsTheme(
-        preset: preset,
-        child: Theme(
-          data: panelTheme,
-          child: Material(
-            color: panelStyle.background,
-            child: _RuleEditor(
-              rule:
-                  rule ??
-                  ReaderHighlightRule({'id': ReaderHighlightRuleStore.newId()}),
-              onPickImage: widget.onPickImage,
-              onPickFont: widget.onPickFont,
+      builder: (_) => RawSystemInsets(
+        child: ReaderSettingsTheme(
+          preset: preset,
+          child: Theme(
+            data: panelTheme,
+            child: Material(
+              color: panelStyle.background,
+              child: _RuleEditor(
+                rule:
+                    rule ??
+                    ReaderHighlightRule({
+                      'id': ReaderHighlightRuleStore.newId(),
+                    }),
+                onPickImage: widget.onPickImage,
+                onPickFont: widget.onPickFont,
+              ),
             ),
           ),
         ),
