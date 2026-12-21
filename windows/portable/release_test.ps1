@@ -67,11 +67,17 @@ class Reader {
         $release = Join-Path $work "release$i"
         $normal = "$work\base$i.zip"
         [IO.File]::WriteAllText("$payload\data\app.so", "$i")
+        # Both builds reuse the same staging directory, as in windows.yml.
+        Copy-Item -LiteralPath "$PSScriptRoot\..\..\WINDOWS.md" -Destination "$payload\使用说明.md" -Force
         [IO.Compression.ZipFile]::CreateFromDirectory($payload,$normal)
+        Copy-Item -LiteralPath "$PSScriptRoot\USER_GUIDE.md" -Destination "$payload\使用说明.md" -Force
         Invoke-PortableSignature @('pack','preview',("$i" * 40),'1.0.207',$normal,$payload,$release)
         $zip = Join-Path $release 'fqapp-windows-portable-v1.0.207.zip'
         [IO.Compression.ZipFile]::ExtractToDirectory($zip,"$release\unpacked")
         $slot = "$release\unpacked\versions\A"
+        if ((Get-Digest "$slot\使用说明.md") -ne (Get-Digest "$PSScriptRoot\USER_GUIDE.md")) {
+            throw 'Wrong portable guide in signed ZIP'
+        }
         $target = Get-Digest "$slot\slot.signed"
         if ($i -gt 1) {
             Invoke-PortableSignature @('approve',$zip,(Get-Digest $zip),$target,$prior,$source)

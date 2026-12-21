@@ -347,7 +347,7 @@ jobs:
           }
           if (Test-Path "$src/slot.signed") { throw 'Staged portable directory must stay unsigned' }
           Copy-Item LICENSE "$src/LICENSE.txt" -Force
-          Copy-Item WINDOWS.md "$src/使用说明.md" -Force
+          Copy-Item windows/portable/USER_GUIDE.md "$src/使用说明.md" -Force
           Compress-Archive -Path "$src/*" -DestinationPath 'fqapp-windows-portable-app.zip' -Force
           $version = ((Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value -split '\+')[0]
           $metadata = [ordered]@{
