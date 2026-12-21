@@ -13,6 +13,9 @@ import '../services/app_theme_style.dart';
 import '../services/app_style_tokens.dart';
 import '../services/audio_preferences.dart';
 import '../services/audio_tone_catalog.dart';
+import '../services/backend_service.dart';
+import '../services/failover_backend_transport.dart';
+import '../services/vps_fallback_preferences.dart';
 import '../widgets/audio/default_voice_sheet.dart';
 import '../services/platform_capabilities.dart';
 import '../services/drama_feature_preferences.dart';
@@ -48,6 +51,7 @@ import 'plugin_manager_page.dart';
 import 'api_service_page.dart';
 import 'lan_web_transfer_page.dart';
 import 'proxy_settings_page.dart';
+import 'vps_fallback_settings_page.dart';
 import 'boss_key_settings_page.dart';
 import 'playback_hotkey_settings_page.dart';
 import 'cached_library_page.dart';
@@ -616,14 +620,40 @@ class _SettingsPageState extends State<SettingsPage> {
         icon: SettingsCategoryIcons.service,
         title: l10n.settingsNetworkTitle,
         subtitle: (isWindowsDesktop || isLinuxDesktop)
-            ? '代理、局域网传书与接口'
-            : '局域网传书与接口服务',
+            ? '代理、后端线路与接口服务'
+            : '后端线路、局域网传书与接口',
         group: SettingsCategoryGroup.dataAndExtensions,
-        keywords: const ['网络设置', '代理', '局域网传书', 'Wi-Fi', '接口服务', '日志'],
+        keywords: const [
+          '网络设置',
+          '代理',
+          'VPS',
+          '兜底',
+          '后端',
+          '线路',
+          '切换',
+          '域名',
+          '局域网传书',
+          'Wi-Fi',
+          '接口服务',
+          '日志',
+        ],
         sections: [
           SettingsCategorySection(
             title: '连接与服务',
             items: [
+              SettingsItem(
+                icon: CupertinoIcons.arrow_branch,
+                title: '后端线路',
+                subtitle: '本地核心与 VPS 兜底后端自动切换',
+                keywords: const ['VPS', '兜底', '后端', '线路', '切换', '域名'],
+                trailingBuilder: (_) => const _BackendRouteTrailing(),
+                onTap: (context, _) => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const VpsFallbackSettingsPage(),
+                  ),
+                ),
+              ),
               if (isWindowsDesktop || isLinuxDesktop)
                 SettingsItem(
                   icon: CupertinoIcons.arrow_right_arrow_left,
@@ -1376,6 +1406,33 @@ class _SettingsPageState extends State<SettingsPage> {
         ).showSnackBar(const SnackBar(content: Text('清空失败，请重试')));
       }
     }
+  }
+}
+
+class _BackendRouteTrailing extends StatelessWidget {
+  const _BackendRouteTrailing();
+
+  @override
+  Widget build(BuildContext context) {
+    final failover = BackendService.instance.failoverTransport;
+    if (failover != null) {
+      return ValueListenableBuilder<BackendRouteSnapshot>(
+        valueListenable: failover.state,
+        builder: (_, snapshot, _) => Text(
+          snapshot.summaryLabel,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      );
+    }
+    return ValueListenableBuilder<VpsFallbackConfig>(
+      valueListenable: VpsFallbackPreferences.instance.config,
+      builder: (_, config, _) => Text(
+        config.mode.shortLabel,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
   }
 }
 

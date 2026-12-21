@@ -191,7 +191,7 @@ class ApiClient {
 
   /// Converts a backend-relative resource (`/src/foo.mp4`) into a URL the
   /// Flutter networking plugins can consume. JSON API paths stay untouched.
-  String absoluteUrl(String value) {
+  String absoluteUrl(String value, {String? resourceBase}) {
     final raw = value.trim();
     if (raw.isEmpty) return raw;
     final parsed = Uri.tryParse(raw);
@@ -202,7 +202,7 @@ class ApiClient {
       }
       return raw;
     }
-    return resolveBackendResource(_resourceBase, raw);
+    return resolveBackendResource(resourceBase ?? _resourceBase, raw);
   }
 
   /// Decodes and envelope-checks a response body.
@@ -232,6 +232,20 @@ class ApiClient {
     String method = 'GET',
     Uint8List? body,
     PlaybackPurpose? playbackPurpose,
+  }) async => (await _sendWithMeta(
+    url,
+    timeout: timeout,
+    method: method,
+    body: body,
+    playbackPurpose: playbackPurpose,
+  )).response;
+
+  Future<_TransportResult> _sendWithMeta(
+    String url, {
+    Duration? timeout,
+    String method = 'GET',
+    Uint8List? body,
+    PlaybackPurpose? playbackPurpose,
   }) {
     // The transport owns the deadline: cancelling drops the in-flight Rust
     // dispatch (and therefore the upstream request, its retry backoff and any
@@ -249,7 +263,7 @@ class ApiClient {
     final watch = Stopwatch()..start();
     Duration? queueTime;
     final future = _gate.run(
-      '$method $url ${effectiveTimeout.inMilliseconds}',
+      '${_transport.routeEpoch} $method $url ${effectiveTimeout.inMilliseconds}',
       request: request is BackendRequest ? request : null,
       share: method == 'GET' && body == null,
       timeout: effectiveTimeout,
@@ -270,22 +284,23 @@ class ApiClient {
           timeout: remaining,
           request: request is BackendRequest ? request : null,
         );
-        return http.Response.bytes(
+        final httpResponse = http.Response.bytes(
           response.body,
           response.statusCode,
           headers: response.contentType.isEmpty
               ? const {}
               : {'content-type': response.contentType},
         );
+        return _TransportResult(httpResponse, response.resourceBase);
       },
     );
     // 只观察，不改变返回语义：错误照常传播给调用方。
     future.then(
-      (response) {
+      (result) {
         watch.stop();
         AppLog.d(
           'api',
-          '$route ${response.statusCode} ${watch.elapsedMilliseconds}ms '
+          '$route ${result.response.statusCode} ${watch.elapsedMilliseconds}ms '
               'queue=${queueTime?.inMilliseconds ?? 'shared'}$purposeSuffix',
         );
       },
@@ -680,7 +695,7 @@ class ApiClient {
     PlaybackPurpose? purpose,
     bool transcode = false,
   }) async {
-    final r = await _get(
+    final result = await _sendWithMeta(
       _contentUrl(
         itemId,
         tab: tab,
@@ -690,7 +705,43 @@ class ApiClient {
       ),
       playbackPurpose: (tab == '短剧' || tab == '漫剧') ? purpose : null,
     );
-    return _decodeAsync(r);
+    final payload = await _decodeAsync(result.response);
+    final resourceBase = result.resourceBase;
+    if (resourceBase != null) {
+      _resolveContentResourceUrls(payload, resourceBase);
+    }
+    return payload;
+  }
+
+  static void _resolveContentResourceUrls(
+    Map<String, dynamic> payload,
+    String resourceBase,
+  ) {
+    void resolveInMap(Map<dynamic, dynamic> map) {
+      for (final field in const ['video_url', 'main_url']) {
+        final raw = map[field];
+        if (raw is String && raw.trim().startsWith('/src/')) {
+          map[field] = resolveBackendResource(resourceBase, raw.trim());
+        }
+      }
+      final variants = map['variants'];
+      if (variants is List) {
+        for (final entry in variants) {
+          if (entry is Map) {
+            final raw = entry['url'];
+            if (raw is String && raw.trim().startsWith('/src/')) {
+              entry['url'] = resolveBackendResource(resourceBase, raw.trim());
+            }
+          }
+        }
+      }
+    }
+
+    resolveInMap(payload);
+    final data = payload['data'];
+    if (data is Map) {
+      resolveInMap(data);
+    }
   }
 
   /// Resolve the playable audio model for [itemId].
@@ -720,16 +771,16 @@ class ApiClient {
     // tone_id — the legacy video_model/mget bridge ignores it, which made
     // switching 智能朗读 a no-op. A pure-TTS book answers NO_THIS_TONE for
     // tone 0, so the caller falls back to the first selectable voice.
-    final response = await _get(
+    final result = await _sendWithMeta(
       _url(
         '/api/v1/audio/books/${Uri.encodeComponent(trimmedBookId)}'
         '/chapters/${Uri.encodeComponent(itemId)}',
         {'tone_id': selectedTone},
       ),
     );
-    final statusCode = response.statusCode;
-    final bodyBytes = response.bodyBytes;
-    final baseUrl = _resourceBase;
+    final statusCode = result.response.statusCode;
+    final bodyBytes = result.response.bodyBytes;
+    final baseUrl = result.resourceBase ?? _resourceBase;
     return Isolate.run(() {
       final payload = _decodeEnvelope(statusCode, bodyBytes);
       try {
@@ -1653,13 +1704,13 @@ class ApiClient {
 
   /// Returns comic pages in backend order with absolute HTTP(S) URLs.
   Future<List<ComicImage>> comicImages(String itemId, {String? bookId}) async {
-    final response = await _get(
+    final result = await _sendWithMeta(
       _contentUrl(itemId, tab: '漫画', bookId: bookId),
       timeout: _comicTimeout,
     );
-    final statusCode = response.statusCode;
-    final bodyBytes = response.bodyBytes;
-    final baseUrl = _resourceBase;
+    final statusCode = result.response.statusCode;
+    final bodyBytes = result.response.bodyBytes;
+    final baseUrl = result.resourceBase ?? _resourceBase;
     return Isolate.run(() {
       try {
         return parseComicImages(
@@ -1701,12 +1752,12 @@ class ApiClient {
   }) async {
     final stopwatch = Stopwatch()..start();
     try {
-      final response = await _get(
+      final result = await _sendWithMeta(
         _url('/api/v1/chapters/${Uri.encodeComponent(itemId)}/novel', {}),
       );
-      final status = response.statusCode;
-      final bytes = response.bodyBytes;
-      final baseUrl = _resourceBase;
+      final status = result.response.statusCode;
+      final bytes = result.response.bodyBytes;
+      final baseUrl = result.resourceBase ?? _resourceBase;
       return await Isolate.run(() {
         final payload = _decodeEnvelope(status, bytes);
         final data = payload['data'];
@@ -2089,6 +2140,13 @@ class ApiClient {
       return false;
     }
   }
+}
+
+class _TransportResult {
+  const _TransportResult(this.response, this.resourceBase);
+
+  final http.Response response;
+  final String? resourceBase;
 }
 
 String? _errorMessageFromBody(List<int> bodyBytes) {
