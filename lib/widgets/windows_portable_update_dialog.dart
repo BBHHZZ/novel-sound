@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_build_info.dart';
@@ -27,12 +28,16 @@ class WindowsUpdateDialog extends StatefulWidget {
 }
 
 class _UpdateDialogState extends State<WindowsUpdateDialog> {
-  late final bool recovered = widget.portable?.recovered == true;
+  late final recovery = widget.portable?.recovered == true
+      ? widget.portable!.recovery
+      : null;
   _Phase phase = _Phase.checking;
   WindowsUpdateResult? result;
   double progress = 0;
   int bytes = 0;
-  String error = '';
+  UpdateFailure? failure;
+  String failureStage = '';
+  String? copyStatus;
   bool cancelling = false;
 
   @override
@@ -43,12 +48,21 @@ class _UpdateDialogState extends State<WindowsUpdateDialog> {
 
   void _failed(Object reason) {
     if (!mounted) return;
-    final failure = reason is UpdateFailure
-        ? reason
-        : const UpdateFailure('IO');
+    final error = reason is UpdateFailure ? reason : const UpdateFailure('IO');
     setState(() {
-      phase = failure.code == 'VERIFY' ? _Phase.manual : _Phase.failed;
-      error = failure.message;
+      final checkingSpace =
+          error.code == 'SPACE_CHECK' || error.requiredBytes != null;
+      failureStage = switch (phase) {
+        _Phase.verifying when checkingSpace => '解压前空间检查',
+        _ when checkingSpace => '下载前空间检查',
+        _Phase.checking when result != null => '检查更新清单',
+        _Phase.downloading => '下载更新包',
+        _Phase.verifying => '校验和解压',
+        _Phase.restarting => '保存并重启',
+        _ => '检查发布信息',
+      };
+      phase = error.manual ? _Phase.manual : _Phase.failed;
+      failure = error;
     });
   }
 
@@ -86,13 +100,21 @@ class _UpdateDialogState extends State<WindowsUpdateDialog> {
     }
   }
 
+  bool get _canRetry =>
+      phase == _Phase.failed ||
+      (phase == _Phase.manual &&
+          widget.portable != null &&
+          (result?.status == UpdateStatus.unavailable ||
+              result?.status == UpdateStatus.rateLimited));
+
   void _retry() {
-    if (phase != _Phase.failed) return;
+    if (!_canRetry) return;
     setState(() {
       result = null;
       phase = _Phase.checking;
       cancelling = false;
-      error = '';
+      failure = null;
+      copyStatus = null;
     });
     _check();
   }
@@ -103,6 +125,7 @@ class _UpdateDialogState extends State<WindowsUpdateDialog> {
     setState(() {
       phase = _Phase.downloading;
       progress = 0;
+      copyStatus = null;
     });
     try {
       await portable.stage((value) {
@@ -122,6 +145,64 @@ class _UpdateDialogState extends State<WindowsUpdateDialog> {
     } catch (e) {
       _failed(e);
     }
+  }
+
+  static final _version = RegExp(r'^\d{1,9}(?:\.\d{1,9}){2}(?: \(\d{1,9}\))?$');
+  static final _target = RegExp(
+    r'^\d{1,9}(?:\.\d{1,9}){2}(?: · [0-9a-f]{7})?$',
+  );
+
+  // Build a report from fixed labels and validated build identifiers only.
+  // Never copy exception text, URLs, the release response or launcher logs.
+  String? _diagnostics(String message, String detail) {
+    if (widget.portable == null || failure?.code == 'CANCELLED') return null;
+    final code =
+        failure?.code ??
+        switch (result?.status) {
+          UpdateStatus.available when phase == _Phase.manual => 'NO_METADATA',
+          UpdateStatus.unverified => 'UNVERIFIED',
+          UpdateStatus.unsupported => 'UNSUPPORTED',
+          UpdateStatus.rateLimited => 'RATE_LIMITED',
+          UpdateStatus.unavailable => 'UNAVAILABLE',
+          _ => null,
+        };
+    if (code == null && recovery == null) return null;
+
+    final update = widget.check;
+    final current = AppBuildInfo.formatLabel(
+      channel: update.channel,
+      revision: update.revision,
+      version: _version.hasMatch(update.version) ? update.version : '未知版本',
+    );
+    final target = result?.target;
+    return [
+      '什锦铺 Windows 便携版更新诊断',
+      '当前版本：$current',
+      if (target != null && _target.hasMatch(target)) '发布版本：$target',
+      if (code != null) ...[
+        '阶段：${failure == null ? "检查发布信息" : failureStage}',
+        '错误码：$code',
+        '原因：${detail.isEmpty ? message : detail}',
+      ] else
+        '阶段：启动恢复',
+      if (failure?.requiredBytes case final needed?) ...[
+        '所需空间：$needed B',
+        '可用空间：${failure!.availableBytes} B',
+      ],
+      if (recovery case final previous?)
+        '上次回滚：${previous.code} · ${previous.message}',
+    ].join('\n');
+  }
+
+  Future<void> _copy(String report) async {
+    final originalPhase = phase;
+    var status = '已复制诊断';
+    try {
+      await Clipboard.setData(ClipboardData(text: report));
+    } on Object {
+      status = '复制失败，请重试';
+    }
+    if (mounted && originalPhase == phase) setState(() => copyStatus = status);
   }
 
   @override
@@ -160,14 +241,15 @@ class _UpdateDialogState extends State<WindowsUpdateDialog> {
         cancelling ? '正在取消…' : '正在下载  ${(progress * 100).floor()}%',
       _Phase.verifying => cancelling ? '正在取消…' : '正在验证签名、解压并检查程序文件…',
       _Phase.restarting => '正在保存数据并重启…',
-      _Phase.failed => error,
-      _Phase.manual when error.isNotEmpty => error,
+      _Phase.failed => failure!.message,
+      _Phase.manual when failure != null => failure!.message,
       _Phase.manual
           when widget.portable != null &&
               result?.status == UpdateStatus.available =>
         '本次发布缺少可验证的便携版更新信息，请查看发布页。',
       _Phase.manual => '',
     };
+    final report = busy || checking ? null : _diagnostics(message, detail);
     return PopScope(
       canPop: !busy,
       child: AlertDialog(
@@ -177,8 +259,8 @@ class _UpdateDialogState extends State<WindowsUpdateDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (recovered) ...[
-              const Text('上次更新未完成，已恢复到可用版本。'),
+            if (recovery case final previous?) ...[
+              Text(previous.message),
               const SizedBox(height: 12),
             ],
             Text(message),
@@ -192,6 +274,21 @@ class _UpdateDialogState extends State<WindowsUpdateDialog> {
             if (detail.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(detail),
+            ],
+            if (report != null) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => _copy(report),
+                    icon: const Icon(Icons.copy_outlined, size: 16),
+                    label: const Text('复制诊断'),
+                  ),
+                  if (copyStatus case final status?) Text(status),
+                ],
+              ),
             ],
             if (busy || checking) ...[
               const SizedBox(height: 12),
@@ -212,8 +309,7 @@ class _UpdateDialogState extends State<WindowsUpdateDialog> {
               onPressed: () => Navigator.pop(context, true),
               child: const Text('查看发布页'),
             ),
-          if (phase == _Phase.failed)
-            TextButton(onPressed: _retry, child: const Text('重试')),
+          if (_canRetry) TextButton(onPressed: _retry, child: const Text('重试')),
           if (transferring)
             TextButton(
               onPressed: cancelling

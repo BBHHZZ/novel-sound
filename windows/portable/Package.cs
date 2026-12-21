@@ -70,9 +70,26 @@ internal static class Package
         }
     }
 
-    private static void Require(bool ok, string message)
+    // Keep human-readable details local. The helper sends only these fixed
+    // categories to the UI, never an exception message or a file name.
+    internal enum Failure { VERIFY, SIGNATURE, INCOMPATIBLE, CHANGED, CORRUPT }
+
+    internal static InvalidDataException Invalid(string message, Failure reason)
     {
-        if (!ok) throw new InvalidDataException(message);
+        var error = new InvalidDataException(message);
+        error.Data[typeof(Failure)] = reason;
+        return error;
+    }
+
+    private static void Require(bool ok, string message, Failure reason = Failure.VERIFY)
+    {
+        if (!ok) throw Invalid(message, reason);
+    }
+
+    internal static Failure Reason(Exception error)
+    {
+        var reason = error.Data[typeof(Failure)];
+        return reason is Failure ? (Failure)reason : Failure.VERIFY;
     }
 
     // Only local absolute paths. A missing leaf is allowed when creating a file.
@@ -152,15 +169,17 @@ internal static class Package
             Require(stream.Length > 513 && stream.Length <= limit, "Invalid metadata size");
             envelope = reader.ReadBytes((int)stream.Length);
         }
-        Require(envelope[512] == 10, "Invalid signature line");
-        var signature = Convert.FromBase64String(Utf8.GetString(envelope, 0, 512));
+        Require(envelope[512] == 10, "Invalid signature line", Failure.SIGNATURE);
+        byte[] signature;
+        try { signature = Convert.FromBase64String(Encoding.ASCII.GetString(envelope, 0, 512)); }
+        catch (FormatException) { throw Invalid("Invalid signature encoding", Failure.SIGNATURE); }
         using (var rsa = Key())
         using (var sha = SHA256.Create())
         {
             rsa.FromXmlString(Trust.PublicKey);
             var hash = sha.ComputeHash(envelope, 513, envelope.Length - 513);
             Require(rsa.KeySize == 3072 && signature.Length == 384 && rsa.VerifyHash(hash,
-                    CryptoConfig.MapNameToOID("SHA256"), signature), "Invalid update signature");
+                    CryptoConfig.MapNameToOID("SHA256"), signature), "Invalid update signature", Failure.SIGNATURE);
             identity = Hex(sha.ComputeHash(envelope));
         }
         return Utf8.GetString(envelope, 513, envelope.Length - 513).Split('\n');
@@ -259,26 +278,32 @@ internal static class Package
         internal readonly Build Target;
         internal readonly string TargetId, ZipHash;
         internal readonly long Length;
-        internal Feed(string file, string source, Offer pin)
+        readonly HashSet<string> approved = new HashSet<string>(StringComparer.Ordinal);
+        readonly string hash;
+
+        internal Feed(string file)
         {
-            string hash, sourceId;
             var lines = Signed(file, 65536, out hash);
             Require(lines.Length >= 7 && lines[0] == FeedHeader, "Invalid release manifest");
             Target = new Build(lines[1]);
             TargetId = lines[2]; ZipHash = lines[4]; Length = Size(lines[5]);
             Require(Digest.IsMatch(TargetId) && lines[3] == Target.Archive &&
                     Digest.IsMatch(ZipHash) && Length > 0, "Invalid release archive");
-            var approved = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 6; i < lines.Length; ++i)
                 Require(Digest.IsMatch(lines[i]) && approved.Add(lines[i]) &&
                     lines[i] != TargetId, "Invalid migration approval");
+        }
+
+        internal Feed(string file, string source, Offer pin) : this(file)
+        {
+            string sourceId;
             var current = Slot(source, out sourceId);
-            Target.CheckUpgradeFrom(current);
-            Require(approved.Contains(sourceId), "Unverified migration");
             if (pin != null)
                 Require(hash == pin.FeedHash && pin.Current == current.Revision &&
                     pin.Target.ToString() == Target.ToString() && pin.ZipHash == ZipHash &&
-                    pin.Length == Length, "Release changed since confirmation");
+                    pin.Length == Length, "Release changed since confirmation", Failure.CHANGED);
+            Target.CheckUpgradeFrom(current);
+            Require(approved.Contains(sourceId), "Unverified migration", Failure.INCOMPATIBLE);
         }
 
         internal void CheckTarget(string directory)
@@ -304,7 +329,17 @@ internal static class Package
         new Feed(file, fallback, null);
     }
 
-    internal static void Unpack(ZipArchive zip, string root)
+    // Only for identifying files left in staging, never authorization to install.
+    internal static void VerifyStagingFiles(string manifest, string archive, string extracted)
+    {
+        var feed = new Feed(manifest);
+        if (File.Exists(archive))
+            Require(new FileInfo(archive).Length == feed.Length && FileHash(archive) == feed.ZipHash,
+                    "Unrecognized staged archive");
+        if (Directory.Exists(extracted)) feed.CheckTarget(extracted);
+    }
+
+    internal static void Unpack(ZipArchive zip, string root, Action<long> beforeExtract = null)
     {
         Require(zip.Entries.Count > 0 && zip.Entries.Count <= MaxEntries, "Invalid ZIP entry count");
         const string prefix = "versions/A/";
@@ -327,6 +362,7 @@ internal static class Package
                     "Oversized or duplicate ZIP entry");
         }
         Require(launcher, "Missing portable entry point");
+        if (beforeExtract != null) beforeExtract(total - zip.GetEntry("fqapp.exe").Length);
         var buffer = new byte[81920];
         foreach (var entry in zip.Entries)
         {
@@ -357,7 +393,8 @@ internal static class Package
         }
     }
 
-    internal static void Extract(string feedFile, string sourceSlot, string archive, string destination, Offer pin)
+    internal static void Extract(string feedFile, string sourceSlot, string archive, string destination,
+                                 Offer pin, Action<long> beforeExtract = null)
     {
         var feed = new Feed(feedFile, sourceSlot, pin);
         CheckPath(archive);
@@ -365,13 +402,13 @@ internal static class Package
         using (var input = File.OpenRead(archive))
         {
             Require(input.Length == feed.Length && Hash(input) == feed.ZipHash,
-                    "ZIP digest or length mismatch");
+                    "ZIP digest or length mismatch", Failure.CORRUPT);
             input.Position = 0;
             Directory.CreateDirectory(destination);
             Require(Directory.GetFileSystemEntries(destination).Length == 0,
                     "Only extract into an empty slot");
             using (var zip = new ZipArchive(input, ZipArchiveMode.Read, false, Utf8))
-                Unpack(zip, destination);
+                Unpack(zip, destination, beforeExtract);
         }
         feed.CheckTarget(destination);
     }

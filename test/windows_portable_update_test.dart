@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/services/windows_portable_update.dart';
 import 'package:fqapp/services/windows_update_check.dart';
@@ -25,26 +26,31 @@ class _TestCheck extends WindowsUpdateCheck {
   _TestCheck({
     this.status = UpdateStatus.available,
     this.candidate = _candidate,
+    this.target = '1.0.207 · f209901',
+    super.version = '1.0.207 (213)',
   }) : super(
          repository: 'ch6vip/novel-sound',
          channel: _candidate.channel,
          revision: _candidate.source,
-         version: '1.0.207 (213)',
        );
 
+  final String target;
   final UpdateStatus status;
   final WindowsPortableCandidate? candidate;
 
   @override
-  Future<WindowsUpdatePlan> checkPortable() async => (
-    result: (status: status, target: '1.0.207 · f209901'),
-    candidate: candidate,
-  );
+  Future<WindowsUpdateResult> check() async => (status: status, target: target);
+
+  @override
+  Future<WindowsUpdatePlan> checkPortable() async =>
+      (result: (status: status, target: target), candidate: candidate);
 }
 
 class _TestUpdate extends WindowsPortableUpdate {
   @override
   bool recovered = false;
+  @override
+  UpdateRecovery recovery = UpdateRecovery.unknown;
   int checks = 0;
   int stages = 0;
   int restarts = 0;
@@ -83,7 +89,9 @@ class _TestUpdate extends WindowsPortableUpdate {
 }
 
 class _Launcher implements Process {
-  _Launcher(String output) : stdout = Stream.value(utf8.encode(output));
+  _Launcher(String output, [this.code = 0])
+    : stdout = Stream.value(utf8.encode(output));
+  final int code;
 
   @override
   final Stream<List<int>> stdout;
@@ -92,13 +100,108 @@ class _Launcher implements Process {
   @override
   final stdin = IOSink(StreamController<List<int>>()..stream.listen((_) {}));
   @override
-  Future<int> get exitCode async => 0;
+  Future<int> get exitCode async => code;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
+  Future<UpdateFailure> checkFailure(String response, [int code = 21]) async {
+    final update = WindowsPortableUpdate(
+      startHelper: (_) async => _Launcher(response, code),
+    );
+    try {
+      await update.check(_candidate);
+    } on UpdateFailure catch (error) {
+      return error;
+    }
+    fail('Bad receipt accepted');
+  }
+
+  test(
+    'accept only terminal space errors with canonical byte counts',
+    () async {
+      final failure = await checkFailure('ERROR SPACE 2097152 0');
+      expect(failure.requiredBytes, 2097152);
+      expect(failure.availableBytes, 0);
+      expect((await checkFailure('ERROR SPACE')).requiredBytes, isNull);
+      for (final bad in [
+        'ERROR SPACE 2',
+        'ERROR SPACE 2 3',
+        'ERROR SPACE 2 2',
+        'ERROR SPACE 2 -1',
+        'ERROR SPACE 0x10 1',
+        'ERROR SPACE 02 1',
+        'ERROR SPACE 9223372036854775808 1',
+        'ERROR SPACE 2 1 extra',
+        'ERROR SPACE 2 1\nAVAILABLE 46137344',
+        'noise\nERROR SPACE 2 1',
+        'ERROR SPACE 2 1\nERROR NETWORK',
+        'ERROR CANCELLED',
+        'ERROR secret',
+      ]) {
+        expect((await checkFailure(bad)).code, 'VERIFY', reason: bad);
+      }
+      expect((await checkFailure('ERROR SPACE 2 1', 0)).code, 'VERIFY');
+    },
+  );
+
+  test(
+    'native errors never allow restart and distinguish manual recovery',
+    () async {
+      for (final code in [
+        'NETWORK',
+        'SPACE_CHECK',
+        'ACCESS',
+        'LOCKED',
+        'CHANGED',
+        'CORRUPT',
+        'VERIFY',
+        'SIGNATURE',
+        'INCOMPATIBLE',
+      ]) {
+        final update = WindowsPortableUpdate(
+          startHelper: (args) async => args.first == '--check'
+              ? _Launcher('AVAILABLE 46137344')
+              : _Launcher('AVAILABLE 46137344\nVERIFY\nERROR $code', 21),
+        );
+        await update.check(_candidate);
+        await expectLater(
+          update.stage((_) {}),
+          throwsA(
+            isA<UpdateFailure>()
+                .having((f) => f.code, 'code', code)
+                .having(
+                  (f) => f.manual,
+                  'manual',
+                  ['VERIFY', 'SIGNATURE', 'INCOMPATIBLE'].contains(code),
+                ),
+          ),
+        );
+        await expectLater(update.restart(), throwsA(isA<UpdateFailure>()));
+      }
+    },
+  );
+
+  test('read only exact launcher rollback markers', () {
+    final dir = Directory.systemTemp.createTempSync('fq-rollback-');
+    final marker = File('${dir.path}/rollback.txt');
+    addTearDown(() {
+      if (marker.existsSync()) marker.deleteSync();
+      dir.deleteSync();
+    });
+    expect(UpdateRecovery.read(marker), UpdateRecovery.unknown);
+    for (final value in UpdateRecovery.values) {
+      marker.writeAsStringSync(value.name);
+      expect(UpdateRecovery.read(marker), value);
+    }
+    marker.writeAsStringSync('interrupted private/path');
+    expect(UpdateRecovery.read(marker), UpdateRecovery.unknown);
+    marker.writeAsBytesSync([255]);
+    expect(UpdateRecovery.read(marker), UpdateRecovery.unknown);
+  });
+
   test(
     'an authenticated HTTP range restores progress on the next attempt',
     () async {
@@ -216,11 +319,12 @@ void main() {
 
   Future<void> show(
     WidgetTester t,
-    _TestUpdate update, {
+    _TestUpdate? update, {
     _TestCheck? check,
   }) async {
     await t.pumpWidget(
       MaterialApp(
+        key: UniqueKey(),
         home: Scaffold(
           body: WindowsUpdateDialog(
             check: check ?? _TestCheck(),
@@ -231,6 +335,123 @@ void main() {
     );
     await t.pump();
   }
+
+  Future<String> copyReport(WidgetTester t, {bool refuse = false}) async {
+    final messenger = t.binding.defaultBinaryMessenger;
+    String? report;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        if (refuse) throw PlatformException(code: 'private/path');
+        report = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    try {
+      await t.ensureVisible(find.text('复制诊断'));
+      await t.tap(find.text('复制诊断'));
+      await t.pumpAndSettle();
+      expect(find.text(refuse ? '复制失败，请重试' : '已复制诊断'), findsOneWidget);
+    } finally {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    }
+    return report ?? '';
+  }
+
+  testWidgets(
+    'space diagnostics include current build and bytes, retry rechecks',
+    (t) async {
+      final update = _TestUpdate()
+        ..checkFailure = await checkFailure('ERROR SPACE 2097152 1048576');
+      await show(t, update);
+      await t.pumpAndSettle();
+      expect(find.textContaining('更新需要 2 MiB，当前可用 1 MiB'), findsOneWidget);
+      expect(find.text('更新并重启'), findsNothing);
+      final report = await copyReport(t);
+      expect(report, contains('1.0.207 (213) · 预览版 · 811a1be'));
+      expect(report, contains('1.0.207 · f209901'));
+      expect(report, contains('下载前空间检查'));
+      expect(report, contains('SPACE'));
+      expect(report, contains('2097152 B'));
+      expect(report, contains('1048576 B'));
+      update.checkFailure = null;
+      await t.tap(find.text('重试'));
+      await t.pumpAndSettle();
+      expect(update.checks, 2);
+      expect(update.stages, 0);
+      expect(find.text('复制诊断'), findsNothing);
+      expect(find.text('已复制诊断'), findsNothing);
+      expect(find.text('更新并重启'), findsOneWidget);
+    },
+  );
+
+  testWidgets('omit raw helper text, invalid versions and clipboard errors', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(360, 520);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final update = _TestUpdate()
+      ..checkFailure = const UpdateFailure('UNKNOWN_PRIVATE_CODE');
+    await show(
+      t,
+      update,
+      check: _TestCheck(
+        target: 'https://private.invalid/?token=book',
+        version: r'C:\private\shelf',
+      ),
+    );
+    await t.pumpAndSettle();
+    await copyReport(t, refuse: true);
+    expect(find.textContaining('private/path'), findsNothing);
+    final report = await copyReport(t);
+    expect(report, contains('VERIFY'));
+    expect(report.toLowerCase(), isNot(contains('private')));
+    expect(find.text('更新并重启'), findsNothing);
+    expect(find.text('重试'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'report interrupted recovery and verification without exception details',
+    (t) async {
+      final update = _TestUpdate()
+        ..recovered = true
+        ..recovery = UpdateRecovery.interrupted;
+      await show(t, update);
+      await t.pumpAndSettle();
+      expect(await copyReport(t), contains('ROLLBACK_INTERRUPTED'));
+      await t.tap(find.text('更新并重启'));
+      await t.pump();
+      update.progress(null);
+      update.done.completeError(
+        const FileSystemException('secret', 'private/path'),
+      );
+      await t.pumpAndSettle();
+      final report = await copyReport(t);
+      expect(report, contains('校验和解压'));
+      expect(report, contains('错误码：IO'));
+      expect(report, isNot(contains('private')));
+      expect(report, isNot(contains('secret')));
+      expect(update.restarts, 0);
+    },
+  );
+
+  testWidgets(
+    'release lookup errors only offer diagnostics on portable builds',
+    (t) async {
+      final check = _TestCheck(status: UpdateStatus.unavailable);
+      await show(t, null, check: check);
+      await t.pumpAndSettle();
+      expect(find.text('复制诊断'), findsNothing);
+      expect(find.text('重试'), findsNothing);
+      await show(t, _TestUpdate(), check: check);
+      await t.pumpAndSettle();
+      expect(await copyReport(t), contains('UNAVAILABLE'));
+      expect(find.text('重试'), findsOneWidget);
+      expect(find.text('查看发布页'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'only confirmation starts transfer, verified result restarts once',
@@ -271,6 +492,7 @@ void main() {
     await t.tap(find.text('取消更新'));
     await t.pumpAndSettle();
     expect(find.textContaining('已取消更新'), findsOneWidget);
+    expect(find.text('复制诊断'), findsNothing);
     expect(update.restarts, 0);
     expect(find.text('重试'), findsOneWidget);
   });
@@ -319,6 +541,7 @@ void main() {
     await show(t, update, check: _TestCheck(candidate: null));
     await t.pumpAndSettle();
     expect(find.textContaining('缺少可验证的便携版更新信息'), findsOneWidget);
+    expect(await copyReport(t), contains('NO_METADATA'));
     expect(find.text('查看发布页'), findsOneWidget);
     expect(update.checks, 0);
     expect(find.text('更新并重启'), findsNothing);
