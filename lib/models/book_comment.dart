@@ -8,6 +8,7 @@
 /// (a ready-made `2.6万人点评` label).
 library;
 
+import 'comment_identity.dart';
 import 'comment_image.dart';
 
 /// One book review.
@@ -282,9 +283,9 @@ BookComment? _paragraphComment(dynamic comment, dynamic stat) {
     userAvatar: parseCommentAvatarUrl(baseMap['user_avatar']),
     isAuthor: tagMap['is_author'] == true,
     authorLiked: _authorLikedOf(comment),
-    userId: _string(
-      baseMap['user_id_str'] ?? baseMap['user_id'] ?? userMap['user_id'],
-    ),
+    // The legacy paragraph response repeats the book author's ID in
+    // user_id_str on every row. Only user_id identifies the person posting.
+    userId: commentUserId(baseMap, userMap),
     groupId: _string(comment['group_id'] ?? commonMap['group_id']),
     dateSuffixText: _string(commonMap['date_suffix_text']),
     collapsedByServer: _flag(

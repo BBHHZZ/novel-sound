@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/models/book_comment.dart';
+import 'package:fqapp/models/book_detail.dart';
 import 'package:fqapp/widgets/comment_images.dart';
 import 'package:fqapp/widgets/detail/detail_reviews.dart';
 import 'package:fqapp/widgets/home/home_feed_states.dart';
@@ -9,6 +10,60 @@ import 'package:fqapp/widgets/reader/reader_illustration.dart';
 import 'package:fqapp/widgets/detail/detail_reviews_sheet.dart';
 
 void main() {
+  testWidgets('预览和全部书评都以本书账号为准，窄屏大字时不挤掉身份和点赞', (tester) async {
+    const page = BookCommentPage(
+      comments: [
+        BookComment(
+          id: '1',
+          text: '留言',
+          userId: '123',
+          userName: '很长很长的名字',
+          authorLiked: true,
+          score: 10,
+        ),
+        BookComment(
+          id: '2',
+          text: '同名',
+          userId: '789',
+          userName: '很长很长的名字',
+          isAuthor: true,
+        ),
+      ],
+    );
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    for (final child in const <Widget>[
+      DetailReviews(
+        page: page,
+        detail: BookDetail(author: BookAuthor(id: '2_123')),
+      ),
+      DetailReviewsSheet(
+        bookId: 'book',
+        title: '书名',
+        initialComments: page,
+        bookAuthorId: '2_123',
+      ),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 900),
+              textScaler: TextScaler.linear(2),
+            ),
+            child: Scaffold(body: child),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('本书作者'), findsOneWidget);
+      expect(find.text('作者赞过'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   for (final card in [false, true]) {
     testWidgets('详情书评预览需要主动展开折叠条目（card: $card）', (tester) async {
       await tester.pumpWidget(

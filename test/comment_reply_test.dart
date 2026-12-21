@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:fqapp/models/book_comment.dart';
 import 'package:fqapp/models/comment_reply.dart';
 
 /// Recorded from a live `/api/v1/comments/{id}/replies` response. The body sits
@@ -41,6 +42,106 @@ Map<String, dynamic> _payload({bool hasMore = false, int total = 2}) => {
 };
 
 void main() {
+  group('楼主身份', () {
+    const asset = '0123456789abcdef0123456789abcdef';
+    const parent = BookComment(
+      userName: '林',
+      userId: '#_masked',
+      userAvatar: 'https://p1.example.test/avatar/$asset~small.jpeg?x=1',
+    );
+    const owner = CommentReply(
+      userName: '林',
+      userId: '123',
+      userAvatar: 'https://p2.example.test/avatar/$asset~large.jpeg?x=2',
+    );
+
+    test('同一账号可改昵称，数字账号冲突时头像和昵称均不能覆盖', () {
+      expect(owner.isByCommenter(const BookComment(userId: '2_123')), isTrue);
+      expect(
+        owner.isByCommenter(
+          const BookComment(
+            userId: '456',
+            userName: '林',
+            userAvatar: 'https://p2.example.test/avatar/$asset',
+          ),
+        ),
+        isFalse,
+      );
+      for (final id in ['', '0', '2_0', '-1', 'null']) {
+        expect(
+          CommentReply(userId: id).isByCommenter(BookComment(userId: id)),
+          isFalse,
+        );
+      }
+    });
+
+    test('主评论账号被遮蔽时需要同名且引用同一头像资源', () {
+      expect(owner.isByCommenter(parent), isTrue);
+      for (final other in [
+        const CommentReply(userName: '林', userId: '456'),
+        const CommentReply(
+          userName: '林',
+          userId: '456',
+          userAvatar: 'https://p2.example.test/other/$asset',
+        ),
+        CommentReply(
+          userName: '陌生人',
+          userId: '456',
+          userAvatar: parent.userAvatar,
+        ),
+        CommentReply(userName: '林', userId: '0', userAvatar: parent.userAvatar),
+      ]) {
+        expect(other.isByCommenter(parent), isFalse);
+      }
+      const common = 'https://example.test/default.png';
+      expect(
+        const CommentReply(
+          userName: '林',
+          userId: '456',
+          userAvatar: common,
+        ).isByCommenter(
+          const BookComment(
+            userName: '林',
+            userId: '#_masked',
+            userAvatar: common,
+          ),
+        ),
+        isFalse,
+      );
+    });
+
+    test('同一楼层跨页出现同名同头像的多个账号时不猜楼主', () {
+      final other = CommentReply(
+        userId: '456',
+        userName: owner.userName,
+        userAvatar: owner.userAvatar,
+      );
+      expect(
+        const CommentReplyPage(replies: [owner, owner]).threadOwnerId(parent),
+        '123',
+      );
+      final page = CommentReplyPage(replies: [owner, other]);
+      expect(page.threadOwnerId(parent), isNull);
+      expect(page.threadOwnerId(const BookComment(userId: '456')), '456');
+      expect(
+        CommentReplyPage(
+          replies: [
+            owner,
+            other,
+            CommentReply(userId: parent.userId),
+          ],
+        ).threadOwnerId(parent),
+        parent.userId,
+      );
+      expect(
+        const CommentReply(
+          replyToUserId: '2_456',
+        ).replyTargetLabel('用户', commentAuthorId: '456'),
+        '回复 @用户',
+      );
+    });
+  });
+
   group('CommentReplyPage', () {
     test('reads the replies with their author and digg count', () {
       final page = CommentReplyPage.fromPayload(_payload());

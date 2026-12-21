@@ -56,6 +56,44 @@ void main() {
     expect(find.text('回复 @首位回复者'), findsOneWidget);
   });
 
+  testWidgets('书评楼中楼区分楼主和本书作者，保留点赞状态和回复对象', (tester) async {
+    await pump(
+      tester,
+      DetailCommentTile(
+        bookAuthorId: '2_900',
+        comment: const BookComment(
+          id: 'c1',
+          text: '书评',
+          userId: '42',
+          userName: '书友',
+          authorLiked: true,
+          replyCount: 2,
+        ),
+        replyLoader: (_) async => const CommentReplyPage(
+          replies: [
+            CommentReply(id: 'r1', userName: '写书人', userId: '900', text: '谢谢'),
+            CommentReply(
+              id: 'r2',
+              userName: '书友',
+              userId: '42',
+              text: '期待',
+              replyToReplyId: 'r1',
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('本书作者'), findsNothing);
+    expect(find.text('楼主'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('detail_reply_toggle_c1')));
+    await tester.pumpAndSettle();
+    expect(find.text('作者赞过'), findsOneWidget);
+    expect(find.text('本书作者'), findsOneWidget);
+    expect(find.text('楼主'), findsOneWidget);
+    expect(find.text('回复 @写书人'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('折叠书评只在显式展开时显示正文及配图', (tester) async {
     final comment = BookCommentPage.fromPayload(const {
       'data': {

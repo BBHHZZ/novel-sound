@@ -312,6 +312,105 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('同一页的 user_id_str 都是作者账号时，仍按发言人区分身份和点赞', (tester) async {
+      final raw = <Map<String, dynamic>>[
+        {'user_name': '读者甲', 'user_id': '#_readerA'},
+        {'user_name': '读者乙', 'user_id': 456},
+        {'user_name': '信息缺失'},
+        {'user_name': '写书人', 'user_id': '123'},
+      ];
+      final page = parseParagraphComments({
+        'data': {
+          'data_list': [
+            for (var i = 0; i < raw.length; i++)
+              {
+                'comment': {
+                  'comment_id': '$i',
+                  'common': {
+                    'user_info': {
+                      'base_info': {...raw[i], 'user_id_str': '123'},
+                      'user_tag': {'is_author': i == 1},
+                    },
+                    'content': {'text': '段评$i'},
+                  },
+                  if (i == 0) 'user_action': {'author_digg_time': 1},
+                },
+              },
+          ],
+        },
+      });
+      await pumpSheet(tester, authorId: '2_123', load: (_, _) async => page);
+      expect(find.text('作者'), findsNothing);
+      expect(find.text('本书作者'), findsOneWidget);
+      expect(find.text('作者赞过'), findsOneWidget);
+      expect(page.comments.map((c) => c.userId), [
+        '#_readerA',
+        '456',
+        '',
+        '123',
+      ]);
+      expect(
+        tester.getCenter(find.text('本书作者')).dy,
+        closeTo(tester.getCenter(find.text('写书人')).dy, 1),
+      );
+      expect(
+        tester.getCenter(find.text('作者赞过')).dy,
+        closeTo(tester.getCenter(find.text('读者甲')).dy, 1),
+      );
+    });
+
+    testWidgets('楼中楼按回复人标注本书作者和楼主，不能用昵称或回复对象代替', (tester) async {
+      await pumpSheet(
+        tester,
+        authorId: '2_123',
+        load: (_, _) async => const BookCommentPage(
+          comments: [
+            BookComment(
+              id: 'a1',
+              text: '正文',
+              userId: '42',
+              userName: '小树',
+              replyCount: 3,
+            ),
+          ],
+        ),
+        replyLoader: (_) async => const CommentReplyPage(
+          replies: [
+            CommentReply(id: 'r1', userId: '99', userName: '小树', text: '同名'),
+            CommentReply(
+              id: 'r2',
+              userId: '123',
+              userName: '写书人',
+              text: '解答',
+              replyToUserId: '42',
+            ),
+            CommentReply(
+              id: 'r3',
+              userId: '42',
+              userName: '改名后',
+              text: '收到',
+              replyToReplyId: 'r2',
+            ),
+          ],
+        ),
+      );
+      expect(find.text('楼主'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('reader_reply_toggle_a1')));
+      await tester.pumpAndSettle();
+      for (final pair in {'本书作者': '写书人', '楼主': '改名后'}.entries) {
+        expect(find.text(pair.key), findsOneWidget);
+        expect(
+          tester.getCenter(find.text(pair.key)).dy,
+          closeTo(tester.getCenter(find.text(pair.value)).dy, 1),
+        );
+      }
+      expect(
+        find.textContaining('回复 @写书人', findRichText: true),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('作者标记只跟随本书作者账号', (tester) async {
       await pumpSheet(
         tester,
@@ -328,9 +427,9 @@ void main() {
           ],
         ),
       );
-      expect(find.text('作者'), findsOneWidget);
+      expect(find.text('本书作者'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('作者')).dy,
+        tester.getTopLeft(find.text('本书作者')).dy,
         lessThan(tester.getTopLeft(find.text('作者留言')).dy),
       );
     });

@@ -2411,6 +2411,7 @@ class _DetailPageState extends State<DetailPage> {
       bookId: _contentId,
       title: _bookDetail?.title ?? widget.item.title,
       initialComments: _comments,
+      bookAuthorId: _bookDetail?.author.id ?? '',
       replyLoader: _replyLoader(_contentId),
       loader: _commentsLoader(),
     );
