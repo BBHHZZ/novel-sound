@@ -100,6 +100,13 @@ extension _DetailPageClassic on _DetailPageState {
       ),
     ),
     actions: [
+      if (_isBook && (_allChapters.isNotEmpty || _cachedBook != null))
+        IconButton(
+          key: const Key('detail_action_export'),
+          tooltip: '导出书籍',
+          onPressed: () => unawaited(_openExportDialog()),
+          icon: const Icon(LucideIcons.hard_drive_download, size: 20),
+        ),
       if (_isBook && _allChapters.isNotEmpty)
         IconButton(
           key: const Key('detail_action_ai'),
