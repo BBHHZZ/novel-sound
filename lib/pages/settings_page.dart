@@ -541,8 +541,8 @@ class _SettingsPageState extends State<SettingsPage> {
               SettingsItem(
                 icon: CupertinoIcons.tray_arrow_down,
                 title: '离线缓存',
-                subtitle: '统一查看小说、短剧和听书缓存并清理占用',
-                keywords: const ['下载', '存储', '清理缓存'],
+                subtitle: '查看下载进度、重试失败任务并清理离线缓存占用',
+                keywords: const ['下载', '下载管理', '存储', '清理缓存'],
                 onTap: (context, _) => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const CachedLibraryPage()),

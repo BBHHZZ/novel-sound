@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/cached_library.dart';
 import '../services/chapter_cache_store.dart';
+import '../services/download_manager.dart';
 import '../services/library_store.dart';
 import '../services/reader_chapter_order.dart';
+import '../widgets/cache/download_task_card.dart';
 import '../widgets/settings/settings_widgets.dart';
 import '../widgets/shelf/shelf_cover_image.dart';
 import '../widgets/shelf/shelf_empty.dart';
@@ -21,12 +23,14 @@ class LibraryCachedView extends StatefulWidget {
   const LibraryCachedView({
     super.key,
     required this.library,
+    this.downloadManager,
     this.active = true,
     this.onBrowse,
     this.readerStore,
     this.emptyBuilder,
   });
   final CachedLibrary library;
+  final DownloadManager? downloadManager;
   final bool active;
   final VoidCallback? onBrowse;
   final ReaderStore? readerStore;
@@ -38,6 +42,8 @@ class LibraryCachedView extends StatefulWidget {
 
 class _LibraryCachedViewState extends State<LibraryCachedView>
     with WidgetsBindingObserver {
+  late DownloadManager _downloads =
+      widget.downloadManager ?? DownloadManager.fromLibrary(widget.library);
   CachedLibrarySnapshot? _snapshot;
   String? _kind;
   bool _failed = false;
@@ -46,12 +52,14 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
   bool _opening = false;
   bool _clearing = false;
   final Set<String> _deleting = {};
+  final Set<String> _busyTasks = {};
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.library.changes.addListener(_changed);
+    _downloads.changes.addListener(_downloadsChanged);
     _pending = true;
   }
 
@@ -69,6 +77,18 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
   @override
   void didUpdateWidget(covariant LibraryCachedView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(widget.library, oldWidget.library)) {
+      oldWidget.library.changes.removeListener(_changed);
+      widget.library.changes.addListener(_changed);
+    }
+    if (!identical(widget.downloadManager, oldWidget.downloadManager) ||
+        (widget.downloadManager == null &&
+            !identical(widget.library, oldWidget.library))) {
+      _downloads.changes.removeListener(_downloadsChanged);
+      _downloads =
+          widget.downloadManager ?? DownloadManager.fromLibrary(widget.library);
+      _downloads.changes.addListener(_downloadsChanged);
+    }
     if (widget.active && !oldWidget.active) {
       _kind = null;
       unawaited(_reload());
@@ -80,9 +100,14 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
     if (_visible && !_opening) unawaited(_reload());
   }
 
+  void _downloadsChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     widget.library.changes.removeListener(_changed);
+    _downloads.changes.removeListener(_downloadsChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -121,10 +146,92 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
 
   void _message(String message) {
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
     }
+  }
+
+  Future<void> _runTaskAction(
+    DownloadTaskItem task,
+    Future<void> Function() action, {
+    required String errorMessage,
+    String? successMessage,
+    bool reloadAfter = false,
+  }) async {
+    if (_busyTasks.contains(task.id)) return;
+    setState(() => _busyTasks.add(task.id));
+    try {
+      await action();
+      if (reloadAfter) await _reload();
+      if (successMessage != null) _message(successMessage);
+    } catch (_) {
+      _message(errorMessage);
+    } finally {
+      if (mounted) setState(() => _busyTasks.remove(task.id));
+    }
+  }
+
+  void _pauseTask(DownloadTaskItem task) {
+    if (_busyTasks.contains(task.id)) return;
+    _downloads.pause(task);
+  }
+
+  void _resumeTask(DownloadTaskItem task) {
+    unawaited(
+      _runTaskAction(
+        task,
+        () => _downloads.resume(task),
+        errorMessage: '继续下载失败，请重试',
+      ),
+    );
+  }
+
+  void _retryTask(DownloadTaskItem task) {
+    unawaited(
+      _runTaskAction(
+        task,
+        () => _downloads.retry(task),
+        errorMessage: '重试失败，请检查网络后再试',
+      ),
+    );
+  }
+
+  void _cancelTask(DownloadTaskItem task) {
+    unawaited(
+      _runTaskAction(
+        task,
+        () => _downloads.cancel(task),
+        errorMessage: '取消下载失败，请重试',
+        successMessage: '已取消《${task.title}》下载，已保存内容会保留',
+        reloadAfter: true,
+      ),
+    );
+  }
+
+  void _dismissTask(DownloadTaskItem task) {
+    if (_busyTasks.contains(task.id)) return;
+    _downloads.dismiss(task);
+  }
+
+  String _tasksSummaryText(List<DownloadTaskItem> tasks) {
+    final active = tasks.where((t) => t.isActive).length;
+    final paused = tasks
+        .where((t) => t.status == DownloadTaskStatus.paused)
+        .length;
+    final failed = tasks
+        .where((t) => t.status == DownloadTaskStatus.failed)
+        .length;
+    final completed = tasks
+        .where((t) => t.status == DownloadTaskStatus.completed)
+        .length;
+    final parts = <String>[
+      if (active > 0) '进行中 $active',
+      if (paused > 0) '已暂停 $paused',
+      if (failed > 0) '失败 $failed',
+      if (completed > 0) '已完成 $completed',
+    ];
+    return parts.join(' · ');
   }
 
   Future<void> _delete(CachedContent entry) async {
@@ -317,11 +424,16 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
   @override
   Widget build(BuildContext context) {
     final snapshot = _snapshot;
+    final tasks = _downloads.tasks;
+    final hasFinishedTasks = tasks.any((task) => task.isTerminal);
     final entries =
         snapshot?.entries
             .where((entry) => _kind == null || entry.item.kind == _kind)
             .toList() ??
         const <CachedContent>[];
+    final cachedByKey = snapshot == null
+        ? const <String, CachedContent>{}
+        : {for (final entry in snapshot.entries) entry.key: entry};
     return RefreshIndicator(
       onRefresh: _reload,
       child: CustomScrollView(
@@ -342,15 +454,82 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
                 child: Text('${snapshot.failedKinds.join('、')}缓存读取失败，点击重试'),
               ),
             ),
-          if (snapshot == null)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: _failed
-                    ? const Text('离线缓存暂不可用')
-                    : const CircularProgressIndicator(),
+          if (tasks.isNotEmpty) ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                key: const ValueKey('download-tasks-section'),
+                padding: const EdgeInsets.fromLTRB(24, 14, 16, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '下载任务',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _tasksSummaryText(tasks),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (hasFinishedTasks)
+                      TextButton(
+                        key: const ValueKey('download-tasks-clear-finished'),
+                        onPressed: _downloads.clearFinished,
+                        child: const Text('清除记录'),
+                      ),
+                  ],
+                ),
               ),
-            )
+            ),
+            SliverList.builder(
+              itemCount: tasks.length,
+              itemBuilder: (context, index) {
+                final task = tasks[index];
+                final cachedEntry = cachedByKey[task.cachedContentKey];
+                return DownloadTaskCard(
+                  task: task,
+                  busy: _busyTasks.contains(task.id) || _clearing,
+                  onPause: task.canPause ? () => _pauseTask(task) : null,
+                  onResume: task.canResume ? () => _resumeTask(task) : null,
+                  onCancel: task.canCancel ? () => _cancelTask(task) : null,
+                  onRetry: task.canRetry ? () => _retryTask(task) : null,
+                  onOpen: cachedEntry == null
+                      ? null
+                      : () => unawaited(_open(cachedEntry)),
+                  onDismiss: task.canDismiss ? () => _dismissTask(task) : null,
+                );
+              },
+            ),
+            const SliverToBoxAdapter(
+              child: Divider(height: 20, indent: 24, endIndent: 24),
+            ),
+          ],
+          if (snapshot == null)
+            tasks.isEmpty
+                ? SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: _failed
+                          ? const Text('离线缓存暂不可用')
+                          : const CircularProgressIndicator(),
+                    ),
+                  )
+                : SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Center(
+                        child: _failed
+                            ? const Text('离线缓存暂不可用')
+                            : const CircularProgressIndicator(),
+                      ),
+                    ),
+                  )
           else ...[
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
@@ -372,43 +551,65 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
                 ),
               ),
             ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                child: Wrap(
-                  spacing: 8,
-                  children: [
-                    if (_kind != null)
-                      OutlinedButton.icon(
-                        onPressed: _clearing ? null : _clearSelectedKind,
-                        icon: const Icon(Icons.delete_outline),
-                        label: Text('清空${ShelfKindFilter.labels[_kind]}'),
+            if (snapshot.entries.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                  child: Wrap(
+                    spacing: 8,
+                    children: [
+                      if (_kind != null)
+                        OutlinedButton.icon(
+                          onPressed: _clearing ? null : _clearSelectedKind,
+                          icon: const Icon(Icons.delete_outline),
+                          label: Text('清空${ShelfKindFilter.labels[_kind]}'),
+                        ),
+                      TextButton.icon(
+                        onPressed: _clearing ? null : _clearAll,
+                        icon: const Icon(Icons.delete_sweep_outlined),
+                        label: const Text('清空全部缓存'),
                       ),
-                    TextButton.icon(
-                      onPressed: _clearing ? null : _clearAll,
-                      icon: const Icon(Icons.delete_sweep_outlined),
-                      label: const Text('清空全部缓存'),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
             if (_kind != null && entries.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(
-                  child: Text('暂无已缓存的${ShelfKindFilter.labels[_kind]}'),
-                ),
-              )
+              tasks.isEmpty
+                  ? SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(
+                        child: Text('暂无已缓存的${ShelfKindFilter.labels[_kind]}'),
+                      ),
+                    )
+                  : SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 28, 24, 16),
+                        child: Center(
+                          child: Text('暂无已缓存的${ShelfKindFilter.labels[_kind]}'),
+                        ),
+                      ),
+                    )
             else if (snapshot.entries.isEmpty &&
                 !_failed &&
                 snapshot.failedKinds.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child:
-                    widget.emptyBuilder?.call(context) ??
-                    ShelfCachedEmptyState(onBrowse: widget.onBrowse),
-              )
+              tasks.isEmpty
+                  ? SliverFillRemaining(
+                      hasScrollBody: false,
+                      child:
+                          widget.emptyBuilder?.call(context) ??
+                          ShelfCachedEmptyState(onBrowse: widget.onBrowse),
+                    )
+                  : SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+                        child: Center(
+                          child: Text(
+                            '暂无已缓存内容，下载完成后会显示在这里',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ),
+                    )
             else
               for (final group in ShelfKindFilter.labels.entries)
                 if (group.key != null &&
