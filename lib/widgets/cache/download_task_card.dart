@@ -41,20 +41,21 @@ class DownloadTaskCard extends StatelessWidget {
     ];
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: DecoratedBox(
         key: ValueKey('download-task-${task.id}'),
         decoration: BoxDecoration(
           color: palette.surface,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: task.status == DownloadTaskStatus.failed
-                ? colors.accent.withValues(alpha: palette.eink ? 1 : 0.45)
+                ? colors.accent.withValues(alpha: palette.eink ? 1 : 0.42)
                 : palette.line,
+            width: task.status == DownloadTaskStatus.failed ? 0.9 : 0.6,
           ),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -68,7 +69,7 @@ class DownloadTaskCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Expanded(
                               child: Text(
@@ -77,6 +78,7 @@ class DownloadTaskCard extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 15,
+                                  height: 1.25,
                                   fontWeight: FontWeight.w600,
                                   color: palette.ink,
                                 ),
@@ -93,15 +95,19 @@ class DownloadTaskCard extends StatelessWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 3),
                         Text(
                           metaParts.join(' · '),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: palette.muted),
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.3,
+                            color: palette.muted,
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        _buildProgressSection(context, palette, colors),
+                        const SizedBox(height: 10),
+                        _buildProgressSection(palette, colors),
                       ],
                     ),
                   ),
@@ -127,15 +133,12 @@ class DownloadTaskCard extends StatelessWidget {
                   style: TextStyle(fontSize: 12, color: palette.muted),
                 ),
               ],
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  alignment: WrapAlignment.end,
-                  children: _buildActions(palette, colors),
-                ),
+              const SizedBox(height: 12),
+              Divider(height: 1, color: palette.line),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: _buildActions(palette, colors),
               ),
             ],
           ),
@@ -144,11 +147,7 @@ class DownloadTaskCard extends StatelessWidget {
     );
   }
 
-  Widget _buildProgressSection(
-    BuildContext context,
-    HomePalette palette,
-    _TaskStatusColors colors,
-  ) {
+  Widget _buildProgressSection(HomePalette palette, _TaskStatusColors colors) {
     final percent = task.percent;
     final showBar =
         task.status != DownloadTaskStatus.completed && task.totalUnits > 0;
@@ -157,12 +156,12 @@ class DownloadTaskCard extends StatelessWidget {
       children: [
         if (showBar) ...[
           ClipRRect(
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: BorderRadius.circular(999),
             child: LinearProgressIndicator(
               key: ValueKey('download-task-progress-${task.id}'),
               value: task.progress,
               minHeight: 5,
-              backgroundColor: palette.line,
+              backgroundColor: palette.soft,
               valueColor: AlwaysStoppedAnimation<Color>(colors.accent),
             ),
           ),
@@ -184,7 +183,8 @@ class DownloadTaskCard extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 12,
+                  height: 1.35,
                   color: task.status == DownloadTaskStatus.completed
                       ? colors.foreground
                       : palette.muted,
@@ -197,7 +197,8 @@ class DownloadTaskCard extends StatelessWidget {
                 '$percent%',
                 style: TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                   color: colors.foreground,
                 ),
               ),
@@ -209,62 +210,148 @@ class DownloadTaskCard extends StatelessWidget {
   }
 
   List<Widget> _buildActions(HomePalette palette, _TaskStatusColors colors) {
-    final compactStyle = ButtonStyle(
-      visualDensity: VisualDensity.compact,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    final actions = <Widget>[];
+    void addAction(Widget widget) {
+      if (actions.isNotEmpty) actions.add(const SizedBox(width: 8));
+      actions.add(widget);
+    }
+
+    if (task.canCancel && onCancel != null) {
+      addAction(
+        _ActionButton(
+          key: ValueKey('download-task-cancel-${task.id}'),
+          label: '取消',
+          icon: LucideIcons.x,
+          foreground: palette.muted,
+          background: Colors.transparent,
+          borderColor: Colors.transparent,
+          onPressed: busy ? null : onCancel,
+        ),
+      );
+    }
+    if (task.canDismiss && onDismiss != null) {
+      addAction(
+        _ActionButton(
+          key: ValueKey('download-task-dismiss-${task.id}'),
+          label: task.status == DownloadTaskStatus.failed ? '移除' : '清除',
+          foreground: palette.muted,
+          background: Colors.transparent,
+          borderColor: Colors.transparent,
+          onPressed: busy ? null : onDismiss,
+        ),
+      );
+    }
+    if (task.canPause && onPause != null) {
+      addAction(
+        _ActionButton(
+          key: ValueKey('download-task-pause-${task.id}'),
+          label: '暂停',
+          icon: LucideIcons.pause,
+          foreground: palette.ink,
+          background: palette.soft,
+          borderColor: palette.eink ? palette.ink : palette.line,
+          onPressed: busy ? null : onPause,
+        ),
+      );
+    }
+    if (task.canResume && onResume != null) {
+      addAction(
+        _ActionButton(
+          key: ValueKey('download-task-resume-${task.id}'),
+          label: '继续',
+          icon: LucideIcons.play,
+          foreground: palette.onAccent,
+          background: palette.accentFill,
+          borderColor: palette.accentFill,
+          onPressed: busy ? null : onResume,
+        ),
+      );
+    }
+    if (task.canRetry && onRetry != null) {
+      addAction(
+        _ActionButton(
+          key: ValueKey('download-task-retry-${task.id}'),
+          label: task.retryLabel,
+          icon: LucideIcons.rotate_cw,
+          foreground: colors.foreground,
+          background: colors.background,
+          borderColor: colors.border,
+          onPressed: busy ? null : onRetry,
+        ),
+      );
+    }
+    if (task.status == DownloadTaskStatus.completed && onOpen != null) {
+      addAction(
+        _ActionButton(
+          key: ValueKey('download-task-open-${task.id}'),
+          label: '打开',
+          icon: LucideIcons.book_open,
+          foreground: palette.ink,
+          background: palette.soft,
+          borderColor: palette.eink ? palette.ink : palette.line,
+          onPressed: busy ? null : onOpen,
+        ),
+      );
+    }
+    return actions;
+  }
+}
+
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({
+    super.key,
+    required this.label,
+    required this.foreground,
+    required this.background,
+    required this.borderColor,
+    this.icon,
+    this.onPressed,
+  });
+
+  final String label;
+  final IconData? icon;
+  final Color foreground;
+  final Color background;
+  final Color borderColor;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final disabled = onPressed == null;
+    final fg = disabled ? foreground.withValues(alpha: 0.45) : foreground;
+    return Material(
+      color: background,
+      shape: StadiumBorder(
+        side: borderColor == Colors.transparent
+            ? BorderSide.none
+            : BorderSide(color: borderColor, width: 0.8),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onPressed,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 13, color: fg),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.2,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
-    return [
-      if (task.canPause && onPause != null)
-        OutlinedButton.icon(
-          key: ValueKey('download-task-pause-${task.id}'),
-          style: compactStyle,
-          onPressed: busy ? null : onPause,
-          icon: const Icon(LucideIcons.pause, size: 14),
-          label: const Text('暂停'),
-        ),
-      if (task.canResume && onResume != null)
-        FilledButton.tonalIcon(
-          key: ValueKey('download-task-resume-${task.id}'),
-          style: compactStyle,
-          onPressed: busy ? null : onResume,
-          icon: const Icon(LucideIcons.play, size: 14),
-          label: const Text('继续'),
-        ),
-      if (task.canRetry && onRetry != null)
-        FilledButton.tonalIcon(
-          key: ValueKey('download-task-retry-${task.id}'),
-          style: compactStyle,
-          onPressed: busy ? null : onRetry,
-          icon: const Icon(LucideIcons.rotate_cw, size: 14),
-          label: Text(task.retryLabel),
-        ),
-      if (task.status == DownloadTaskStatus.completed && onOpen != null)
-        FilledButton.tonalIcon(
-          key: ValueKey('download-task-open-${task.id}'),
-          style: compactStyle,
-          onPressed: busy ? null : onOpen,
-          icon: const Icon(LucideIcons.book_open, size: 14),
-          label: const Text('打开'),
-        ),
-      if (task.canCancel && onCancel != null)
-        TextButton.icon(
-          key: ValueKey('download-task-cancel-${task.id}'),
-          style: compactStyle,
-          onPressed: busy ? null : onCancel,
-          icon: const Icon(LucideIcons.x, size: 14),
-          label: const Text('取消'),
-        ),
-      if (task.canDismiss && onDismiss != null)
-        TextButton(
-          key: ValueKey('download-task-dismiss-${task.id}'),
-          style: compactStyle,
-          onPressed: busy ? null : onDismiss,
-          child: Text(task.status == DownloadTaskStatus.failed ? '移除' : '清除'),
-        ),
-    ];
   }
 }
 
@@ -287,9 +374,9 @@ class _CoverThumb extends StatelessWidget {
           ep: '',
           kind: task.kind,
         ),
-        width: 40,
-        height: 54,
-        radius: 6,
+        width: 46,
+        height: 62,
+        radius: 7,
       );
     }
     final icon = switch (task.kind) {
@@ -299,15 +386,15 @@ class _CoverThumb extends StatelessWidget {
       _ => LucideIcons.book_open,
     };
     return Container(
-      width: 40,
-      height: 54,
+      width: 46,
+      height: 62,
       decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: palette.line),
+        color: palette.soft,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: palette.line, width: 0.6),
       ),
       alignment: Alignment.center,
-      child: Icon(icon, size: 18, color: palette.muted),
+      child: Icon(icon, size: 20, color: palette.muted),
     );
   }
 }
@@ -334,17 +421,18 @@ class _StatusPill extends StatelessWidget {
     decoration: BoxDecoration(
       color: background,
       borderRadius: BorderRadius.circular(999),
-      border: Border.all(color: borderColor),
+      border: Border.all(color: borderColor, width: 0.7),
     ),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 12, color: foreground),
+        Icon(icon, size: 11, color: foreground),
         const SizedBox(width: 4),
         Text(
           label,
           style: TextStyle(
             fontSize: 11,
+            height: 1.15,
             fontWeight: FontWeight.w600,
             color: foreground,
           ),
@@ -374,20 +462,24 @@ class _ErrorBanner extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
     decoration: BoxDecoration(
       color: background,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(10),
       border: Border.all(
-        color: accent.withValues(alpha: palette.eink ? 1 : 0.35),
+        color: accent.withValues(alpha: palette.eink ? 1 : 0.28),
+        width: 0.7,
       ),
     ),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(LucideIcons.circle_alert, size: 15, color: accent),
-        const SizedBox(width: 8),
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: Icon(LucideIcons.circle_alert, size: 14, color: accent),
+        ),
+        const SizedBox(width: 7),
         Expanded(
           child: Text(
             '失败原因：$message',
-            maxLines: 3,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 12, height: 1.4, color: accent),
           ),
@@ -438,38 +530,38 @@ _TaskStatusColors _statusColors(
   return switch (status) {
     DownloadTaskStatus.downloading => _TaskStatusColors(
       icon: LucideIcons.download,
-      accent: scheme.primary,
-      foreground: scheme.primary,
-      background: scheme.primary.withValues(alpha: 0.12),
-      border: scheme.primary.withValues(alpha: 0.25),
+      accent: palette.accentFill,
+      foreground: palette.accentText,
+      background: palette.accentFill.withValues(alpha: dark ? 0.16 : 0.09),
+      border: palette.accentFill.withValues(alpha: dark ? 0.36 : 0.22),
     ),
     DownloadTaskStatus.waiting => _TaskStatusColors(
       icon: LucideIcons.clock,
-      accent: scheme.secondary,
+      accent: palette.muted,
       foreground: palette.muted,
-      background: palette.surface,
+      background: palette.soft,
       border: palette.line,
     ),
     DownloadTaskStatus.paused => _TaskStatusColors(
       icon: LucideIcons.pause,
       accent: dark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
       foreground: dark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
-      background: const Color(0xFFD97706).withValues(alpha: dark ? 0.18 : 0.12),
-      border: const Color(0xFFD97706).withValues(alpha: dark ? 0.40 : 0.28),
+      background: const Color(0xFFD97706).withValues(alpha: dark ? 0.18 : 0.10),
+      border: const Color(0xFFD97706).withValues(alpha: dark ? 0.40 : 0.25),
     ),
     DownloadTaskStatus.completed => _TaskStatusColors(
       icon: LucideIcons.circle_check,
       accent: dark ? const Color(0xFF4ADE80) : const Color(0xFF15803D),
       foreground: dark ? const Color(0xFF4ADE80) : const Color(0xFF15803D),
-      background: const Color(0xFF16A34A).withValues(alpha: dark ? 0.18 : 0.12),
-      border: const Color(0xFF16A34A).withValues(alpha: dark ? 0.40 : 0.28),
+      background: const Color(0xFF16A34A).withValues(alpha: dark ? 0.18 : 0.10),
+      border: const Color(0xFF16A34A).withValues(alpha: dark ? 0.40 : 0.25),
     ),
     DownloadTaskStatus.failed => _TaskStatusColors(
       icon: LucideIcons.circle_alert,
       accent: scheme.error,
       foreground: scheme.error,
-      background: scheme.error.withValues(alpha: dark ? 0.18 : 0.10),
-      border: scheme.error.withValues(alpha: dark ? 0.42 : 0.30),
+      background: scheme.error.withValues(alpha: dark ? 0.18 : 0.08),
+      border: scheme.error.withValues(alpha: dark ? 0.42 : 0.26),
     ),
   };
 }

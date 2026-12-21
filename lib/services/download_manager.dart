@@ -228,17 +228,14 @@ class DownloadManager {
       final progress = state.total > 0
           ? state.fraction.clamp(0.0, 1.0)
           : (status == DownloadTaskStatus.completed ? 1.0 : 0.0);
-      final percent = (progress * 100).round().clamp(0, 100);
       final missingImages = state.missingIllustrationChapters.length;
       final detailText = switch (status) {
         DownloadTaskStatus.downloading =>
-          state.total > 0
-              ? '已下 ${state.completed}/${state.total} 章 · $percent%'
-              : '准备下载…',
+          state.total > 0 ? '已下 ${state.completed}/${state.total} 章' : '准备下载…',
         DownloadTaskStatus.waiting =>
           '排队中 · ${state.completed}/${state.total} 章',
         DownloadTaskStatus.paused =>
-          '已暂停 · 已下 ${state.completed}/${state.total} 章 ($percent%)',
+          '已暂停 · 已下 ${state.completed}/${state.total} 章',
         DownloadTaskStatus.completed =>
           missingImages > 0
               ? '已保存 ${state.completed} 章正文，其中 $missingImages 章插图未下载完，可补下重试'
@@ -260,7 +257,9 @@ class DownloadManager {
           unitLabel: '章',
           progress: progress,
           errorMessage: status == DownloadTaskStatus.failed
-              ? (state.errorReason ?? state.message ?? '下载中断，请检查网络后重试')
+              ? _friendlyErrorText(
+                  state.errorReason ?? state.message ?? '下载中断，请检查网络后重试',
+                )
               : null,
           detailText: detailText,
           canPause: status == DownloadTaskStatus.downloading,
@@ -337,18 +336,15 @@ class DownloadManager {
       final progress = list.isEmpty
           ? 0.0
           : (partialUnits / list.length).clamp(0.0, 1.0);
-      final percent = (progress * 100).round().clamp(0, 100);
       final firstError = failedList
           .map((t) => t.error)
           .whereType<String>()
           .firstWhere((e) => e.trim().isNotEmpty, orElse: () => '');
 
       final detailText = switch (status) {
-        DownloadTaskStatus.downloading =>
-          '已下 $completed/${list.length} 话 · $percent%',
+        DownloadTaskStatus.downloading => '已下 $completed/${list.length} 话',
         DownloadTaskStatus.waiting => '排队中 · 已下 $completed/${list.length} 话',
-        DownloadTaskStatus.paused =>
-          '已暂停 · 已下 $completed/${list.length} 话 ($percent%)',
+        DownloadTaskStatus.paused => '已暂停 · 已下 $completed/${list.length} 话',
         DownloadTaskStatus.completed => '下载完成 · 共 ${list.length} 话，可离线阅读',
         DownloadTaskStatus.failed =>
           '已完成 $completed/${list.length} 话，${failedList.length} 话下载失败',
@@ -369,7 +365,9 @@ class DownloadManager {
           failedUnits: failedList.length,
           detailText: detailText,
           errorMessage: status == DownloadTaskStatus.failed
-              ? (firstError.isNotEmpty ? firstError : '部分章节下载失败，请检查网络后重试')
+              ? (firstError.isNotEmpty
+                    ? _friendlyErrorText(firstError)
+                    : '部分章节下载失败，请检查网络后重试')
               : null,
           canPause:
               status == DownloadTaskStatus.downloading ||
@@ -439,7 +437,6 @@ class DownloadManager {
       final progress = list.isEmpty
           ? 0.0
           : (partialUnits / list.length).clamp(0.0, 1.0);
-      final percent = (progress * 100).round().clamp(0, 100);
       final firstError = failedList
           .map((t) => t.error)
           .whereType<String>()
@@ -451,11 +448,9 @@ class DownloadManager {
       final title = first.bookTitle.isNotEmpty ? first.bookTitle : first.title;
 
       final detailText = switch (status) {
-        DownloadTaskStatus.downloading =>
-          '已下 $completed/${list.length} 章 · $percent%',
+        DownloadTaskStatus.downloading => '已下 $completed/${list.length} 章',
         DownloadTaskStatus.waiting => '排队中 · 已下 $completed/${list.length} 章',
-        DownloadTaskStatus.paused =>
-          '已暂停 · 已下 $completed/${list.length} 章 ($percent%)',
+        DownloadTaskStatus.paused => '已暂停 · 已下 $completed/${list.length} 章',
         DownloadTaskStatus.completed => '下载完成 · 共 ${list.length} 章，可离线收听',
         DownloadTaskStatus.failed =>
           '已完成 $completed/${list.length} 章，${failedList.length} 章下载失败',
@@ -477,7 +472,9 @@ class DownloadManager {
           failedUnits: failedList.length,
           detailText: detailText,
           errorMessage: status == DownloadTaskStatus.failed
-              ? (firstError.isNotEmpty ? firstError : '部分音频下载失败，请检查网络后重试')
+              ? (firstError.isNotEmpty
+                    ? _friendlyErrorText(firstError)
+                    : '部分音频下载失败，请检查网络后重试')
               : (status == DownloadTaskStatus.paused && pauseReason.isNotEmpty
                     ? pauseReason
                     : null),
@@ -551,7 +548,6 @@ class DownloadManager {
       final progress = list.isEmpty
           ? 0.0
           : (partialUnits / list.length).clamp(0.0, 1.0);
-      final percent = (progress * 100).round().clamp(0, 100);
       final firstError = failedList
           .map((t) => t.error)
           .whereType<String>()
@@ -566,11 +562,9 @@ class DownloadManager {
       final kind = first.kind == 'manju' ? 'manju' : 'video';
 
       final detailText = switch (status) {
-        DownloadTaskStatus.downloading =>
-          '已下 $completed/${list.length} 集 · $percent%',
+        DownloadTaskStatus.downloading => '已下 $completed/${list.length} 集',
         DownloadTaskStatus.waiting => '排队中 · 已下 $completed/${list.length} 集',
-        DownloadTaskStatus.paused =>
-          '已暂停 · 已下 $completed/${list.length} 集 ($percent%)',
+        DownloadTaskStatus.paused => '已暂停 · 已下 $completed/${list.length} 集',
         DownloadTaskStatus.completed => '下载完成 · 共 ${list.length} 集，可离线观看',
         DownloadTaskStatus.failed =>
           '已完成 $completed/${list.length} 集，${failedList.length} 集下载失败',
@@ -591,7 +585,9 @@ class DownloadManager {
           failedUnits: failedList.length,
           detailText: detailText,
           errorMessage: status == DownloadTaskStatus.failed
-              ? (firstError.isNotEmpty ? firstError : '部分剧集下载失败，请检查网络后重试')
+              ? (firstError.isNotEmpty
+                    ? _friendlyErrorText(firstError)
+                    : '部分剧集下载失败，请检查网络后重试')
               : (status == DownloadTaskStatus.paused && pauseReason.isNotEmpty
                     ? pauseReason
                     : null),
@@ -782,4 +778,37 @@ class DownloadManager {
     audioDownloader.dismissFinished();
     dramaDownloader.dismissFinished();
   }
+}
+
+/// Sanitizes raw exception strings so download cards never show raw stack-like
+/// prefixes or internal filesystem paths.
+String _friendlyErrorText(String raw) {
+  var text = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (text.isEmpty) return '下载失败，请检查网络后重试';
+  if (text.contains('PathAccessException') ||
+      text.contains('Permission denied') ||
+      text.contains('errno = 13')) {
+    return '存储写入受限，请检查存储权限后重试';
+  }
+  if (text.contains('No space left') || text.contains('errno = 28')) {
+    return '设备存储空间不足，请清理后重试';
+  }
+  if (text.contains('SocketException') ||
+      text.contains('ClientException') ||
+      text.contains('HandshakeException') ||
+      text.contains('Failed host lookup') ||
+      text.contains('error sending request for url') ||
+      text.contains('Connection reset') ||
+      text.contains('Connection refused')) {
+    return '网络连接异常，请检查网络后重试';
+  }
+  if (text.contains('TimeoutException') || text.contains('timed out')) {
+    return '网络请求超时，请稍后重试';
+  }
+  text = text
+      .replaceFirst(RegExp(r'^(Bad state|Exception|StateError):\s*'), '')
+      .replaceAll(RegExp(r'https?://\S+'), '网络资源')
+      .trim();
+  if (text.length > 80) text = '${text.substring(0, 80)}…';
+  return text.isEmpty ? '下载失败，请稍后重试' : text;
 }

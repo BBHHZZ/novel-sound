@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/cached_library.dart';
 import '../services/download_manager.dart';
+import '../widgets/settings/settings_widgets.dart';
 import 'library_cached_view.dart';
 
 /// Unified download manager and offline cache inventory for novels, comics,
@@ -20,8 +21,8 @@ class _CachedLibraryPageState extends State<CachedLibraryPage> {
   late final CachedLibrary _library = widget.library ?? CachedLibrary();
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('下载管理')),
+  Widget build(BuildContext context) => SettingsScaffold(
+    title: '下载管理',
     body: LibraryCachedView(
       library: _library,
       downloadManager: widget.downloadManager,
