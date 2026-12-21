@@ -630,6 +630,8 @@ class _ReaderPageState extends State<ReaderPage>
     _locationHighlightTimer?.cancel();
     _progressPreviewActive = false;
     _pendingChapterPreview = null;
+    _pagePreviewIndex = null;
+    _pagePreviewStartPage = null;
     _videoMatchRequest?.cancel();
     _videoOpenRequest?.cancel();
     _controlsVisibility.dispose();

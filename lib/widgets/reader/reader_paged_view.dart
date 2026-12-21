@@ -1378,8 +1378,62 @@ class ReaderPagedViewState extends State<ReaderPagedView>
     if (pages == 0) return;
     final target = page.clamp(0, pages - 1);
     final current = _attachedPage ?? _controller.initialPage.toDouble();
-    if ((current - target).abs() < 1) return;
+    if ((current - target).abs() < 0.01) return;
     _controller.jumpToPage(target);
+  }
+
+  /// User-initiated page jump (progress slider scrubbing). Cancels any in-flight
+  /// page turn animation, drag, queued turn, or chapter-turn overlay so the
+  /// viewport always lands on [page].
+  void jumpToPage(int page) {
+    if (_boundaryPending || !_controller.hasClients) return;
+    final pages = widget.layout.pages.length;
+    if (pages == 0) return;
+    final target = page.clamp(0, pages - 1);
+    final activeChapterTurn =
+        widget.chapterTurn != null &&
+        (_chapterTurnOverlayActive || _chapterTurnAnimation.isAnimating);
+    final hadActiveInteraction =
+        _turning ||
+        _curlTurn != null ||
+        _curlDragging ||
+        _pageDrag != null ||
+        _pageDragSettling ||
+        _queuedTurns.isNotEmpty ||
+        _queuedDrainScheduled ||
+        _queuedSwipeCapture ||
+        activeChapterTurn;
+    if (hadActiveInteraction) {
+      _cancelPageDrag();
+      _turning = false;
+      _turnEpoch++;
+      _activePageTurnTarget = null;
+      _queuedTurnGeneration++;
+      _queuedTurns.clear();
+      _queuedDrainScheduled = false;
+      _cancelQueuedSwipe();
+      _curlGestureActive = false;
+      _curlSwipePointer = null;
+      _curlTurn = null;
+      _releaseRippleWaiter();
+      _curlDragging = false;
+      _curlAnimation.reset();
+      if (activeChapterTurn) {
+        _chapterTurnAnimation.stop(canceled: true);
+        _completeChapterTurn(widget.chapterTurn!);
+      } else {
+        setState(() {});
+      }
+    }
+    final scrolling = _attachedPosition?.isScrollingNotifier.value ?? false;
+    final current = _attachedPage ?? _controller.initialPage.toDouble();
+    if (!hadActiveInteraction &&
+        !scrolling &&
+        (current - target).abs() < 0.0005) {
+      return;
+    }
+    _controller.jumpToPage(target);
+    _syncFullPageTurn();
   }
 
   /// 把页面寻址到正文字符 [offset] 所在的那一页，供听书跟随使用。
