@@ -638,6 +638,13 @@ extension _ReaderPageProgress on _ReaderPageState {
     final item = widget.shelfItem;
     final source = item?.source ?? (shuqiId != null ? shuqiSourceId : 'fanqie');
     final contentId = shuqiId ?? item?.id ?? widget.bookId;
+    final isLastChapter = _chapters.isNotEmpty && index >= _chapters.length - 1;
+    final onPagedLastPage =
+        (_paged || _nativeEpub) &&
+        _chapterLayout != null &&
+        _chapterLayout!.pages.isNotEmpty &&
+        _pageIndex >= _chapterLayout!.pages.length - 1;
+    final completed = isLastChapter && (onPagedLastPage || progress >= 1.0);
     final entry = {
       'id': widget.bookId,
       'kind': 'book',
@@ -658,6 +665,7 @@ extension _ReaderPageProgress on _ReaderPageState {
             )
           : _chapterLayout?.sourceOffsetForDisplay(_textOffset) ?? _textOffset,
       'progress': progress,
+      if (completed) 'completed': true,
       'cover': widget.cover,
       'time': DateTime.now().millisecondsSinceEpoch,
     };
