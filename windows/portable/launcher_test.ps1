@@ -64,8 +64,12 @@ static class Fixture {
             Env("USERPROFILE") != Path.Combine(profile, "user")) return 71;
         if (Package.VerifySlot(Directory.GetCurrentDirectory()) != Env("FQ_PORTABLE_ID")) return 72;
         bool trial = mode != "busy-journal" && File.ReadAllText(active).StartsWith("trial-");
+        if (!trial && mode == "close-before-ready") return 0;
+        if (!trial && mode == "slow-ready") Thread.Sleep(2300);
+        if (!trial && mode == "reopen-crash" && slot == "B") return 41;
         if (trial) {
             if (File.ReadAllText(active) == "trial-" + slot) return 73;
+            if (mode == "trial-close") return 0;
             if (mode == "crash") return 41;
             if (mode == "write") { File.WriteAllText(data, "75"); return 42; }
             if (mode == "hang") {
@@ -255,6 +259,17 @@ function Test-Launcher($caseName, $mode='good', $fault='', $expected='A', [switc
         Assert-Probe ((Read-Probe "$state\active") -eq $target) 'Initial commit failed'
         Write-Probe "$dir\versions\$target\fixture.dll" 'corrupted'
     }
+    if ($mode -in 'reopen-close','reopen-slow') {
+        Assert-Probe ((Read-Probe "$state\active") -eq $target) 'Initial commit failed'
+        $identity = Read-Probe "$state\committed"
+        Write-Probe "$probe\mode" $(if ($mode -eq 'reopen-close') {'close-before-ready'} else {'slow-ready'})
+        Wait-Launcher (Open-Shortcut)
+        Assert-Probe ((Read-Probe "$state\committed") -eq $identity) 'Unexpected rollback on normal exit'
+        Assert-Probe (![IO.File]::Exists("$state\rollback.txt")) 'Unexpected rollback notice'
+        $readyCount = ([regex]::Matches((Read-Probe $events), "ready $target ")).Count
+        Assert-Probe ($readyCount -eq $(if ($mode -eq 'reopen-close') {1} else {2})) 'Unexpected readiness count'
+        Write-Probe "$probe\mode" 'good'
+    }
     Write-Probe "$probe\last" ''
     Wait-Launcher (Open-Shortcut)
     $progress = if ($mode -eq 'write') {'75'} else {'25'}
@@ -263,6 +278,9 @@ function Test-Launcher($caseName, $mode='good', $fault='', $expected='A', [switc
     Assert-Probe ((Read-Probe "$state\active") -eq $expected) 'Wrong active slot'
     Assert-Probe ((Read-Probe "$state\committed") -eq "$expected $expectedId") 'Wrong accepted identity'
     $history = Read-Probe $events
+    if ($mode -eq 'reopen-crash') {
+        Assert-Probe ($history -match "(?s)committed B.*exit B 41.*rollback.*child A ") 'Missing recovery after a startup crash'
+    }
     if ($mode -in 'stale','torn','lost-active','locked','denied','busy-journal','exit-source','wrong','missing','unsigned','wrong-proof','changed') {
         Assert-Probe (!$history.Contains("child $target ")) 'Unauthorized launch'
     }
@@ -321,3 +339,7 @@ Test-Launcher '38-reverse-no-proof' no-proof '' B -Reverse
 Test-Launcher '39-reverse-blocked' denied-commit '' B -Reverse
 Test-Launcher '40-reverse-write' write '' B -Reverse
 Test-Launcher '41-changed-after-confirmation' changed
+Test-Launcher '42-committed-early-close' reopen-close '' B
+Test-Launcher '43-committed-slow-start' reopen-slow '' A -Reverse
+Test-Launcher '44-trial-early-close' trial-close
+Test-Launcher '45-committed-startup-crash' reopen-crash

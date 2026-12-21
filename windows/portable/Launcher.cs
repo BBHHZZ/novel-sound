@@ -138,7 +138,7 @@ static class Launcher
         return Process.Start(start);
     }
 
-    static bool WaitUntilReady(Process child, string slot, string receipt, string id)
+    static bool WaitUntilReady(Process child, string slot, string receipt, string id, bool trial)
     {
 #if PORTABLE_FIXTURE
         const int deadlineMs = 1800;
@@ -157,7 +157,9 @@ static class Launcher
                 }
             }
             catch (IOException) { /* The writer may still hold the receipt. */ }
-            if (elapsed.ElapsedMilliseconds >= deadlineMs)
+            // Only a new build is on probation. A slow ordinary launch may
+            // still become ready and request an update in the same session.
+            if (trial && elapsed.ElapsedMilliseconds >= deadlineMs)
             {
                 Log("timeout " + slot);
                 return false;
@@ -166,27 +168,28 @@ static class Launcher
         return false;
     }
 
-    // A crash after a healthy launch cannot authorize an upgrade, and is not
-    // a reason to undo a committed installation.
-    static string Run(string slot, string digest, bool trial)
+    enum LaunchResult { StartFailed, ClosedBeforeReady, ClosedAfterReady, CrashedAfterReady }
+
+    static LaunchResult Run(string slot, string digest, bool trial, out string id)
     {
+        id = null;
         var receipt = Path.Combine(State, Guid.NewGuid().ToString("N") + ".ready");
         Process child;
         try { child = Start(slot, digest, receipt); }
         catch (Exception e)
         {
             Log("start-error " + slot + " " + e.Message);
-            return null;
+            return LaunchResult.StartFailed;
         }
         using (child)
         {
-            string id = child.Id.ToString(CultureInfo.InvariantCulture);
+            id = child.Id.ToString(CultureInfo.InvariantCulture);
             bool healthy = false;
             Log("child " + slot + " " + id);
             try
             {
                 if (trial) Checkpoint("after-spawn");
-                healthy = WaitUntilReady(child, slot, receipt, id);
+                healthy = WaitUntilReady(child, slot, receipt, id, trial);
                 if (trial && healthy)
                 {
                     Checkpoint("before-commit");
@@ -215,8 +218,13 @@ static class Launcher
             Log("exit " + slot + " " + child.ExitCode);
             try { File.Delete(receipt); }
             catch (Exception) { /* A later launch always uses a new nonce. */ }
-            if (!healthy) return null;
-            return child.ExitCode == 0 ? id : "";
+            // Closing a known-good build during startup neither authorizes
+            // an update nor invalidates the last successful installation.
+            if (!healthy)
+                return !trial && child.ExitCode == 0
+                    ? LaunchResult.ClosedBeforeReady : LaunchResult.StartFailed;
+            return child.ExitCode == 0
+                ? LaunchResult.ClosedAfterReady : LaunchResult.CrashedAfterReady;
         }
     }
 
@@ -336,8 +344,9 @@ static class Launcher
         string digest;
         bool allowUpdate;
         string slot = Resume(out digest, out allowUpdate);
-        string id = Run(slot, digest, false);
-        if (id == null)
+        string id;
+        var result = Run(slot, digest, false, out id);
+        if (result == LaunchResult.StartFailed)
         {
             // A previously committed slot itself became unusable. Only the
             // exact build it superseded can be a recovery candidate.
@@ -349,9 +358,9 @@ static class Launcher
             }
             slot = Other(slot);
             Rollback(slot, "failed");
-            id = Run(slot, digest, false);
+            result = Run(slot, digest, false, out id);
         }
-        while (!String.IsNullOrEmpty(id))
+        while (result == LaunchResult.ClosedAfterReady)
         {
             // A stale PID is discarded on startup; only the child that just
             // exited cleanly can ask to activate a staged build.
@@ -365,20 +374,20 @@ static class Launcher
             {
                 Log("trial-error " + e.Message);
                 Rollback(slot, "blocked");
-                id = Run(slot, digest, false);
+                result = Run(slot, digest, false, out id);
                 continue;
             }
-            id = Run(target, next, true);
-            if (id == null)
+            result = Run(target, next, true, out id);
+            if (result == LaunchResult.StartFailed)
             {
                 Rollback(slot, "failed");
-                id = Run(slot, digest, false);
+                result = Run(slot, digest, false, out id);
                 continue;
             }
             slot = target;
             digest = next;
         }
-        return 14;
+        return result == LaunchResult.ClosedBeforeReady ? 0 : 14;
     }
 
     [STAThread]
