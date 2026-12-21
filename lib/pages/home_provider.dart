@@ -1710,5 +1710,6 @@ final dramaProvider = NotifierProvider<HomeNotifier, HomeState>(
     initialTabIndex: dramaTabIndex,
     usesLocalTabs: true,
     resumeVideoFeed: true,
+    keepManjuInVideoFeed: true,
   ),
 );
