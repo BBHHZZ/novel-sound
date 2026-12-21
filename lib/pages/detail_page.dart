@@ -600,6 +600,7 @@ class _DetailPageState extends State<DetailPage> {
           cover: nextBook?.cover,
           author: nextBook?.author.name,
           ep: completeVideoEp,
+          refreshCover: true,
         ),
       );
     }
@@ -612,6 +613,15 @@ class _DetailPageState extends State<DetailPage> {
     if (!mounted || generation != _loadGeneration) return;
     if (series.value case final SeriesDetail loaded) {
       setState(() => _series = loaded);
+      if (loaded.cover.isNotEmpty && shelfTarget != null) {
+        unawaited(
+          ShelfStore.instance.backfillMetadata(
+            shelfTarget,
+            cover: loaded.cover,
+            refreshCover: true,
+          ),
+        );
+      }
     }
   }
 
