@@ -1,11 +1,13 @@
 // The supervised app invokes the same fixed launcher as a restricted helper.
 // It only prepares an inactive, signed slot. The current program keeps running.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 internal static class Transport {
@@ -19,6 +21,36 @@ internal static class Transport {
 
     static void CheckCancel() {
         if (cancelled) throw new OperationCanceledException();
+    }
+
+    sealed class SpaceFailure : Exception {
+        internal readonly string Status;
+        public SpaceFailure() { Status = "SPACE_CHECK"; }
+        public SpaceFailure(long required, long available) {
+            Status = String.Format(CultureInfo.InvariantCulture,
+                "SPACE {0} {1}", required, available);
+        }
+    }
+
+    // AvailableFreeSpace respects the current user's quota. Paths have
+    // already been checked for redirected volumes. Never budget on deleting
+    // an installed slot, and leave room for allocation overhead and state.
+    static void CheckSpace(string path, long payload, string phase) {
+        long required = checked(payload + (16L << 20));
+        long available;
+#if PORTABLE_TEST
+        string simulated = Environment.GetEnvironmentVariable("FQ_TEST_SPACE_" + phase);
+        if (simulated != null) {
+            if (!Int64.TryParse(simulated, out available) || available < 0)
+                throw new SpaceFailure();
+        } else
+#endif
+        {
+            try { available = new DriveInfo(Path.GetPathRoot(path)).AvailableFreeSpace; }
+            catch (IOException) { throw new SpaceFailure(); }
+            catch (UnauthorizedAccessException) { throw new SpaceFailure(); }
+        }
+        if (available < required) throw new SpaceFailure(required, available);
     }
 
     // Production always fetches assets from the official release, including
@@ -36,7 +68,8 @@ internal static class Transport {
 #endif
     }
 
-    static void Fetch(Package.Offer offer, string name, string dst, long size, long offset = 0) {
+    static void Fetch(Package.Offer offer, string name, string dst, long size,
+                      long offset = 0, string replacement = null) {
         long limit = size == 0 ? 65536 : size;
         Uri url = Source(offer, name);
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
@@ -68,16 +101,22 @@ internal static class Transport {
                     string expected = String.Format(CultureInfo.InvariantCulture,
                         "bytes {0}-{1}/{2}", offset, size - 1, size);
                     if (offset == 0 || response.Headers["Content-Range"] != expected)
-                        throw new InvalidDataException("invalid range");
+                        throw Package.Invalid("invalid range", Package.Failure.CORRUPT);
                 } else if (status == 200) {
                     // A server may ignore Range. Never append a full response.
                     if (response.Headers["Content-Range"] != null)
-                        throw new InvalidDataException("unexpected range");
-                    offset = 0;
+                        throw Package.Invalid("unexpected range", Package.Failure.CORRUPT);
+                    if (offset > 0) {
+                        // The old prefix stays reusable until its replacement
+                        // has passed verification, even if the disk fills up.
+                        CheckSpace(dst, size + size, "RESTART");
+                        dst = replacement;
+                        offset = 0;
+                    }
                 } else throw new WebException("unexpected HTTP status");
                 if (response.ContentLength > limit - offset ||
                     (size > 0 && response.ContentLength >= 0 && response.ContentLength != size - offset))
-                    throw new InvalidDataException("unexpected file length");
+                    throw Package.Invalid("unexpected file length", Package.Failure.CORRUPT);
                 using (Stream input = response.GetResponseStream())
                     Copy(input, dst, size, limit, offset);
                 return;
@@ -98,19 +137,23 @@ internal static class Transport {
     static extern bool GetFileInformationByHandle(
         Microsoft.Win32.SafeHandles.SafeFileHandle file, out FileInfoByHandle info);
 
+    static void SingleFile(FileStream stream) {
+        FileInfoByHandle info;
+        if (!GetFileInformationByHandle(stream.SafeFileHandle, out info) ||
+            info.Links != 1 || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Unsafe temporary file");
+    }
+
     static void Copy(Stream input, string dst, long size, long limit, long offset = 0) {
         byte[] buffer = new byte[131072];
         var elapsed = Stopwatch.StartNew();
         long count = offset, last = offset;
         Package.CheckPath(dst);
-        if (offset == 0 && size > 0 && File.Exists(dst)) File.Delete(dst);
         var mode = offset == 0 ? FileMode.CreateNew : FileMode.Open;
         using (var output = new FileStream(dst, mode, FileAccess.Write, FileShare.None)) {
             if (offset > 0) {
-                FileInfoByHandle info;
-                if (!GetFileInformationByHandle(output.SafeFileHandle, out info) ||
-                    info.Links != 1 || (info.Attributes & FileAttributes.ReparsePoint) != 0 ||
-                    output.Length != offset)
+                SingleFile(output);
+                if (output.Length != offset)
                     throw new InvalidDataException("unsafe download checkpoint");
                 output.Position = offset;
                 Report("RESUMED " + offset + " " + size);
@@ -135,28 +178,33 @@ internal static class Transport {
         }
     }
 
-    static void FetchArchive(Package.Offer offer, string state, string zip, long bytes) {
-        // VerifyFeed already authenticated the precise ZIP hash, byte count,
-        // target inventory and allowable source inventories. Only use that
-        // envelope's checkpoint. The staging lease serializes all writers.
-        var part = Path.Combine(state, offer.FeedHash + ".part");
+    static long CheckpointSize(string part) {
         Package.CheckPath(part);
-        try {
-            long offset = File.Exists(part) ? new FileInfo(part).Length : 0;
-            if (offset > bytes) throw new InvalidDataException("oversized download checkpoint");
-            if (offset < bytes) Fetch(offer, offer.Target.Archive, part, bytes, offset);
-            else Report("PROGRESS " + bytes + " " + bytes);
-            Package.CheckPath(part);
-            // Moving to the helper's private directory also makes digest
-            // failures non-resumable. Extract hashes the complete ZIP again.
-            File.Move(part, zip);
-        } catch (Exception e) {
-            // Preserve a short file after a connection drop or process kill.
-            if (e is InvalidDataException || cancelled) {
-                Package.CheckPath(part);
-                File.Delete(part);
-            }
-            throw;
+        if (!File.Exists(part)) return 0;
+        using (var stream = File.OpenRead(part)) {
+            SingleFile(stream);
+            return stream.Length;
+        }
+    }
+
+    static void FetchArchive(Package.Offer offer, string part, string replacement, long offset) {
+        long bytes = offer.Length;
+        if (offset == bytes && Package.FileHash(part) != offer.ZipHash) {
+            // A previous resume produced a bad ZIP. Do not repeatedly append
+            // to a possibly bad prefix, or discard it before a valid retry.
+            CheckSpace(part, bytes + bytes, "RESTART");
+            Fetch(offer, offer.Target.Archive, replacement, bytes);
+        } else if (offset < bytes) {
+            if (offset == 0 && File.Exists(part)) File.Delete(part);
+            Fetch(offer, offer.Target.Archive, part, bytes, offset, replacement);
+        } else {
+            Report("PROGRESS " + bytes + " " + bytes);
+        }
+        if (File.Exists(replacement)) {
+            if (Package.FileHash(replacement) != offer.ZipHash)
+                throw Package.Invalid("Invalid replacement archive", Package.Failure.CORRUPT);
+            CheckCancel();
+            File.Replace(replacement, part, null);
         }
     }
 
@@ -168,6 +216,69 @@ internal static class Transport {
             else File.Delete(entry);
         }
         Directory.Delete(path);
+    }
+
+    // A previous helper may have been killed before its finally block ran.
+    // Collect an exact deletion list. Never sweep by age, recurse through
+    // unknown directories, or treat a retired/rejected slot as scratch.
+    static void CollectFiles(string dir, List<string> files, List<string> dirs) {
+        int start = files.Count;
+        foreach (string entry in Directory.EnumerateFileSystemEntries(dir)) {
+            Package.CheckPath(entry);
+            string name = Path.GetFileName(entry);
+            if (Directory.Exists(entry)) {
+                if (dir == dirs[0] && name != "verified")
+                    throw new InvalidDataException("Unexpected staging directory");
+                dirs.Add(entry);
+                CollectFiles(entry, files, dirs);
+            } else {
+                if ((dir == dirs[0] && name != "feed.signed" && name != "program.zip") ||
+                    name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Unexpected staging file");
+                using (var handle = File.Open(entry, FileMode.Open, FileAccess.Read, FileShare.None))
+                    SingleFile(handle);
+                files.Add(entry);
+            }
+        }
+        // The extractor creates parents only for files in the signed inventory.
+        if (files.Count == start) throw new InvalidDataException("Empty staging directory");
+    }
+
+    static void CleanTransfers(string state, string current) {
+        string[] candidates;
+        try { candidates = Directory.GetDirectories(state, "transfer-*"); }
+        catch (IOException) { return; }
+        catch (UnauthorizedAccessException) { return; }
+        foreach (var dir in candidates) {
+            CheckCancel();
+            if (dir == current || !Regex.IsMatch(Path.GetFileName(dir), @"\Atransfer-[0-9a-f]{32}\z"))
+                continue;
+            try {
+                Package.CheckPath(dir);
+                var manifest = Path.Combine(dir, "feed.signed");
+                if (!File.Exists(manifest)) continue;
+                var files = new List<string>();
+                var dirs = new List<string> { dir };
+                CollectFiles(dir, files, dirs);
+                Package.VerifyStagingFiles(manifest, Path.Combine(dir, "program.zip"),
+                    Path.Combine(dir, "verified"));
+                // A late addition must not be picked up for deletion. Remove
+                // the proof last so an interrupted cleanup can be retried.
+                files.Remove(manifest);
+                foreach (var file in files) {
+                    Package.CheckPath(file);
+                    File.Delete(file);
+                }
+                for (int i = dirs.Count - 1; i > 0; --i) {
+                    Package.CheckPath(dirs[i]);
+                    Directory.Delete(dirs[i]);
+                }
+                Package.CheckPath(manifest);
+                File.Delete(manifest);
+                Directory.Delete(dir);
+            } catch (Exception) { /* Unrecognized, incomplete or in use: leave it alone. */ }
+        }
     }
 
     static void Active(string state, string slot, string source) {
@@ -199,20 +310,56 @@ internal static class Transport {
         Fetch(offer, offer.Target.Archive + ".signed", manifest, 0);
         long bytes = Package.VerifyFeed(manifest, source, offer);
         CheckCancel();
+        if (stage) CleanTransfers(state, tmp);
+        string part = Path.Combine(state, offer.FeedHash + ".part");
+        long offset = CheckpointSize(part);
+        if (offset > bytes) {
+            // Only a signed length for this exact feed can disqualify a prefix.
+            if (stage) File.Delete(part);
+            offset = 0;
+        }
+        // v1 signs the compressed length. Budget one more ZIP's worth of
+        // space up front, then use the validated entry sizes before writing.
+        long estimate = bytes - offset + bytes;
+        try { CheckSpace(state, estimate, "DOWNLOAD"); }
+        catch (SpaceFailure failure) {
+            if (stage || failure.Status == "SPACE_CHECK") throw;
+            // A failed --check cannot reach --stage. Reclaim proven scratch
+            // once under the same lock and measure again before refusing.
+            CleanTransfers(state, tmp);
+            CheckSpace(state, estimate, "DOWNLOAD");
+        }
+        CheckCancel();
         Report("AVAILABLE " + bytes);
         if (!stage) return 0;
         string previousFailure = Path.Combine(state, "rollback.txt");
         Package.CheckPath(previousFailure);
-        FetchArchive(offer, state, zip, bytes);
+        FetchArchive(offer, part, zip, offset);
         CheckCancel();
         Report("VERIFY");
-        Directory.CreateDirectory(fresh);
-        Package.Extract(manifest, source, zip, fresh, offer);
+        try {
+            Package.Extract(manifest, source, part, fresh, offer,
+                length => CheckSpace(state, length, "EXTRACT"));
+        } catch (InvalidDataException e) {
+            if (offset == 0 && Package.Reason(e) == Package.Failure.CORRUPT) File.Delete(part);
+            throw;
+        }
         CheckCancel();
         Active(state, slot, source);
+        Install(state, tmp, target, fresh, manifest, approval);
+        try { File.Delete(part); File.Delete(previousFailure); }
+        catch (IOException) { /* Staging already succeeded. */ }
+        catch (UnauthorizedAccessException) { }
+        Report("STAGED");
+        return 0;
+    }
+
+    static void Install(string state, string tmp, string target, string fresh,
+                        string manifest, string approval) {
         // Never overwrite an unfamiliar folder. An intact signed slot can
         // be retired. If Windows has removed a DLL, preserve the damaged
         // directory intact and permit another download.
+        string previous = null;
         if (Directory.Exists(target)) {
             var installed = Path.Combine(target, Package.Index);
             Package.VerifyInventory(installed);
@@ -221,17 +368,24 @@ internal static class Transport {
             catch (InvalidDataException) { }
             catch (FileNotFoundException) { }
             catch (DirectoryNotFoundException) { }
-            Directory.Move(target, intact ? Path.Combine(tmp, "retired") :
-                Path.Combine(state, "rejected-" + Guid.NewGuid().ToString("N")));
+            previous = intact ? Path.Combine(tmp, "retired") :
+                Path.Combine(state, "rejected-" + Guid.NewGuid().ToString("N"));
+            CheckCancel();
+            Directory.Move(target, previous);
         }
         // Authorization must survive a restart. No request is issued by
         // Dart until both files and the replacement directory are in place.
-        if (File.Exists(approval)) File.Replace(manifest, approval, null);
-        else File.Move(manifest, approval);
-        Directory.Move(fresh, target);
-        if (File.Exists(previousFailure)) File.Delete(previousFailure);
-        Report("STAGED");
-        return 0;
+        try {
+            CheckCancel();
+            Directory.Move(fresh, target);
+            CheckCancel();
+            if (File.Exists(approval)) File.Replace(manifest, approval, null);
+            else File.Move(manifest, approval);
+        } catch {
+            if (!Directory.Exists(fresh)) Directory.Move(target, fresh);
+            if (previous != null) Directory.Move(previous, target);
+            throw;
+        }
     }
 
     public static int Run(string root, string[] args) {
@@ -245,6 +399,7 @@ internal static class Transport {
             using (File.Open(lease, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
                 string tmp = Path.Combine(state, "transfer-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(tmp);
+                bool completed = false;
                 try {
                     ThreadPool.QueueUserWorkItem(delegate {
                         try {
@@ -255,18 +410,30 @@ internal static class Transport {
                             }
                         } catch (Exception) { }
                     });
-                    return Prepare(root, state, tmp, args[0] == "--stage", offer);
+                    int result = Prepare(root, state, tmp, args[0] == "--stage", offer);
+                    completed = true;
+                    return result;
                 } finally {
-                    try { RemoveWork(tmp); } catch (Exception) { }
+                    // If even restoration was blocked, keep the old slot for recovery.
+                    if (completed || !Directory.Exists(Path.Combine(tmp, "retired"))) {
+                        try { RemoveWork(tmp); } catch (Exception) { }
+                    }
                 }
             }
         } catch (Exception e) {
             if (cancelled || e is OperationCanceledException) return 20;
+            int win32 = e.HResult & 0xffff;
+            var response = e is WebException ? ((WebException)e).Response as HttpWebResponse : null;
             string reason =
+                e is SpaceFailure ? ((SpaceFailure)e).Status :
+                e is InvalidDataException ? Package.Reason(e).ToString() :
+                response != null && response.StatusCode == HttpStatusCode.NotFound ? "CHANGED" :
                 e is WebException ? "NETWORK" :
                 e is UnauthorizedAccessException ? "ACCESS" :
                 e is InvalidOperationException ? "BUSY" :
-                e is IOException && !(e is InvalidDataException) ? "IO" : "VERIFY";
+                e is IOException && (win32 == 112 || win32 == 39) ? "SPACE" :
+                e is IOException && (win32 == 32 || win32 == 33) ? "LOCKED" :
+                e is IOException ? "IO" : "VERIFY";
             Report("ERROR " + reason);
             return 21;
         }
