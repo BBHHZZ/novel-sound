@@ -534,6 +534,7 @@ class ShelfStore {
     String? title,
     String? cover,
     String? author,
+    String? ep,
   }) async {
     final box = _openBox;
     if (box == null) return false;
@@ -559,6 +560,7 @@ class ShelfStore {
     maybeFill('title', title);
     maybeFill('cover', cover);
     maybeFill('author', author);
+    maybeFill('ep', ep);
     if (!changed) return false;
     await box.put(key, next);
     _revision.value++;

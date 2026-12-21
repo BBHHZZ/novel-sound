@@ -42,6 +42,7 @@ import '../services/haptic_preferences.dart';
 import '../services/library_store.dart';
 import '../services/media_history_store.dart';
 import '../services/plugin_manager.dart';
+import '../services/reading_progress.dart';
 import '../services/rss_reader_bridge.dart';
 import '../services/shelf_group_store.dart';
 import '../services/shelf_projection.dart';
@@ -995,6 +996,26 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
     return true;
   }
 
+  Map<String, dynamic>? _historyForItem(
+    MediaItem item,
+    Map<String, Map<String, dynamic>> byIdentity,
+  ) {
+    final exact = byIdentity[ShelfIdentity.contentKeyOf(item)];
+    if (exact != null || !isVideoKind(item.kind)) return exact;
+    // Legacy mobile SeriesDetailPage saved manju entries with kind='video',
+    // while playback history kept kind='manju' (or vice versa). Fall back to
+    // the sibling video kind so existing shelf records match their history.
+    final siblingKind = item.kind == 'manju' ? 'video' : 'manju';
+    final contentId = item.seriesId?.isNotEmpty == true
+        ? item.seriesId!
+        : item.id;
+    return byIdentity[ShelfIdentity.contentKeyFor(
+      siblingKind,
+      contentId,
+      source: item.source,
+    )];
+  }
+
   /// 书架条目（关联阅读历史取进度/时间），按 contentKey 关联历史，避免
   /// 同数字 id 的番茄 / 书旗互相串进度（design D-M6）。
   List<_ShelfEntry> _shelfEntries(
@@ -1004,7 +1025,7 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
     for (final record in records)
       _ShelfEntry.fromRecord(
         record,
-        byIdentity[ShelfIdentity.contentKeyOf(record.item)],
+        _historyForItem(record.item, byIdentity),
         latestChapterCount:
             _latestChapterCounts[ShelfIdentity.contentKeyOf(record.item)],
         cached: _isCached(record.item),
