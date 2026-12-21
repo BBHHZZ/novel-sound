@@ -265,6 +265,46 @@ Future<void> _loadLocalData() async {
   );
   final themeStyleFuture = AppThemeStyleStore.instance.load();
 
+  // 渲染能力探测不留在闸门里：它自带 2s 超时（rendererProbeTimeout），
+  // 通道挂起时会把 AppBootstrap 就绪多挡这么久。先发起、不等待，失败仍由
+  // optional() 吞错留日志，结果晚到会经 softwareGpuRenderingNotifier 触发
+  // FqApp 重建。
+  unawaited(optional(probeRendererCapabilities));
+
+  // 以下四项与必需项并行发起，但不参与启动闸门等待，避免开箱与解码 I/O
+  // 拖住 RootShell 挂载：
+  // - HomeFeedCache / RankCache：未就绪时页面按「无缓存」降级；首页与榜单
+  //   首次读取缓存前会 await 在途的 warmUp（见 pendingWarmUp），冷启动仍能
+  //   拿到缓存快照，不会被骨架/网络结果抢跑。
+  // - 短剧 / 听书离线记录箱：播放器与下载页只在 isReady 时才查离线命中，
+  //   未就绪按「无离线」处理，完成前不会阻塞界面。
+  // PluginManager / LegadoSourceStore 不在此列：启动后首帧内就有同步读取方
+  // （自动打开上次阅读按书源分发、书架/首页的首帧分类），必须留在闸门内。
+  // 每项仍经 optional() 包裹，失败照常吞错留日志，不会产生未处理异步错误。
+  unawaited(
+    Future.wait<void>([
+      // 首页 feed 的冷启动缓存也是可选数据：打不开就当没有缓存，
+      // 首页退化为先加载再显示，其余行为不变。
+      optional(() async {
+        HomeFeedCache.hiveReady = true;
+        await HomeFeedCache.instance.warmUp();
+        // HomeFeedCache 自己把「不可用」当成「没有缓存」处理。
+      }),
+      // 榜单缓存同理：开箱失败只是退化为每次现拉。
+      optional(() async {
+        RankCache.hiveReady = true;
+        await RankCache.instance.warmUp();
+        // RankCache 自己把「不可用」当成「没有缓存」处理。
+      }),
+      // 离线缓存的记录箱：播放器的离线命中只在 box 就绪时才查
+      // （避免运行中途首次 openBox 失败产生游离异步错误）。可选数据，失败
+      // 只退化为「本会话不查离线」。
+      optional(HiveDramaDownloadStore.instance.warmUp),
+      // 听书音频离线记录箱：与短剧箱分开，同样只在就绪时才查离线命中。
+      optional(HiveAudioDownloadStore.instance.warmUp),
+    ]),
+  );
+
   await Future.wait<void>([
     // Load before interactive pages mount, so a saved opt-out applies at launch.
     optional(HapticPreferences.instance.load),
@@ -288,19 +328,6 @@ Future<void> _loadLocalData() async {
       await SwipeGuideStore.instance.init();
       // SwipeGuideStore 自己把「不可用」当成「未显示」处理。
     }),
-    // 首页 feed 的冷启动缓存也是可选数据：打不开就当没有缓存，
-    // 首页退化为先加载再显示，其余行为不变。
-    optional(() async {
-      HomeFeedCache.hiveReady = true;
-      await HomeFeedCache.instance.warmUp();
-      // HomeFeedCache 自己把「不可用」当成「没有缓存」处理。
-    }),
-    // 榜单缓存同理：开箱失败只是退化为每次现拉。
-    optional(() async {
-      RankCache.hiveReady = true;
-      await RankCache.instance.warmUp();
-      // RankCache 自己把「不可用」当成「没有缓存」处理。
-    }),
     // 官方播放页开关（PlayerBottomStyleConfig / 清屏反转 / 横屏锁）随同一份
     // 运行时配置读取；读不到就用默认值，不能拖住启动。
     PlayerStyleConfig.load(),
@@ -311,22 +338,17 @@ Future<void> _loadLocalData() async {
     optional(DecoderPreferenceCache.load),
     // 播放器独立音量同理：起播与解除静音直接读内存里的档位。
     optional(PlayerPanelPreferences.loadVolumeLevel),
-    // 离线缓存的记录箱启动即打开：播放器的离线命中只在 box 就绪时才查
-    // （避免运行中途首次 openBox 失败产生游离异步错误）。可选数据，失败
-    // 只退化为「本会话不查离线」。
-    optional(HiveDramaDownloadStore.instance.warmUp),
-    // 听书音频离线记录箱：与短剧箱分开，同样只在就绪时才查离线命中。
-    optional(HiveAudioDownloadStore.instance.warmUp),
-    // AI 设置/缓存/反馈箱：失败只让 AI 功能退化，不能拖住阅读。
-    optional(AiReadingController.instance.init),
+    // 书源/插件是启动后同步分发路径的输入（自动打开上次阅读、书架条目
+    // 分类），必须等 init 完成再挂载 RootShell，避免首帧按空列表误判。
     optional(PluginManager.instance.init),
     optional(LegadoSourceStore.instance.init),
+    // AI 设置/缓存/反馈箱：失败只让 AI 功能退化，不能拖住阅读。
+    optional(AiReadingController.instance.init),
     // 主题样式与 SharedPreferences 一并并行：两者都是启动链上的必要项，
     // 不该排在并行段之后串行等。prefs 读失败即启动失败(失败页 + 重试);
     // 样式 store 是可选外观偏好,内部吞错,读失败只回落默认外观(#421)。
     spFuture,
     optional(() async => TabletPreferences.instance.load(await spFuture)),
-    optional(probeRendererCapabilities),
     themeStyleFuture,
   ]);
   unawaited(optional(AudioPreferences.instance.load));
