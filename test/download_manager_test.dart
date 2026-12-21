@@ -20,6 +20,7 @@ import 'package:fqapp/services/episode_source_cache.dart';
 import 'package:hive_ce/hive.dart';
 
 import 'support/fakes.dart';
+import 'support/temp_dir.dart';
 
 String _okChapter(String body) => ChapterContent.fromPlainText(
   body,
@@ -202,9 +203,11 @@ void main() {
       () async {
         final root = await Directory.systemTemp.createTemp('download-mgr-');
         Hive.init(root.path);
+        // Registered first so LIFO addTearDown runs Hive.close() and temp-dir
+        // removal only after every downloader has stopped and settled.
         addTearDown(() async {
           await Hive.close();
-          if (root.existsSync()) await root.delete(recursive: true);
+          await deleteTempDir(root);
         });
 
         final comicStore = ComicDownloadStore(
@@ -215,6 +218,10 @@ void main() {
           store: comicStore,
           imageLoader: (item, chapter, request) => comicGate.future,
         );
+        addTearDown(() async {
+          if (!comicGate.isCompleted) comicGate.complete(const []);
+          await comicDownloads.clearAllAndWait();
+        });
         final mangaItem = MediaItem(
           id: 'm1',
           title: '测试漫画',
@@ -239,6 +246,9 @@ void main() {
           resolve: (bookId, itemId, toneId) =>
               Future<AudioSource>.error(StateError('音频接口失败')),
         );
+        addTearDown(() async {
+          await audioDownloader.clearAllAndWait(removeStore: () async {});
+        });
         await audioDownloader.enqueue(
           book: CachedAudioBook(
             bookId: 'a1',
@@ -259,11 +269,22 @@ void main() {
           directoryResolver: () async => root,
         );
         await dramaStore.warmUp();
+        final dramaGate = Completer<EpisodeSource>();
         final dramaDownloader = DramaDownloader(
           store: dramaStore,
           resumeStore: DownloadResumeStore.memory(),
-          resolve: (episode) => Completer<EpisodeSource>().future,
+          resolve: (episode) => dramaGate.future,
         );
+        addTearDown(() async {
+          for (final snapshot in dramaDownloader.value) {
+            unawaited(dramaDownloader.discard(snapshot.itemId));
+          }
+          if (!dramaGate.isCompleted) {
+            dramaGate.future.ignore();
+            dramaGate.completeError(StateError('test teardown'));
+          }
+          await dramaDownloader.clearAllAndWait(removeStore: () async {});
+        });
         // Auto preload task should be hidden from manual download management.
         await dramaDownloader.enqueue(
           drama: CachedDrama(
@@ -289,6 +310,7 @@ void main() {
           ),
           loader: (chapter) async => _okChapter('正文'),
         );
+        addTearDown(novelDone.cancelAndWait);
         await novelDone.start(startIndex: 0, count: 1, pin: true);
 
         final novelChanges = ValueNotifier<int>(0);
@@ -350,6 +372,62 @@ void main() {
         // Clear finished removes failed audio & completed novel without deleting stores.
         manager.clearFinished();
         expect(manager.tasks, isEmpty);
+      },
+    );
+
+    test(
+      'cancelling a comic book stops in-flight chapters without starting queued ones',
+      () async {
+        final root = await Directory.systemTemp.createTemp('download-mgr-');
+        Hive.init(root.path);
+        addTearDown(() async {
+          await Hive.close();
+          await deleteTempDir(root);
+        });
+
+        final started = <String>[];
+        final gates = {
+          'c1': Completer<List<ComicImage>>(),
+          'c2': Completer<List<ComicImage>>(),
+          'c3': Completer<List<ComicImage>>(),
+        };
+        final comics = ComicDownloads(
+          store: ComicDownloadStore(directoryResolver: () async => root),
+          imageLoader: (item, chapter, request) {
+            started.add(chapter.itemId);
+            return gates[chapter.itemId]!.future;
+          },
+        );
+        addTearDown(() async {
+          for (final gate in gates.values) {
+            if (!gate.isCompleted) gate.complete(const []);
+          }
+          await comics.clearAllAndWait();
+        });
+
+        final item = MediaItem(
+          id: 'm-queue',
+          title: '排队取消测试漫画',
+          cover: '',
+          author: '',
+          badge: '',
+          ep: '',
+          kind: 'manga',
+        );
+        await comics.enqueue(item, [
+          Chapter(itemId: 'c1', title: '第1话', volumeName: ''),
+          Chapter(itemId: 'c2', title: '第2话', volumeName: ''),
+          Chapter(itemId: 'c3', title: '第3话', volumeName: ''),
+        ]);
+        await _waitUntil(() => started.length == 2);
+
+        final cancelFuture = comics.cancelPendingBook(item);
+        gates['c1']!.complete(const []);
+        gates['c2']!.complete(const []);
+        await cancelFuture;
+
+        expect(started, ['c1', 'c2']);
+        expect(comics.value, isEmpty);
       },
     );
   });

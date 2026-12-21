@@ -443,6 +443,9 @@ class AudioDownloader extends ValueNotifier<List<AudioDownloadTask>> {
       for (final task in _tasks.values) {
         (idsByTone[task.snapshot.toneId] ??= {}).add(task.snapshot.itemId);
       }
+      for (final run in _runs.values) {
+        (idsByTone[run.key.toneId] ??= {}).add(run.key.itemId);
+      }
       for (final toneEntry in idsByTone.entries) {
         for (final itemId in toneEntry.value) {
           await discardAndWait(itemId, toneId: toneEntry.key);
