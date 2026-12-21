@@ -23,13 +23,13 @@
 
 ## 发布流程
 
-1. `windows.yml` 在 master 推送或打 `v*` tag 时，额外构建便携变体（`FQAPP_WINDOWS_PORTABLE=true` 及频道/仓库/提交 defines），把未签名应用目录和来源元数据（频道、Windows 提交、版本号、普通 ZIP 摘要）作为 artifact `novel-sound-windows-portable-app` 暂存 30 天。PR 构建不跑这一步，普通任务不接触私钥。
-2. 维护者手动触发 `windows-portable-sign.yml` 的 `pack` 模式，填目标 Release（`preview` 或 `v<版本>`）、三段版本号和上一步的 windows run id。该 workflow 只能从 master 或 `v*` tag 触发，单 job 运行在受保护 Environment `windows-signing` 里：从该 run 的提交检出源码，用 `public-key.xml` 构建启动器和签名工具，核对暂存元数据与请求一致后，把私钥经标准输入喂给 `Signer.exe pack`，将 `fqapp-windows-portable-v<版本>.zip` 上传到目标 Release。此时只有手动安装，没有自动更新。
-3. 源版本到目标版本的数据兼容验证通过后，手动触发 `approve` 模式，填目标 ZIP 摘要、目标清单摘要（pack 输出的 Inventory）和每行一个「源 Release tag 源清单摘要」。它从各源 Release 下载便携 ZIP 取 `versions/A` 作为已测试旧目录，调用 `Signer.exe approve` 生成并上传 `.zip.signed`，自动更新才对这些源版本开放。
+1. `windows.yml` 仅在推送到 `master` 或打 `v*` tag（`push` 事件）时，额外构建便携变体（`FQAPP_WINDOWS_PORTABLE=true` 及频道/仓库/提交 defines），把未签名应用目录和来源元数据（频道、Windows 提交、版本号、普通 ZIP 摘要）作为 artifact `novel-sound-windows-portable-app` 暂存 30 天，同时把该次构建的普通包 `novel-sound-windows-x64-preview` 保留期同步设为 30 天。PR 和手动 `workflow_dispatch` 不跑这一步，普通任务不接触私钥；PR CI 会校验 `windows/portable/public-key.xml` 格式并冒烟编译启动器/签名工具。
+2. 等待 `release.yml` 完成目标 Release 的发布后，维护者手动触发 `windows-portable-sign.yml` 的 `pack` 模式，填目标 Release（`preview` 或 `v<版本>`）、三段版本号和上一步的 `windows.yml` push run id。该 workflow 只能从 `master` 或 `v*` tag 触发，单 job 运行在受保护 Environment `windows-signing` 里：始终检出已审查的触发提交（`github.sha`）并用 `public-key.xml` 构建启动器和签名工具；校验 `windows_run_id` 的分支/tag 提交、暂存元数据以及目标 Release 上 `fqapp-windows-v<版本>.zip` 的实际 SHA-256 全部一致后，私钥经标准输入喂给 `Signer.exe pack`；若目标 Release 已有旧的 `.zip.signed` 会先删除，再上传 `fqapp-windows-portable-v<版本>.zip`，并将该便携 ZIP 另存为 30 天 artifact `windows-portable-packed`（供后续预览版升级批准引用）。此时只有手动安装，没有自动更新。
+3. 源版本到目标版本的数据兼容验证通过后，手动触发 `approve` 模式，填目标 ZIP 摘要、目标清单摘要（pack 输出的 Inventory）和 `sources`（多项用分号 `;` 或换行分隔，每项格式为 `<v<版本>|run:<pack_run_id>> <源清单摘要>`：不可变正式版直接填 `v<版本>`，滚动预览版填旧次 `pack` 摘要里输出的 `run:<pack_run_id>`，不能直接填可变的 `preview`）。它会复核目标 Release 上普通 ZIP 与便携 ZIP 摘要，从对应源 Release 或 `windows-portable-packed` artifact 取 `versions/A` 作为已测试旧目录，调用 `Signer.exe approve` 生成清单并在二次核对清单内普通包摘要与 tag 提交后上传 `.zip.signed`，自动更新才对这些源版本开放。
 
-首次运行前必须由维护者在 GitHub 仓库设置里建好 Environment `windows-signing`：开启 required reviewers、部署分支只允许 master 和 `v*` tag，并把 RSA-3072 私钥 XML 存为该 Environment 的 secret `WINDOWS_PORTABLE_SIGNING_KEY`。secret 名只存在于 Environment，workflow 不读任何仓库级 secret，未配置时直接失败、不会签名。仓库级旧 secret `WINDOWS_UPDATE_SIGNING_KEY` 在私钥迁入 Environment 后应删除。注意：Environment 不存在时首次运行会被 GitHub 自动创建且无保护规则，所以必须先建好再触发。
+首次运行前必须由维护者在 GitHub 仓库设置里建好 Environment `windows-signing`：开启 required reviewers、部署分支只允许 `master` 和 `v*` tag，并把 RSA-3072 私钥 XML **仅**存为该 Environment 的 secret `WINDOWS_PORTABLE_SIGNING_KEY`。该 secret 名刻意区别于仓库级旧 secret `WINDOWS_UPDATE_SIGNING_KEY` 以免误读旧密钥；因为 GitHub Actions 在 Environment 缺少同名 secret 时会回退到仓库/组织级同名 secret，所以严禁在仓库级或组织级创建 `WINDOWS_PORTABLE_SIGNING_KEY`。私钥迁入 Environment 后应删除仓库级旧 secret `WINDOWS_UPDATE_SIGNING_KEY`。注意：Environment 不存在时首次运行会被 GitHub 自动创建且无保护规则，所以必须先建好再触发。
 
-滚动预览每次刷新会重建 preview Release，先前手动签好上传的便携 ZIP 会随之消失，需要时按新 windows run 重新 pack；自动把签名并入预览组装要等 Environment 建好后再做。
+滚动预览每次刷新会重建 `preview` Release，先前手动签好上传的便携 ZIP 会随之消失，需要等 `release.yml` 刷新完毕后按新 windows run 重新 `pack`；自动把签名并入预览组装要等 Environment 建好后再做。
 
 ## 验收
 

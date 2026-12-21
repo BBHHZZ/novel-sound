@@ -74,7 +74,25 @@ jobs:
       - name: Test portable update signatures and interrupted restarts
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $env:TEMP = $env:TMP = $env:RUNNER_TEMP
+          $publicKey = (Get-Content windows/portable/public-key.xml -Raw).Trim()
+          $csp = New-Object System.Security.Cryptography.CspParameters 24
+          $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider 3072, $csp
+          try {
+            $rsa.FromXmlString($publicKey)
+            if (-not $rsa.PublicOnly -or $rsa.KeySize -ne 3072 -or $rsa.ToXmlString($false) -cne $publicKey) {
+              throw 'windows/portable/public-key.xml is not a canonical RSA-3072 public key'
+            }
+          } finally {
+            $rsa.Dispose()
+          }
+          $pubKeyOut = Join-Path $env:RUNNER_TEMP 'portable-pubkey-smoke'
+          try {
+            ./windows/portable/build.ps1 -PublicKey $publicKey -OutDir $pubKeyOut
+          } finally {
+            if (Test-Path $pubKeyOut) { Remove-Item $pubKeyOut -Recurse -Force }
+          }
           ./windows/portable/package_test.ps1
           ./windows/portable/release_test.ps1
           ./windows/portable/launcher_test.ps1 -Base $env:RUNNER_TEMP
@@ -287,7 +305,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: novel-sound-windows-x64-preview
-          retention-days: 14
+          retention-days: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && 30 || 14 }}
           path: |
             fqapp-windows-x64-preview.zip
             build/validation/windows-media/*.json
@@ -296,9 +314,11 @@ jobs:
       # Stage the unsigned portable variant for the isolated signing
       # workflow (windows-portable-sign.yml). This job never sees the
       # signing key; it only uploads the app directory plus provenance
-      # metadata. Skipped on PRs so review CI time is unchanged.
+      # metadata. Runs only on master/v* tag pushes so PRs and manual
+      # workflow_dispatch validation runs are unaffected.
       - name: Build portable variant app directory
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+        shell: pwsh
         env:
           FQAPP_BUILD_CHANNEL: ${{ github.ref_type == 'tag' && 'release' || 'preview' }}
         run: >-
@@ -308,7 +328,7 @@ jobs:
           --dart-define="FQAPP_BUILD_SHA=$env:GITHUB_SHA"
           --dart-define="FQAPP_BUILD_REPOSITORY=$env:GITHUB_REPOSITORY"
       - name: Stage portable app directory artifact
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
         shell: pwsh
         env:
           FQAPP_BUILD_CHANNEL: ${{ github.ref_type == 'tag' && 'release' || 'preview' }}
@@ -339,7 +359,7 @@ jobs:
           $metadata | ConvertTo-Json | Set-Content portable-build.json -Encoding utf8
           Get-Content portable-build.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
         with:
           name: novel-sound-windows-portable-app
           retention-days: 30
