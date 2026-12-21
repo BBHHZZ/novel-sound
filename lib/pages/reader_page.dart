@@ -112,6 +112,7 @@ import '../services/shelf_toggle.dart';
 import '../services/system_tts.dart';
 import '../widgets/app_ui/app_ui_scope.dart';
 import '../widgets/chapter_cache_sheet.dart';
+import '../widgets/system_insets_scope.dart';
 import '../widgets/reader/reader_appearance_sheet.dart';
 import '../widgets/reader/reader_bubble.dart';
 import '../widgets/reader/reader_chapter_layout.dart';
@@ -567,6 +568,7 @@ class _ReaderPageState extends State<ReaderPage>
       if (current) {
         _ideasSheetOpen = false;
         _readerPanelOpen = false;
+        _leavingForChildRoute = false;
         _resumeAutoReadAfterMenu();
       }
       _syncSystemBars();
@@ -768,7 +770,9 @@ class _ReaderPageState extends State<ReaderPage>
       );
     }
     final reader = MediaQuery(
-      data: readerMediaQueryWithCutoutInsets(MediaQuery.of(context)),
+      data: readerMediaQueryWithCutoutInsets(
+        StableSystemInsetsScope.rawMediaQueryOf(context),
+      ),
       child: Builder(builder: _buildReader),
     );
     if (!isMediaDesktop) return reader;

@@ -11,6 +11,7 @@ import '../../services/reader_device.dart';
 import '../../services/reader_preferences.dart';
 import '../../services/reader_config_values.dart';
 import '../app_ui/app_ui_scope.dart';
+import '../system_insets_scope.dart';
 import '../wenku/wenku_ui.dart';
 import 'reader_theme.dart';
 import 'reader_value_slider.dart';
@@ -74,30 +75,32 @@ Future<void> showReaderSettingsSheet({
     builder: (context) {
       final route = ModalRoute.of(context);
       if (route != null) onRoute?.call(route);
-      return ReaderAppearanceSheet(
-        initialValue: initialValue,
-        onChanged: onChanged,
-        onPickFont: onPickFont,
-        onPickBackgroundImage: onPickBackgroundImage,
-        onDeleteBackgroundImage: onDeleteBackgroundImage,
-        deviceAvailable: deviceAvailable,
-        systemBrightness: systemBrightness,
-        onBrightness: onBrightness,
-        onBrightnessEnd: onBrightnessEnd,
-        autoRotate: autoRotate,
-        onAutoRotateChanged: onAutoRotateChanged,
-        onFollowSystem: onFollowSystem,
-        autoTurnActive: autoTurnActive,
-        onAutoTurn: onAutoTurn,
-        einkOverride: einkOverride,
-        oledOverride: oledOverride,
-        onTextReplacement: onTextReplacement,
-        onListeningSource: onListeningSource,
-        initialSection: initialSection,
-        onPreviewChanged: onPreviewChanged,
-        onMarks: onMarks,
-        onPresets: onPresets,
-        onAdvanced: onAdvanced,
+      return RawSystemInsets(
+        child: ReaderAppearanceSheet(
+          initialValue: initialValue,
+          onChanged: onChanged,
+          onPickFont: onPickFont,
+          onPickBackgroundImage: onPickBackgroundImage,
+          onDeleteBackgroundImage: onDeleteBackgroundImage,
+          deviceAvailable: deviceAvailable,
+          systemBrightness: systemBrightness,
+          onBrightness: onBrightness,
+          onBrightnessEnd: onBrightnessEnd,
+          autoRotate: autoRotate,
+          onAutoRotateChanged: onAutoRotateChanged,
+          onFollowSystem: onFollowSystem,
+          autoTurnActive: autoTurnActive,
+          onAutoTurn: onAutoTurn,
+          einkOverride: einkOverride,
+          oledOverride: oledOverride,
+          onTextReplacement: onTextReplacement,
+          onListeningSource: onListeningSource,
+          initialSection: initialSection,
+          onPreviewChanged: onPreviewChanged,
+          onMarks: onMarks,
+          onPresets: onPresets,
+          onAdvanced: onAdvanced,
+        ),
       );
     },
   );
@@ -954,26 +957,28 @@ class _ReaderAppearanceSheetState
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, refresh) => ReaderSettingsTheme(
-          preset: _displayPreset,
-          child: ReaderSettingsSheetFrame(
+      builder: (context) => RawSystemInsets(
+        child: StatefulBuilder(
+          builder: (context, refresh) => ReaderSettingsTheme(
             preset: _displayPreset,
-            title: '详细排版与标题',
-            closeTooltip: '关闭排版',
-            scrollKey: const ValueKey('reader-full-typography'),
-            onClose: _flushAll,
-            children: [
-              ReaderTypographySettings(
-                value: value,
-                backgroundLocked: _backgroundLocked,
-                onPickTitleFont: widget.onPickFont,
-                onChanged: (next) {
-                  _apply(next);
-                  refresh(() {});
-                },
-              ),
-            ],
+            child: ReaderSettingsSheetFrame(
+              preset: _displayPreset,
+              title: '详细排版与标题',
+              closeTooltip: '关闭排版',
+              scrollKey: const ValueKey('reader-full-typography'),
+              onClose: _flushAll,
+              children: [
+                ReaderTypographySettings(
+                  value: value,
+                  backgroundLocked: _backgroundLocked,
+                  onPickTitleFont: widget.onPickFont,
+                  onChanged: (next) {
+                    _apply(next);
+                    refresh(() {});
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -986,26 +991,28 @@ class _ReaderAppearanceSheetState
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, refresh) => ReaderSettingsTheme(
-          preset: _displayPreset,
-          child: ReaderSettingsSheetFrame(
+      builder: (context) => RawSystemInsets(
+        child: StatefulBuilder(
+          builder: (context, refresh) => ReaderSettingsTheme(
             preset: _displayPreset,
-            title: '三模式颜色与背景',
-            closeTooltip: '关闭颜色',
-            scrollKey: const ValueKey('reader-full-colors'),
-            onClose: _flushAll,
-            children: [
-              ReaderStyleColors(
-                value: value,
-                backgroundLocked: _backgroundLocked,
-                onPickImage: widget.onPickBackgroundImage,
-                onChanged: (next) {
-                  _apply(next);
-                  refresh(() {});
-                },
-              ),
-            ],
+            child: ReaderSettingsSheetFrame(
+              preset: _displayPreset,
+              title: '三模式颜色与背景',
+              closeTooltip: '关闭颜色',
+              scrollKey: const ValueKey('reader-full-colors'),
+              onClose: _flushAll,
+              children: [
+                ReaderStyleColors(
+                  value: value,
+                  backgroundLocked: _backgroundLocked,
+                  onPickImage: widget.onPickBackgroundImage,
+                  onChanged: (next) {
+                    _apply(next);
+                    refresh(() {});
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),

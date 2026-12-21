@@ -67,6 +67,7 @@ class MainActivity : FlutterActivity() {
         // Native ExoPlayer host for DRM short dramas (CENC streaming decrypt).
         flutterEngine.plugins.add(NativePlayerPlugin())
         flutterEngine.plugins.add(ReaderDevicePlugin())
+        flutterEngine.plugins.add(SystemInsetsPlugin())
         flutterEngine.plugins.add(ReaderCharacterPlugin())
         flutterEngine.plugins.add(ReaderEpubPlugin())
         // 全屏播放用 WindowInsetsController 隐藏系统栏；immersiveSticky 在

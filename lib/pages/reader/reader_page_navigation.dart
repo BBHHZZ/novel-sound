@@ -172,6 +172,7 @@ extension _ReaderPageNavigation on _ReaderPageState {
       session = await showJellySheet<ReaderFindPanelSelection>(
         context: context,
         reduceMotion: _reduceReaderMotion,
+        useRawSystemInsets: true,
         surfaceWrapper: (child) => _readerOverlay(preset, child),
         builder: (_) => ReaderFindPanel(
           paragraphs: [
@@ -191,6 +192,7 @@ extension _ReaderPageNavigation on _ReaderPageState {
       );
     } finally {
       _findSheetOpen = false;
+      _releaseReaderPanelIfCurrent();
       // The sheet unfocuses the reader before pushing its route. Restore the
       // same node when it closes so the next shortcut reaches the reader.
       if (mounted &&
@@ -389,48 +391,53 @@ extension _ReaderPageNavigation on _ReaderPageState {
     _pauseAutoTurn();
     _readerPanelOpen = true;
     final preset = _effectivePreset;
-    final action = await showModalBottomSheet<Object>(
-      context: context,
-      useRootNavigator: true,
-      useSafeArea: true,
-      isScrollControlled: true,
-      backgroundColor: preset.paletteOf(context).panelColor,
-      constraints: const BoxConstraints(maxWidth: 560),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      sheetAnimationStyle: _reduceReaderMotion
-          ? AnimationStyle.noAnimation
-          : null,
-      builder: (sheetContext) => _readerOverlay(
-        preset,
-        SafeArea(
-          top: false,
-          child: FutureBuilder<BookDetail>(
-            future: _loadReaderBookDetail(),
-            builder: (context, snapshot) => ReaderClassicMoreSheet(
-              title: widget.title,
-              author: snapshot.data?.author.name.isNotEmpty == true
-                  ? snapshot.data!.author.name
-                  : _shelfEntry.author,
-              onAuthor:
-                  _canOpenReaderAuthor &&
-                      snapshot.data?.author.id.trim().isNotEmpty == true
-                  ? () => Navigator.pop(sheetContext, snapshot.data!.author)
-                  : null,
-              cover: widget.cover,
-              preset: preset,
-              canBookmark:
-                  !_loading && _progressReady && _chapterLayout != null,
-              canSearch: _chapters.isNotEmpty,
-              canDetails: _canOpenReaderDetails,
-              canRefreshChapter: _canRefreshCurrentOnlineChapter,
-              refreshingChapter: _refreshingCurrentChapter,
+    final Object? action;
+    try {
+      action = await showModalBottomSheet<Object>(
+        context: context,
+        useRootNavigator: true,
+        useSafeArea: true,
+        isScrollControlled: true,
+        backgroundColor: preset.paletteOf(context).panelColor,
+        constraints: const BoxConstraints(maxWidth: 560),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        sheetAnimationStyle: _reduceReaderMotion
+            ? AnimationStyle.noAnimation
+            : null,
+        builder: (sheetContext) => _readerOverlay(
+          preset,
+          SafeArea(
+            top: false,
+            child: FutureBuilder<BookDetail>(
+              future: _loadReaderBookDetail(),
+              builder: (context, snapshot) => ReaderClassicMoreSheet(
+                title: widget.title,
+                author: snapshot.data?.author.name.isNotEmpty == true
+                    ? snapshot.data!.author.name
+                    : _shelfEntry.author,
+                onAuthor:
+                    _canOpenReaderAuthor &&
+                        snapshot.data?.author.id.trim().isNotEmpty == true
+                    ? () => Navigator.pop(sheetContext, snapshot.data!.author)
+                    : null,
+                cover: widget.cover,
+                preset: preset,
+                canBookmark:
+                    !_loading && _progressReady && _chapterLayout != null,
+                canSearch: _chapters.isNotEmpty,
+                canDetails: _canOpenReaderDetails,
+                canRefreshChapter: _canRefreshCurrentOnlineChapter,
+                refreshingChapter: _refreshingCurrentChapter,
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _releaseReaderPanelIfCurrent();
+    }
     if (!mounted) return;
     switch (action) {
       case 'details':
@@ -454,18 +461,27 @@ extension _ReaderPageNavigation on _ReaderPageState {
     _readerPanelOpen = true;
     _setControlsVisible(false);
     final preset = _effectivePreset;
-    final mark = await showJellySheet<ReaderBookmark>(
-      context: context,
-      reduceMotion: _reduceReaderMotion,
-      surfaceWrapper: (child) => _readerOverlay(preset, child),
-      builder: (_) => ReaderBookmarksPanel(
-        bookId: widget.bookId,
-        preset: preset,
-        store: _bookmarkStore,
-        onAdd: _addBookmark,
-      ),
-    );
-    if (!mounted || mark == null || generation != _readerNavigationGeneration) {
+    final ReaderBookmark? mark;
+    try {
+      mark = await showJellySheet<ReaderBookmark>(
+        context: context,
+        reduceMotion: _reduceReaderMotion,
+        useRawSystemInsets: true,
+        surfaceWrapper: (child) => _readerOverlay(preset, child),
+        builder: (_) => ReaderBookmarksPanel(
+          bookId: widget.bookId,
+          preset: preset,
+          store: _bookmarkStore,
+          onAdd: _addBookmark,
+        ),
+      );
+    } finally {
+      _releaseReaderPanelIfCurrent();
+    }
+    final selectedMark = mark;
+    if (!mounted ||
+        selectedMark == null ||
+        generation != _readerNavigationGeneration) {
       return;
     }
     final previous = _bookmarkNavigationTask;
@@ -476,7 +492,7 @@ extension _ReaderPageNavigation on _ReaderPageState {
         // A failed earlier navigation must not poison the latest request.
       }
       if (!mounted || generation != _readerNavigationGeneration) return;
-      await _navigateBookmark(mark, generation);
+      await _navigateBookmark(selectedMark, generation);
     }();
     _bookmarkNavigationTask = task;
     try {
@@ -577,16 +593,19 @@ extension _ReaderPageNavigation on _ReaderPageState {
     await _persistProgress();
   }
 
-  Widget _readerOverlay(ReaderThemePreset preset, Widget child) => Theme(
-    data: preset.theme(Theme.of(context)),
-    child: PerformanceScope(
-      preferences: preset.isEink
-          ? const PerformancePreferences(enabled: true)
-          : PerformanceScope.of(context),
-      explicitReduceMotion: _reduceReaderMotion,
-      child: child,
-    ),
-  );
+  Widget _readerOverlay(ReaderThemePreset preset, Widget child) =>
+      RawSystemInsets(
+        child: Theme(
+          data: preset.theme(Theme.of(context)),
+          child: PerformanceScope(
+            preferences: preset.isEink
+                ? const PerformancePreferences(enabled: true)
+                : PerformanceScope.of(context),
+            explicitReduceMotion: _reduceReaderMotion,
+            child: child,
+          ),
+        ),
+      );
 
   void _clearLocationHighlight() {
     _locationHighlightTimer?.cancel();

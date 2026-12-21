@@ -15,6 +15,7 @@ import '../author_liked_badge.dart';
 import '../comment_emoji.dart';
 import '../comment_images.dart';
 import '../home/home_design.dart';
+import '../system_insets_scope.dart';
 import 'reader_theme.dart';
 import 'heif_illustration_provider.dart';
 
@@ -1072,17 +1073,19 @@ class _CommentRowState extends State<_CommentRow>
   Future<void> _openMoreMenu() async {
     final action = await showModalBottomSheet<String>(
       context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              key: const Key('reader_ideas_more_copy'),
-              leading: const Icon(LucideIcons.copy, size: 20),
-              title: const Text('复制'),
-              onTap: () => Navigator.pop(sheetContext, 'copy'),
-            ),
-          ],
+      builder: (sheetContext) => RawSystemInsets(
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const Key('reader_ideas_more_copy'),
+                leading: const Icon(LucideIcons.copy, size: 20),
+                title: const Text('复制'),
+                onTap: () => Navigator.pop(sheetContext, 'copy'),
+              ),
+            ],
+          ),
         ),
       ),
     );

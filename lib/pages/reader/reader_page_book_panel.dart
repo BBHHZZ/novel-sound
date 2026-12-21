@@ -127,34 +127,40 @@ extension _ReaderBookPanel on _ReaderPageState {
   Future<void> _openReaderAuthor(BookAuthor author) async {
     if (!mounted || !_canOpenReaderAuthor || author.id.trim().isEmpty) return;
     _setControlsVisible(false);
-    _readerPanelOpen = false;
-    _syncDesktopShell();
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (_) =>
-            AuthorPage(authorId: author.id, fallbackName: author.name),
-      ),
-    );
+    _releaseSystemBarsForChildRoute();
+    try {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              AuthorPage(authorId: author.id, fallbackName: author.name),
+        ),
+      );
+    } finally {
+      _finishChildRouteNavigation();
+    }
   }
 
   Future<void> _openReaderDetails() async {
     if (!mounted || !_canOpenReaderDetails) return;
     _setControlsVisible(false);
-    _readerPanelOpen = false;
-    _syncDesktopShell();
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => isShuqiItem(_shelfEntry)
-            ? ShuqiDetailPage(
-                bookId: _shelfEntry.id,
-                initialTitle: widget.title,
-                initialCover: widget.cover,
-              )
-            : DetailPage(item: _shelfEntry, autoOpenReader: false),
-      ),
-    );
+    _releaseSystemBarsForChildRoute();
+    try {
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => isShuqiItem(_shelfEntry)
+              ? ShuqiDetailPage(
+                  bookId: _shelfEntry.id,
+                  initialTitle: widget.title,
+                  initialCover: widget.cover,
+                )
+              : DetailPage(item: _shelfEntry, autoOpenReader: false),
+        ),
+      );
+    } finally {
+      _finishChildRouteNavigation();
+    }
   }
 
   Future<void> _runBookNoteNavigation(

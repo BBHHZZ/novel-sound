@@ -132,6 +132,8 @@ mixin _ReaderPageFields on State<ReaderPage> {
   Future<void>? _bookmarkNavigationTask;
   bool _progressPreviewActive = false;
   bool _readerPanelOpen = false;
+  bool _poppingRoute = false;
+  bool _leavingForChildRoute = false;
   bool _findSheetOpen = false;
   ReaderFindPanelSelection? _chapterFindSession;
   ReaderFullSearchPanelSelection? _bookFindSession;
