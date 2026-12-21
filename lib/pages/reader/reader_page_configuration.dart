@@ -1,5 +1,87 @@
 part of '../reader_page.dart';
 
+class _ReaderPageSlider extends StatefulWidget {
+  const _ReaderPageSlider({
+    required this.value,
+    required this.max,
+    required this.divisions,
+    required this.enabled,
+    required this.generation,
+    required this.onChangeStart,
+    required this.onChanged,
+    required this.onChangeEnd,
+    required this.onCancel,
+  });
+
+  final double value;
+  final double max;
+  final int divisions;
+  final bool enabled;
+  final int generation;
+  final ValueChanged<double> onChangeStart;
+  final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
+  final VoidCallback onCancel;
+
+  @override
+  State<_ReaderPageSlider> createState() => _ReaderPageSliderState();
+}
+
+class _ReaderPageSliderState extends State<_ReaderPageSlider> {
+  bool _dragging = false;
+  bool _ignoreUntilUp = false;
+
+  @override
+  void didUpdateWidget(_ReaderPageSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((!widget.enabled || widget.generation != oldWidget.generation) &&
+        _dragging) {
+      _dragging = false;
+      _ignoreUntilUp = true;
+      widget.onCancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_dragging) {
+      _dragging = false;
+      widget.onCancel();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Slider(
+    key: const ValueKey('reader-page-progress-slider'),
+    value: widget.value,
+    min: 0,
+    max: widget.max,
+    divisions: widget.divisions,
+    onChangeStart: widget.enabled
+        ? (value) {
+            _dragging = true;
+            _ignoreUntilUp = false;
+            widget.onChangeStart(value);
+          }
+        : null,
+    onChanged: widget.enabled
+        ? (value) {
+            if (_ignoreUntilUp) return;
+            widget.onChanged(value);
+          }
+        : null,
+    onChangeEnd: widget.enabled
+        ? (value) {
+            final ignore = _ignoreUntilUp || !_dragging;
+            _dragging = false;
+            _ignoreUntilUp = false;
+            if (!ignore) widget.onChangeEnd(value);
+          }
+        : null,
+  );
+}
+
 extension _ReaderPageConfiguration on _ReaderPageState {
   Future<void> _showReaderCharacters() => showReaderCharacterSheet(
     context,
@@ -176,28 +258,58 @@ extension _ReaderPageConfiguration on _ReaderPageState {
 
   Widget _readerPageProgressControl(ReaderThemePreset preset) {
     final count = _readerPageCount ?? 1;
-    return Row(
-      children: [
-        Text(
-          '本章',
-          style: TextStyle(color: preset.paletteOf(context).mutedTextColor),
-        ),
-        Expanded(
-          child: Slider(
-            value: _pageIndex.clamp(0, count - 1).toDouble(),
-            min: 0,
-            max: math.max(1, count - 1).toDouble(),
-            divisions: math.max(1, count - 1),
-            onChanged: count < 2
-                ? null
-                : (value) => _onPageChanged(value.round()),
-          ),
-        ),
-        Text(
-          '${_pageIndex + 1}/$count',
-          style: TextStyle(color: preset.paletteOf(context).mutedTextColor),
-        ),
-      ],
+    final current = _currentReaderPageIndex(count);
+    final enabled = count > 1 && !_loading && _progressReady;
+    final labelStyle = TextStyle(
+      color: preset.paletteOf(context).mutedTextColor,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final labelScaler = MediaQuery.textScalerOf(
+      context,
+    ).clamp(maxScaleFactor: 1.35);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showPrefix = constraints.maxWidth >= 190;
+        return Row(
+          children: [
+            if (showPrefix)
+              Text(
+                '本章',
+                maxLines: 1,
+                softWrap: false,
+                textScaler: labelScaler,
+                style: labelStyle,
+              ),
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(
+                  context,
+                ).copyWith(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                child: _ReaderPageSlider(
+                  value: current.toDouble(),
+                  max: math.max(1, count - 1).toDouble(),
+                  divisions: math.max(1, count - 1),
+                  enabled: enabled,
+                  generation: _loadGeneration,
+                  onChangeStart: (value) =>
+                      _startChapterPagePreview(value.round()),
+                  onChanged: (value) =>
+                      _onChapterPageSliderChanged(value.round()),
+                  onChangeEnd: (value) => _commitChapterPage(value.round()),
+                  onCancel: _cancelChapterPagePreview,
+                ),
+              ),
+            ),
+            Text(
+              '${current + 1}/$count',
+              maxLines: 1,
+              softWrap: false,
+              textScaler: labelScaler,
+              style: labelStyle,
+            ),
+          ],
+        );
+      },
     );
   }
 

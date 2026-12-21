@@ -420,6 +420,34 @@ void main() {
       expect(find.text('本章进度'), findsNothing);
       expect(find.text('上一章'), findsNothing);
       expect(find.text('下一章'), findsNothing);
+      for (final (key, icon, label) in [
+        ('reader-classic-previous-chapter', LucideIcons.chevron_first, '上一章'),
+        ('reader-classic-next-chapter', LucideIcons.chevron_last, '下一章'),
+      ]) {
+        final entry = find.byKey(ValueKey(key));
+        expect(entry, findsOneWidget, reason: key);
+        expect(tester.widget<IconButton>(entry).tooltip, label);
+        expect(
+          find.descendant(of: entry, matching: find.byIcon(icon)),
+          findsOneWidget,
+        );
+      }
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('reader-classic-previous-chapter')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('reader-classic-next-chapter')),
+            )
+            .onPressed,
+        isNotNull,
+      );
       _expectClassicActionGrid(tester);
       for (final key in [
         'reader-full-search-entry',
@@ -441,8 +469,6 @@ void main() {
         'reader-auto-turn-entry',
         'reader-ai-settings-entry',
         'reader-classic-action-row-secondary',
-        'reader-classic-previous-chapter',
-        'reader-classic-next-chapter',
       ]) {
         expect(find.byKey(ValueKey(key)), findsNothing, reason: key);
       }

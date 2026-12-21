@@ -37,11 +37,7 @@ extension _ReaderJoinedContent on _ReaderPageState {
         0.0,
         _scrollController.position.maxScrollExtent,
       );
-      _scrollController.jumpTo(
-        _preferences.textLayoutMode == ReaderTextLayoutMode.vertical
-            ? -target
-            : target,
-      );
+      _scrollController.jumpTo(target);
     }
   }
 
@@ -205,6 +201,12 @@ extension _ReaderJoinedContent on _ReaderPageState {
       _setState(() {
         _index = position.index;
         ++_loadGeneration;
+        _progressPreviewActive = false;
+        _pendingChapterPreview = null;
+        _chapterPreviewFraction = null;
+        _pagePreviewIndex = null;
+        _pagePreviewStartPage = null;
+        _previewLoadGeneration = null;
         _content = chapter.text;
         _chapterContent = chapter.content;
         _replacement = chapter.replacement;

@@ -79,11 +79,7 @@ extension _ReaderPageProgress on _ReaderPageState {
       final joinedPosition = _joinedKey.currentState?.position;
       final scroll = _joined
           ? (joinedPosition?.index == _index ? joinedPosition?.scroll : null)
-          : (_scrollController.hasClients
-                ? (_preferences.textLayoutMode == ReaderTextLayoutMode.vertical
-                      ? -_scrollController.offset
-                      : _scrollController.offset)
-                : null);
+          : (_scrollController.hasClients ? _scrollController.offset : null);
       if (scroll != null) {
         heightChangeRemainder =
             scroll - previous.scrollForTextOffset(_textOffset);
@@ -317,8 +313,6 @@ extension _ReaderPageProgress on _ReaderPageState {
     if (!_scrollController.hasClients) return;
     _lastPosition = _joined
         ? _joinedKey.currentState?.position?.scroll ?? _lastPosition
-        : _preferences.textLayoutMode == ReaderTextLayoutMode.vertical
-        ? -_scrollController.offset
         : _scrollController.offset;
     _lastMaxScroll = _joined
         ? layout?.maxScroll ?? 0
@@ -725,9 +719,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     final fraction = denominator > 0
         ? (position ??
                   (_scrollController.hasClients
-                      ? (vertical
-                            ? -_scrollController.offset
-                            : _scrollController.offset)
+                      ? _scrollController.offset
                       : 0)) /
               denominator
         : 0.0;
@@ -960,28 +952,19 @@ extension _ReaderPageProgress on _ReaderPageState {
       if (!_scrollController.hasClients) return;
       final position = _scrollController.position;
       const boundaryTolerance = 2.0;
-      final vertical =
-          _preferences.textLayoutMode == ReaderTextLayoutMode.vertical;
       if (direction < 0 &&
-          (vertical
-              ? position.pixels >= position.maxScrollExtent - boundaryTolerance
-              : position.pixels <=
-                    position.minScrollExtent + boundaryTolerance)) {
+          position.pixels <= position.minScrollExtent + boundaryTolerance) {
         await _prev(startAtEnd: true, fromGesture: !automatic);
         return;
       }
       if (direction > 0 &&
-          (vertical
-              ? position.pixels <= position.minScrollExtent + boundaryTolerance
-              : position.pixels >=
-                    position.maxScrollExtent - boundaryTolerance)) {
+          position.pixels >= position.maxScrollExtent - boundaryTolerance) {
         await _next(fromGesture: !automatic);
         return;
       }
 
       if (!fullScrollTurn) _recordEinkPageTurn();
-      final delta =
-          position.viewportDimension * 0.86 * direction * (vertical ? -1 : 1);
+      final delta = position.viewportDimension * 0.86 * direction;
       final target = (position.pixels + delta).clamp(
         position.minScrollExtent,
         position.maxScrollExtent,

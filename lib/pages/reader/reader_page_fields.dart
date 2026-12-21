@@ -148,6 +148,8 @@ mixin _ReaderPageFields on State<ReaderPage> {
   bool _chapterPreviewScheduled = false;
   int? _previewLoadGeneration;
   double? _chapterPreviewFraction;
+  int? _pagePreviewIndex;
+  int? _pagePreviewStartPage;
   ReaderTextSelection? _locationHighlight;
   String _readerSearchQuery = '';
   ReaderSearchOptions _readerSearchOptions = const ReaderSearchOptions();

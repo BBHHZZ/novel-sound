@@ -356,18 +356,15 @@ extension _ReaderPageContent on _ReaderPageState {
           // 顶部为负；到不了的方向不累计，避免陈旧的累计量在反向时
           // 提前触发。
           final overscroll = notification.overscroll;
-          final vertical = spec.isVertical;
           final canAdvance = _index < _chapters.length - 1;
           final canRetreat = _index > 0;
-          final advances = vertical ? overscroll < 0 : overscroll > 0;
+          final advances = overscroll > 0;
           if ((advances && canAdvance) || (!advances && canRetreat)) {
             _scrollOverscroll += overscroll;
-            if ((vertical ? _scrollOverscroll < -32 : _scrollOverscroll > 32)) {
+            if (_scrollOverscroll > 32) {
               _scrollOverscroll = 0;
               unawaited(_next(fromGesture: true));
-            } else if ((vertical
-                    ? _scrollOverscroll > 32
-                    : _scrollOverscroll < -32) &&
+            } else if (_scrollOverscroll < -32 &&
                 !AppUiScope.isClassic(context)) {
               _scrollOverscroll = 0;
               unawaited(_prev(startAtEnd: true, fromGesture: true));
