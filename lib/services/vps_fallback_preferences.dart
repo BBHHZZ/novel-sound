@@ -239,11 +239,18 @@ class VpsFallbackPreferences {
   final ValueNotifier<String> customSecret = _CoalescedValueNotifier('');
 
   SecureKeyStorage? _secretStorage;
+  bool _storageInjected = false;
   bool _loaded = false;
   bool _secretLoaded = false;
+  bool _hasCustomSecretHint = false;
   Future<String>? _pendingSecretLoad;
 
   SecureKeyStorage get _storage => _secretStorage ??= defaultSecureKeyStorage();
+
+  /// Whether the persisted preferences indicate a custom secret was saved in
+  /// [SecureKeyStorage], so cold start skips unnecessary keystore channel I/O
+  /// (and its timeout timer) when no custom secret exists.
+  bool get hasCustomSecretHint => _hasCustomSecretHint;
 
   /// Effective HMAC secret for the current configuration.
   String get effectiveSecret =>
@@ -291,14 +298,19 @@ class VpsFallbackPreferences {
     final raw = sp.getString(prefsKey);
     if (raw == null || raw.isEmpty) {
       config.value = const VpsFallbackConfig();
+      _hasCustomSecretHint = false;
       _loaded = true;
       return;
     }
     try {
-      config.value = VpsFallbackConfig.fromJson(jsonDecode(raw));
+      final decoded = jsonDecode(raw);
+      config.value = VpsFallbackConfig.fromJson(decoded);
+      _hasCustomSecretHint =
+          decoded is Map && decoded['has_custom_secret'] == true;
     } catch (error, stack) {
       AppLog.w('backend', 'VPS 兜底配置解析失败，已回退默认配置', error: error, stack: stack);
       config.value = const VpsFallbackConfig();
+      _hasCustomSecretHint = false;
     }
     _loaded = true;
   }
@@ -312,7 +324,12 @@ class VpsFallbackPreferences {
 
   /// Loads the optional custom HMAC secret from secure storage with a bounded
   /// timeout so startup never hangs on a wedged platform keystore.
-  Future<String> loadSecret() {
+  Future<String> loadSecret({bool force = false}) {
+    if (!force && !_hasCustomSecretHint && !_storageInjected) {
+      customSecret.value = '';
+      _secretLoaded = true;
+      return Future.value('');
+    }
     final pending = _pendingSecretLoad;
     if (pending != null) return pending;
     late final Future<String> operation;
@@ -380,7 +397,14 @@ class VpsFallbackPreferences {
         await _storage.write(secretKey, trimmedSecret).timeout(storageTimeout);
       }
     }
-    final wrote = await sp.setString(prefsKey, jsonEncode(sanitized.toJson()));
+    final nextHasSecret = trimmedSecret != null
+        ? trimmedSecret.isNotEmpty
+        : (_hasCustomSecretHint || this.customSecret.value.isNotEmpty);
+    final payload = <String, Object>{
+      ...sanitized.toJson(),
+      'has_custom_secret': nextHasSecret,
+    };
+    final wrote = await sp.setString(prefsKey, jsonEncode(payload));
     if (!wrote) {
       throw StateError('VPS 后端配置保存失败，请重试');
     }
@@ -395,6 +419,7 @@ class VpsFallbackPreferences {
       secretNotifier.stage(trimmedSecret);
       _secretLoaded = true;
     }
+    _hasCustomSecretHint = nextHasSecret;
     configNotifier.stage(sanitized);
     _loaded = true;
     if (trimmedSecret != null) secretNotifier.flush(previousSecret);
@@ -404,8 +429,10 @@ class VpsFallbackPreferences {
   @visibleForTesting
   void resetForTest({SecureKeyStorage? secretStorage}) {
     _secretStorage = secretStorage;
+    _storageInjected = secretStorage != null;
     _loaded = false;
     _secretLoaded = false;
+    _hasCustomSecretHint = false;
     _pendingSecretLoad = null;
     config.value = const VpsFallbackConfig();
     customSecret.value = '';

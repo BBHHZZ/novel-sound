@@ -410,7 +410,9 @@ Future<void> _loadLocalData() async {
     // VPS 兜底后端线路配置：同步加载避免首帧请求读到默认值。
     VpsFallbackPreferences.instance.loadFrom(sp);
   });
-  unawaited(VpsFallbackPreferences.instance.loadSecret());
+  if (VpsFallbackPreferences.instance.hasCustomSecretHint) {
+    unawaited(VpsFallbackPreferences.instance.loadSecret());
+  }
 }
 
 Future<void> _initializeHive() async {

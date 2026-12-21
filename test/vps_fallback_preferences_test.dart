@@ -432,5 +432,32 @@ void main() {
         prefs.customSecret.removeListener(listener);
       },
     );
+
+    test(
+      'skips secure storage read on fresh install without custom secret hint',
+      () async {
+        final prefs = VpsFallbackPreferences.instance;
+        // Simulate production default (no injected test storage) with empty SP.
+        prefs.resetForTest();
+        SharedPreferences.setMockInitialValues({});
+        await prefs.ensureLoaded();
+        expect(prefs.hasCustomSecretHint, isFalse);
+        expect(prefs.customSecret.value, isEmpty);
+
+        // Once saved with a secret, hasCustomSecretHint persists across loads.
+        prefs.resetForTest(secretStorage: secureStorage);
+        await prefs.save(
+          const VpsFallbackConfig(serverUrl: 'https://vps.example.com'),
+          customSecret: 'persisted-secret',
+        );
+        expect(prefs.hasCustomSecretHint, isTrue);
+
+        final sp = await SharedPreferences.getInstance();
+        prefs.resetForTest(secretStorage: secureStorage);
+        prefs.loadFrom(sp);
+        expect(prefs.hasCustomSecretHint, isTrue);
+        expect(await prefs.loadSecret(), 'persisted-secret');
+      },
+    );
   });
 }
