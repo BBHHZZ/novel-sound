@@ -24,6 +24,7 @@ import '../services/catalogue_order_preferences.dart';
 import '../services/chapter_cache_store.dart';
 import '../services/chapter_download.dart';
 import '../services/chapter_download_source.dart';
+import '../services/detail_download_preferences.dart';
 import '../services/last_read_launcher.dart';
 import '../services/reader_chapter_order.dart';
 import '../services/connectivity_status.dart';
@@ -46,6 +47,7 @@ import '../widgets/detail/classic_detail_read_bar.dart';
 import '../widgets/detail/detail_archive.dart';
 import '../widgets/detail/detail_description.dart';
 import '../widgets/detail/detail_directory_sheet.dart';
+import '../widgets/detail/detail_download_confirm_dialog.dart';
 import '../widgets/detail/desktop_detail_directory.dart';
 import '../widgets/detail/detail_hero.dart';
 import '../widgets/detail/detail_id_row.dart';
@@ -186,6 +188,7 @@ class _DetailPageState extends State<DetailPage> {
   int? _resumeTime;
   bool _opening = false;
   bool _autoOpened = false;
+  bool _confirmingDownload = false;
   ChapterDownload? _download;
 
   /// 目录联网失败时查到的本地整本缓存；非空即给出「从缓存阅读」入口。
@@ -355,6 +358,9 @@ class _DetailPageState extends State<DetailPage> {
     }
     if (DramaFeaturePreferences.allowsKind(widget.item.kind)) _load();
     unawaited(_loadCatalogueOrder());
+    if (_offersIllustrationDownload) {
+      unawaited(DetailDownloadPreferences.instance.load());
+    }
   }
 
   @override
@@ -2381,7 +2387,7 @@ class _DetailPageState extends State<DetailPage> {
       (widget.chapterCache ?? ChapterCacheStore.instance) is ChapterCacheStore;
 
   void _startDesktopDownload() {
-    if (_offersIllustrationDownload && _downloadProgress == null) {
+    if (_downloadProgress == null) {
       unawaited(_showDownloadSheet());
     } else {
       _toggleDownload();
@@ -2499,21 +2505,15 @@ class _DetailPageState extends State<DetailPage> {
                   enabled: _allChapters.isNotEmpty,
                   onTap: () {
                     Navigator.pop(sheetContext);
-                    _toggleDownload();
+                    if (progress != null) {
+                      if (_downloadProgress != null) {
+                        _toggleDownload();
+                      }
+                    } else if (_downloadProgress == null) {
+                      unawaited(_confirmAndStartWholeBookDownload());
+                    }
                   },
                 ),
-                if (_offersIllustrationDownload && progress == null)
-                  DetailSheetOption(
-                    key: const Key('detail_download_with_illustrations'),
-                    icon: LucideIcons.image,
-                    title: '整本下载（含插图）',
-                    subtitle: '保存正文和图片，可断网阅读',
-                    enabled: _allChapters.isNotEmpty,
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      _toggleDownload(includeIllustrations: true);
-                    },
-                  ),
                 if (active != null &&
                     active.book.id == _readerId &&
                     !active.value.running &&
@@ -2547,6 +2547,58 @@ class _DetailPageState extends State<DetailPage> {
         ),
       ),
     );
+  }
+
+  /// 点「整本下载」先弹确认弹窗（含「包含插图」勾选项，记住上次选择），确认后再启动。
+  Future<void> _confirmAndStartWholeBookDownload() async {
+    if (_confirmingDownload ||
+        _allChapters.isEmpty ||
+        _downloadProgress != null) {
+      return;
+    }
+    _confirmingDownload = true;
+    try {
+      final showIllustrationOption = _offersIllustrationDownload;
+      final initialIncludeIllustrations = showIllustrationOption
+          ? await DetailDownloadPreferences.instance.load()
+          : false;
+      if (!mounted || _allChapters.isEmpty || _downloadProgress != null) {
+        return;
+      }
+      final confirmedIncludeIllustrations =
+          await showDetailDownloadConfirmDialog(
+            context,
+            chapterCount: _allChapters.length,
+            chapterUnit: _chapterUnit,
+            showIllustrationOption: showIllustrationOption,
+            initialIncludeIllustrations: initialIncludeIllustrations,
+          );
+      if (!mounted ||
+          confirmedIncludeIllustrations == null ||
+          _allChapters.isEmpty ||
+          _downloadProgress != null) {
+        return;
+      }
+      if (showIllustrationOption) {
+        await DetailDownloadPreferences.instance.save(
+          confirmedIncludeIllustrations,
+        );
+        if (!mounted || _allChapters.isEmpty || _downloadProgress != null) {
+          return;
+        }
+      }
+      final cache = widget.chapterCache ?? ChapterCacheStore.instance;
+      try {
+        await _startWholeBookDownload(
+          cache,
+          includeIllustrations: confirmedIncludeIllustrations,
+        );
+      } catch (_) {
+        if (mounted) _snack('缓存未能开始，请重试');
+      }
+    } finally {
+      _confirmingDownload = false;
+    }
   }
 
   /// The running batch as the read bar renders it; null while idle.
