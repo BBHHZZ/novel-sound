@@ -271,6 +271,14 @@ static class Launcher
                 throw new InvalidDataException("Missing committed build");
             slot = "A";
             digest = Package.VerifyInventory(Index(slot));
+            // Ask before creating profile, committing A or starting a health
+            // timer. The exclusive lease covers the entire first-run choice.
+            if (!Directory.Exists(Profile) && !File.Exists(Profile))
+            {
+                if (Package.VerifySlot(SlotDir(slot)) != digest)
+                    throw new InvalidDataException("First build changed");
+                if (!ProfileImport.FirstRun(Root)) throw new OperationCanceledException();
+            }
             Publish(Committed, slot + " " + digest);
         }
         else
@@ -411,6 +419,7 @@ static class Launcher
             }
             using (lease) return Supervise();
         }
+        catch (OperationCanceledException) { return 0; }
         catch (Exception e)
         {
             Log("error " + e.Message);

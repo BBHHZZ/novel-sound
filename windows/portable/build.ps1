@@ -17,7 +17,9 @@ $trust = Join-Path $output 'Trust.cs'
 $package = Join-Path $PSScriptRoot 'Package.cs'
 $icon = (Get-Item -LiteralPath "$PSScriptRoot\..\..\windows\runner\resources\app_icon.ico").FullName
 [IO.File]::WriteAllText($trust, ('internal static class Trust { public const string PublicKey = "' + $PublicKey + '"; }'))
-& $compiler @flags /target:winexe "/win32icon:$icon" "/out:$output\fqapp.exe" $package $trust "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Transport.cs"
+& $compiler @flags /target:winexe "/win32icon:$icon" "/out:$output\fqapp.exe" $package $trust `
+    /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll `
+    "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Transport.cs" "$PSScriptRoot\ProfileImport.cs" "$PSScriptRoot\ImportDialog.cs"
 if ($LASTEXITCODE) { throw 'Launcher compilation failed' }
 & $compiler @flags "/out:$output\Signer.exe" $package $trust "$PSScriptRoot\Signer.cs"
 if ($LASTEXITCODE) { throw 'Signer compilation failed' }
