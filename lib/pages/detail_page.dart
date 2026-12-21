@@ -71,6 +71,7 @@ import '../widgets/wenku/wenku_ui.dart';
 import 'audio_page.dart';
 import 'author_page.dart';
 import 'cached_book_reader.dart';
+import 'cached_library_page.dart';
 import 'comic_reader_page.dart';
 import 'comic_download_sheet.dart';
 import '../services/comic_downloads.dart';
@@ -377,7 +378,7 @@ class _DetailPageState extends State<DetailPage> {
     // same batch instead of starting a second one.
     final active = WholeBookDownload.active;
     if (active != null) {
-      if (!active.value.running) {
+      if (!active.value.running && !active.value.paused) {
         WholeBookDownload.release(active);
       } else if (active.book.id == _readerId) {
         _download = active;
@@ -918,19 +919,26 @@ class _DetailPageState extends State<DetailPage> {
             onPressed: _showDownloadSheet,
           ),
         if (_downloadProgress case final progress?)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: SizedBox.square(
-              key: const Key('detail_download_progress'),
-              dimension: 16,
-              // Determinate: a running whole-book batch must not keep an endless
-              // animation (and pumpAndSettle) alive.
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                value: progress.total == 0
-                    ? 0
-                    : progress.completed / progress.total,
-                color: Theme.of(context).colorScheme.onSurface,
+          Tooltip(
+            message: '查看下载进度',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: _openDownloadManager,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: SizedBox.square(
+                  key: const Key('detail_download_progress'),
+                  dimension: 16,
+                  // Determinate: a running whole-book batch must not keep an endless
+                  // animation (and pumpAndSettle) alive.
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    value: progress.total == 0
+                        ? 0
+                        : progress.completed / progress.total,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
               ),
             ),
           ),
@@ -1201,13 +1209,21 @@ class _DetailPageState extends State<DetailPage> {
 
   void _showComicDownloadSheet() {
     if (!_isManga || _contentId.isEmpty || _allChapters.isEmpty) return;
-    unawaited(
-      ComicDownloadSheet.show(
-        context,
-        item: widget.item,
-        chapters: _allChapters,
-        currentIndex: _resumeIndex ?? 0,
-      ),
+    unawaited(_openComicDownloadSheet());
+  }
+
+  Future<void> _openComicDownloadSheet() async {
+    final enqueued = await ComicDownloadSheet.show(
+      context,
+      item: widget.item,
+      chapters: _allChapters,
+      currentIndex: _resumeIndex ?? 0,
+    );
+    if (!mounted || enqueued == null || enqueued <= 0) return;
+    _snack(
+      '已加入下载队列（$enqueued话）',
+      actionLabel: '查看进度',
+      onAction: _openDownloadManager,
     );
   }
 
@@ -2550,14 +2566,51 @@ class _DetailPageState extends State<DetailPage> {
         includeIllustrations: includeIllustrations,
       ),
     );
+    _snack(
+      '已开始下载，共 $count$_chapterUnit',
+      actionLabel: '查看进度',
+      onAction: _openDownloadManager,
+    );
   }
 
-  /// 底栏「下载」：整本下载与离线缓存收进同一个弹层，手机上不再多摆按钮。
+  void _openDownloadManager() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    unawaited(_push(const CachedLibraryPage()));
+  }
+
+  String _downloadManagerSubtitle(
+    ({int completed, int total})? progress,
+    ChapterDownload? bookTask,
+  ) {
+    if (progress != null) {
+      return '正在下载 ${progress.completed}/${progress.total}$_chapterUnit，点击查看进度';
+    }
+    final state = bookTask?.value;
+    if (state != null) {
+      if (state.paused) {
+        return '已暂停 ${state.completed}/${state.total}$_chapterUnit，点击继续或管理';
+      }
+      if (state.failed) {
+        return '下载失败，前往查看原因或重试';
+      }
+      if (state.isCompleted && state.missingIllustrationChapters.isNotEmpty) {
+        return '有 ${state.missingIllustrationChapters.length} 章插图未下载完，点击管理';
+      }
+    }
+    return '查看下载进度与管理已缓存内容';
+  }
+
+  /// 底栏「下载」：整本下载、下载管理与离线缓存收进同一个弹层，手机上不再多摆按钮。
   Future<void> _showDownloadSheet() async {
     final palette = HomePalette.of(context);
     final progress = _downloadProgress;
     final cached = _cachedBook != null;
     final active = WholeBookDownload.active;
+    final bookTask = WholeBookDownload.taskForBook(_readerId);
+    final pausedTask = bookTask != null && bookTask.value.paused
+        ? bookTask
+        : null;
     final panelCustomized =
         ThemeContainerSurface.activeSpecOf(context, 'panel') != null;
     final sheetRadius = palette.custom != null
@@ -2590,6 +2643,8 @@ class _DetailPageState extends State<DetailPage> {
                   title: '整本下载',
                   subtitle: progress != null
                       ? '下载中 ${progress.completed}/${progress.total}'
+                      : pausedTask != null
+                      ? '已暂停 ${pausedTask.value.completed}/${pausedTask.value.total}，点击继续'
                       : (_allChapters.isEmpty
                             ? '目录加载中'
                             : '缓存全部 ${_allChapters.length}$_chapterUnit'),
@@ -2600,6 +2655,14 @@ class _DetailPageState extends State<DetailPage> {
                       if (_downloadProgress != null) {
                         _toggleDownload();
                       }
+                    } else if (pausedTask != null && pausedTask.value.paused) {
+                      _attachDownload(pausedTask);
+                      unawaited(WholeBookDownload.resume(_readerId));
+                      _snack(
+                        '已继续下载',
+                        actionLabel: '查看进度',
+                        onAction: _openDownloadManager,
+                      );
                     } else if (_downloadProgress == null) {
                       unawaited(_confirmAndStartWholeBookDownload());
                     }
@@ -2621,6 +2684,17 @@ class _DetailPageState extends State<DetailPage> {
                       unawaited(active.retryMissingIllustrations());
                     },
                   ),
+                DetailSheetOption(
+                  key: const Key('detail_download_manager'),
+                  icon: LucideIcons.list_checks,
+                  title: '下载管理',
+                  subtitle: _downloadManagerSubtitle(progress, bookTask),
+                  enabled: true,
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _openDownloadManager();
+                  },
+                ),
                 DetailSheetOption(
                   key: const Key('detail_download_cached'),
                   icon: LucideIcons.book_open,
@@ -2724,21 +2798,34 @@ class _DetailPageState extends State<DetailPage> {
     final download = _download;
     if (download == null) return;
     final state = download.value;
-    if (!state.running) {
+    if (!state.running && !state.paused) {
       download.removeListener(_onDownloadChanged);
       _download = null;
       WholeBookDownload.release(download);
       final message = state.message;
-      if (message != null) _snack(message);
+      if (message != null) {
+        _snack(
+          message,
+          actionLabel: state.cancelled ? null : '下载管理',
+          onAction: state.cancelled ? null : _openDownloadManager,
+        );
+      }
     }
     if (mounted) setState(() {});
   }
 
-  void _snack(String message) {
+  void _snack(String message, {String? actionLabel, VoidCallback? onAction}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: actionLabel != null && onAction != null
+              ? SnackBarAction(label: actionLabel, onPressed: onAction)
+              : null,
+        ),
+      );
   }
 
   Future<Map<String, dynamic>?> _readSavedRecord() async {
