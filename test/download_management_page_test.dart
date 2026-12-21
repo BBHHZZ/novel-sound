@@ -27,6 +27,31 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
+import 'support/temp_dir.dart';
+
+void _closeCacheOnTearDown(WidgetTester tester) {
+  addTearDown(() async {
+    var done = false;
+    Object? error;
+    StackTrace? stack;
+    ChapterCacheStore.instance.closeForTesting().then(
+      (_) => done = true,
+      onError: (Object e, StackTrace s) {
+        error = e;
+        stack = s;
+        done = true;
+      },
+    );
+    for (var i = 0; i < 200 && !done; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    if (error != null) Error.throwWithStackTrace(error!, stack!);
+    expect(done, isTrue, reason: 'ChapterCacheStore.closeForTesting hung');
+  });
+}
 
 String _okText(String body) => ChapterContent.fromPlainText(
   body,
@@ -101,10 +126,14 @@ void main() {
   });
 
   tearDown(() async {
+    await WholeBookDownload.cancelAndClearAll();
+    await audioDownloader.clearAllAndWait(removeStore: () async {});
+    await dramaDownloader.clearAllAndWait(removeStore: () async {});
+    await comicDownloads.clearAllAndWait();
     WholeBookDownload.resetForTest();
     DetailDownloadPreferences.instance.resetForTest();
     await Hive.close();
-    if (root.existsSync()) await root.delete(recursive: true);
+    await deleteTempDir(root);
     binding.defaultBinaryMessenger.setMockMethodCallHandler(secure, null);
   });
 
@@ -171,6 +200,12 @@ void main() {
           return gates[index].future;
         },
       );
+      addTearDown(() async {
+        for (final gate in gates) {
+          if (!gate.isCompleted) gate.complete(_okText('teardown'));
+        }
+        await batch.cancelAndWait();
+      });
       final changes = ValueNotifier<int>(0);
       batch.addListener(() => changes.value++);
       final tasks = [batch];
@@ -355,6 +390,10 @@ void main() {
         ),
         loader: (_) => pending.future,
       );
+      addTearDown(() async {
+        if (!pending.isCompleted) pending.complete(_okText('teardown'));
+        await batch.cancelAndWait();
+      });
       final changes = ValueNotifier<int>(0);
       batch.addListener(() => changes.value++);
       final tasks = [batch];
@@ -399,8 +438,14 @@ void main() {
   testWidgets(
     'DetailPage shows immediate download feedback and jumps to download manager via SnackBar and sheet',
     (tester) async {
+      _closeCacheOnTearDown(tester);
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
       final cache = MemoryChapterCache();
       final pending = Completer<String>();
+      addTearDown(() async {
+        if (!pending.isCompleted) pending.complete(_okText('正文'));
+        await WholeBookDownload.cancelAndClearAll();
+      });
       final chapters = [
         Chapter(itemId: 'd1', title: '第一章', volumeName: ''),
         Chapter(itemId: 'd2', title: '第二章', volumeName: ''),
@@ -475,6 +520,8 @@ void main() {
   testWidgets(
     'Comic, Drama, and Audio download sheets open unified download manager',
     (tester) async {
+      _closeCacheOnTearDown(tester);
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
       // 1. ComicDownloadSheet
       await tester.pumpWidget(
         MaterialApp(

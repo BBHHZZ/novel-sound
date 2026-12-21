@@ -215,6 +215,11 @@ class ComicDownloads extends ValueNotifier<List<ComicDownloadTask>> {
   /// chapters on disk.
   Future<void> cancelPendingBook(MediaItem item) async {
     final bookKey = ComicDownloadStore.key(item);
+    await Future.wait(
+      (_preparing[bookKey] ?? const <Completer<void>>{}).map(
+        (preparation) => preparation.future,
+      ),
+    );
     final pending = _tasks.values
         .where(
           (task) =>
@@ -223,8 +228,19 @@ class ComicDownloads extends ValueNotifier<List<ComicDownloadTask>> {
         )
         .toList(growable: false);
     for (final task in pending) {
-      await cancelAndWait(task.item, task.chapter);
+      task.generation++;
+      task.request?.cancel();
+      task.client?.close();
+      task.snapshot = task.snapshot.copyWith(
+        status: ComicDownloadStatus.cancelled,
+      );
     }
+    if (pending.isNotEmpty) _publish();
+    await Future.wait([for (final task in pending) ?_runs[task.key]]);
+    for (final task in pending) {
+      if (identical(_tasks[task.key], task)) _tasks.remove(task.key);
+    }
+    if (pending.isNotEmpty) _publish();
   }
 
   /// Removes finished or failed task records from memory without deleting
