@@ -331,8 +331,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('detail_download_sheet')), findsOneWidget);
     expect(find.byKey(const Key('detail_download_all')), findsOneWidget);
+    expect(
+      find.byKey(const Key('detail_download_with_illustrations')),
+      findsNothing,
+    );
     expect(find.byKey(const Key('detail_download_cached')), findsOneWidget);
     expect(find.text('整本下载'), findsOneWidget);
+    expect(find.text('整本下载（含插图）'), findsNothing);
     expect(find.text('离线缓存'), findsOneWidget);
   });
 
