@@ -16,6 +16,9 @@ using System.Threading;
 static class Transport {
     public static int Run(string root, string[] args) { return 61; }
 }
+static class ProfileImport {
+    public static bool FirstRun(string root) { throw new Exception("Existing profile must win"); }
+}
 static class Package {
     public const string Index = "fixture.dll";
     public static void CheckPath(string path) {

@@ -16,7 +16,8 @@ try {
     [IO.Directory]::CreateDirectory("$payload\data") | Out-Null
     & "$PSScriptRoot\build.ps1" -PublicKey $key.ToXmlString($false) -OutDir $tools
     # The test-only download helper is outside every release archive.
-    & $compiler /nologo /optimize+ /platform:x64 /target:winexe /define:PORTABLE_TEST /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/out:$work\download.exe" "$PSScriptRoot\Package.cs" "$tools\Trust.cs" "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Transport.cs"
+    & $compiler /nologo /optimize+ /platform:x64 /codepage:65001 /target:winexe /define:PORTABLE_TEST /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/out:$work\download.exe" "$PSScriptRoot\Package.cs" "$tools\Trust.cs" "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Transport.cs" `
+        /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll "$PSScriptRoot\ProfileImport.cs" "$PSScriptRoot\ImportDialog.cs"
     if ($LASTEXITCODE) { throw 'Test helper compilation failed' }
     @'
 using System;
@@ -79,6 +80,8 @@ class Reader {
         $prior = $slot
         $source = $target
     }
+    # Skip first-run discovery in the production launcher, even on a developer's PC.
+    [IO.Directory]::CreateDirectory("$work\release1\unpacked\profile") | Out-Null
     python "$PSScriptRoot\release_test.py" $work
     if ($LASTEXITCODE) { throw 'Update/recovery round-trip failed' }
 } finally {

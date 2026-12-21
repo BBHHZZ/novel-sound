@@ -94,6 +94,7 @@ jobs:
             if (Test-Path $pubKeyOut) { Remove-Item $pubKeyOut -Recurse -Force }
           }
           ./windows/portable/package_test.ps1
+          ./windows/portable/profile_import_test.ps1
           ./windows/portable/release_test.ps1
           ./windows/portable/launcher_test.ps1 -Base $env:RUNNER_TEMP
           flutter test --no-pub --dart-define=FQAPP_WINDOWS_PORTABLE=true test/windows_portable_profile_test.dart test/windows_portable_update_test.dart test/windows_portable_search_test.dart
