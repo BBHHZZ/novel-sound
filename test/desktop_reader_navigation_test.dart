@@ -45,6 +45,7 @@ void main() {
     bool scroll = false,
     bool joined = false,
     bool short = false,
+    int paragraphCount = 100,
     bool docked = true,
     TargetPlatform platform = TargetPlatform.windows,
     Future<ChapterIdeas> Function(String)? loadIdeas,
@@ -81,7 +82,7 @@ void main() {
           readerStore: store,
           chapterCache: MemoryChapterCache(),
           chapterLoader: (chapter) async {
-            final body = List.generate(short ? 4 : 100, (i) {
+            final body = List.generate(short ? 4 : paragraphCount, (i) {
               final target = i == 75 ? '云海${chapter.itemId}' : '';
               return '<p idx="$i">第 $i 段，清晨的风从窗边吹来。远处的街道传来一阵清脆的铃声。$target</p>';
             }).join();
@@ -544,4 +545,72 @@ void main() {
       expect(comments, findsNothing);
     },
   );
+  testWidgets('合章滚动至下一章并调整窗口后点击未固定的段评引用，应回到原章第 53 段', (t) async {
+    await open(
+      t,
+      scroll: true,
+      joined: true,
+      paragraphCount: 240,
+      loadIdeas: (_) async => const ChapterIdeas(
+        paragraphs: [ParagraphIdeas(paraIndex: 53, count: 17)],
+      ),
+    );
+    ReaderJoinedScrollState joined() =>
+        t.state<ReaderJoinedScrollState>(find.byType(ReaderJoinedScroll));
+    final layout = joined().position!.chapter.layout;
+    final block = layout.blocks.firstWhere((b) => b.paraIndex == 53);
+    final target = layout.scrollForTextOffset(block.start);
+    joined().jumpToChapterOffset(0, target - 100);
+    await pumpReaderAndSettle(t);
+    await tap(t, find.text('17'));
+    expect(find.text('评论a-53-0'), findsOneWidget);
+    final quote = key('reader-ideas-quote');
+    expect(quote, findsOneWidget);
+    joined().jumpToChapterOffset(
+      0,
+      joined().position!.chapter.layout.maxScroll - 25,
+    );
+    await pumpReaderAndSettle(t);
+    expect(joined().chapterAt(1), isNotNull);
+    joined().jumpToChapterOffset(1, 180);
+    await pumpReaderAndSettle(t);
+    expect(chapter(t), 1);
+    await t.binding.setSurfaceSize(const Size(1380, 720));
+    await pumpReaderAndSettle(t);
+    expect(chapter(t), 1);
+    expect(quote, findsOneWidget);
+    await tap(t, quote);
+    expect(chapter(t), 0);
+    final now = joined().position!;
+    expect(now.index, 0);
+    final expected = now.chapter.layout.scrollForTextOffset(
+      now.chapter.layout.blocks.firstWhere((b) => b.paraIndex == 53).start,
+    );
+    expect(now.scroll, closeTo(expected, 50));
+    expect(find.text('未找到原段落'), findsNothing);
+  });
+  for (final early in [true, false]) {
+    testWidgets('固定侧栏在正文排版${early ? "前" : "后"}收到段评均可定位原文', (t) async {
+      final pending = Completer<ChapterIdeas>();
+      const target = ChapterIdeas(
+        paragraphs: [ParagraphIdeas(paraIndex: 53, count: 17)],
+      );
+      if (early) pending.complete(target);
+      await open(
+        t,
+        loadIdeas: (id) async => id == 'a' ? ideas : pending.future,
+      );
+      await tap(t, find.text('32'));
+      await tap(t, pin);
+      await go(t, 'b');
+      if (!early) pending.complete(target);
+      await pumpReaderAndSettle(t);
+      expect(find.text('评论b-53-0'), findsOneWidget);
+      expect(t.widget<ReaderIdeasSheet>(comments).quote, contains('第 53 段'));
+      await tap(t, key('reader-ideas-quote'));
+      final view = page(t);
+      final block = view.layout.blocks.firstWhere((b) => b.paraIndex == 53);
+      expect(view.pageIndex, view.layout.pageForOffset(block.start));
+    });
+  }
 }

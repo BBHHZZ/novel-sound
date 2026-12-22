@@ -192,6 +192,7 @@ extension _ReaderPageProgress on _ReaderPageState {
       layout = layout.withPageStartAt(_textOffset);
     }
     _chapterLayout = layout;
+    _desktopComments?.rememberQuote(_chapter, layout);
     _pageIndex = layout.pageForOffset(_textOffset);
     _needsRestore = false;
     _progressReady = false;

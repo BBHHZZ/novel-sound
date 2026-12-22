@@ -23,7 +23,17 @@ class _DesktopComments {
   final ChapterIdeas ideas;
   final int? paraIndex;
   final _DockLoad? status;
-  late final String? quote;
+  String? quote;
+
+  // A cached discussion may arrive before the first layout. Keep the quote
+  // after scrolling into another chapter, but never take it from that chapter.
+  void rememberQuote(Chapter current, ReaderChapterLayout layout) {
+    if (status == null &&
+        chapter.itemId == current.itemId &&
+        chapter.version == current.version) {
+      quote ??= blockIn(layout)?.text.trim();
+    }
+  }
 
   ReaderContentBlock? blockIn(ReaderChapterLayout? layout) {
     if (layout == null || paraIndex == null) return null;
@@ -243,21 +253,28 @@ extension _ReaderPageIdeas on _ReaderPageState {
         navigationGeneration: generation,
         isCurrent: () => _desktopComments == dock,
       );
-      if (!mounted || generation != _readerNavigationGeneration) return;
-      await WidgetsBinding.instance.endOfFrame;
     }
-    if (!mounted ||
-        generation != _readerNavigationGeneration ||
-        _chapters.isEmpty ||
-        _chapter.itemId != dock.chapter.itemId) {
-      return;
-    }
+    // Changing chapters closes an unpinned rail. A newer discussion or
+    // navigation supersedes this request, but that automatic close does not.
+    bool current() =>
+        mounted &&
+        generation == _readerNavigationGeneration &&
+        (_desktopComments == null || identical(_desktopComments, dock)) &&
+        _chapters.isNotEmpty &&
+        _chapter.itemId == dock.chapter.itemId &&
+        _chapter.version == dock.chapter.version &&
+        _error == null;
+    if (!current()) return;
+    await _awaitChapterLayoutReady();
+    if (!current()) return;
+    if (_nativeEpub && !await _awaitEpubReady(dock.chapter.itemId)) return;
+    if (!current() || !_progressReady || _layoutInTransition) return;
     final block = dock.blockIn(_chapterLayout);
     if (block == null) {
       _showMessage('未找到原段落');
       return;
     }
-    await _landAtOffset(block.start, end: block.end);
+    await _landAtOffset(block.start, end: block.end, isCurrent: current);
   }
 
   // Only an open, pinned rail follows the reader. A closed rail stays closed
