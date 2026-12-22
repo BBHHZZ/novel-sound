@@ -1,3 +1,4 @@
+import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../models/media_item.dart';
@@ -15,6 +16,7 @@ import '../../services/rss_reader_bridge.dart';
 import '../home/home_design.dart';
 import '../home/home_media_card.dart';
 import '../settings/settings_widgets.dart';
+import 'recent_feature.dart';
 
 MediaItem mineHistoryItem(Map<String, dynamic> entry) => MediaItem(
   id: historyContentId(entry),
@@ -70,63 +72,79 @@ class _MineRecentActivityState extends State<MineRecentActivity> {
     final rows = widget.history
         .where(_previewable)
         .where(filter.accepts)
-        .take(3);
+        .take(3)
+        .toList(growable: false);
+    final largeType = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final inset = palette.isClassic && !palette.isMinimal ? 16.0 : 0.0;
     return Padding(
-      padding: EdgeInsets.only(
-        left: palette.isClassic && !palette.isMinimal ? 16 : 0,
-        right: palette.isClassic && !palette.isMinimal ? 16 : 0,
-        top: 12,
-      ),
-      child: Material(
-        key: const Key('mine-recent'),
-        color: palette.surface,
-        shape: RoundedRectangleBorder(
-          side: BorderSide(color: palette.line),
-          borderRadius: BorderRadius.circular(
-            HomePalette.panelRadiusOf(context),
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      key: const Key('mine-recent'),
+      padding: EdgeInsets.fromLTRB(inset, 12, inset, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '最近使用',
-                      style: TextStyle(
-                        color: palette.ink,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    key: const Key('mine-recent-all'),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => _AllRecent(initial: filter),
-                      ),
-                    ),
-                    style: TextButton.styleFrom(
-                      foregroundColor: palette.muted,
-                      padding: EdgeInsets.zero,
-                    ),
-                    child: const Text('查看全部'),
-                  ),
-                ],
+              Expanded(
+                child: _Filters(
+                  selected: filter,
+                  preview: true,
+                  onSelect: (value) => setState(() => _filter = value),
+                ),
               ),
-              _Filters(
-                selected: filter,
-                onSelect: (value) => setState(() => _filter = value),
+              TextButton(
+                key: const Key('mine-recent-all'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => _AllRecent(initial: filter),
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  foregroundColor: palette.muted,
+                  padding: const EdgeInsets.only(left: 8),
+                  minimumSize: const Size(44, 44),
+                ),
+                child: largeType
+                    ? const Tooltip(
+                        message: '查看全部',
+                        child: Icon(Icons.history_rounded, size: 22),
+                      )
+                    : const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('查看全部', style: TextStyle(fontSize: 12)),
+                          Icon(LucideIcons.chevron_right, size: 14),
+                        ],
+                      ),
               ),
-              if (rows.isEmpty) const _NoRecords(),
-              for (final entry in rows) _RecentRow(entry: entry),
             ],
           ),
-        ),
+          const SizedBox(height: 4),
+          SurfacePanel(
+            radius: 16,
+            ink: true,
+            child: rows.isEmpty
+                ? const _NoRecords()
+                : Column(
+                    children: [
+                      for (final (index, entry) in rows.indexed) ...[
+                        if (index != 0)
+                          Divider(
+                            indent: 62,
+                            endIndent: 14,
+                            height: 1,
+                            thickness: .6,
+                            color: palette.line,
+                          ),
+                        _RecentRow(
+                          entry: entry,
+                          featured: index == 0,
+                          preview: true,
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -215,9 +233,15 @@ class _NoRecords extends StatelessWidget {
 }
 
 class _Filters extends StatelessWidget {
-  const _Filters({required this.selected, required this.onSelect});
+  const _Filters({
+    required this.selected,
+    required this.onSelect,
+    this.preview = false,
+  });
+
   final _Filter selected;
   final ValueChanged<_Filter> onSelect;
+  final bool preview;
 
   @override
   Widget build(BuildContext context) {
@@ -235,28 +259,50 @@ class _Filters extends StatelessWidget {
                   key: ValueKey('mine-recent-${filter.name}-filter'),
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => onSelect(filter),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: filter == selected ? palette.soft : null,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        filter.label,
-                        style: TextStyle(
-                          color: filter == selected
-                              ? palette.accentText
-                              : palette.muted,
-                          fontWeight: filter == selected
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                          fontSize: 13,
-                        ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: 44,
+                      minWidth: 44,
+                    ),
+                    child: Padding(
+                      padding: filter == _Filter.all
+                          ? const EdgeInsets.only(right: 9)
+                          : const EdgeInsets.symmetric(horizontal: 7),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(height: 9),
+                          Text(
+                            preview && filter == _Filter.all
+                                ? '最近使用'
+                                : filter.label,
+                            style: TextStyle(
+                              color: filter == selected
+                                  ? palette.ink
+                                  : palette.muted,
+                              fontWeight: filter == selected
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                              fontSize: 15,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Container(
+                            width: 18,
+                            height: 3,
+                            decoration: BoxDecoration(
+                              color: filter == selected
+                                  ? (palette.eink || palette.custom != null
+                                        ? palette.accentFill
+                                        : palette.dark
+                                        ? const Color(0xffdcb68d)
+                                        : const Color(0xff926843))
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -269,7 +315,13 @@ class _Filters extends StatelessWidget {
 }
 
 class _RecentRow extends StatelessWidget {
-  const _RecentRow({required this.entry});
+  const _RecentRow({
+    required this.entry,
+    this.featured = false,
+    this.preview = false,
+  });
+  final bool featured;
+  final bool preview;
   final Map<String, dynamic> entry;
 
   Future<void> _remove(BuildContext context, MediaItem item) async {
@@ -315,77 +367,119 @@ class _RecentRow extends StatelessWidget {
       if (chapter.isNotEmpty && !video)
         chapter
       else if (progress.episode != null)
-        '第${progress.episode! + 1}${progress.unit}'
-      else
-        homeKindLabel(item.kind),
+        '第${progress.episode! + 1}${progress.unit}',
       if ((video || audio) && position > 0)
         formatAudioTime(Duration(seconds: position)),
     ].join(' · ');
-    final time = entry['time'] as int? ?? 0;
+    final time = (entry['time'] as num?)?.toInt() ?? 0;
+    final since = time > 0 ? _since(time) : '';
+    final kind = homeKindLabel(item.kind);
     final compact = MediaQuery.textScalerOf(context).scale(14) > 18;
-    return InkWell(
-      onTap: () => _resume(context, item),
-      onLongPress: () => _remove(context, item),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(5),
-              child: SizedBox(
-                width: 40,
-                height: 55,
-                child: StoryCover(item: item, cacheWidth: 120),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: palette.ink,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: palette.muted, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            if (compact)
-              Icon(Icons.chevron_right, color: palette.muted)
-            else
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    verb,
-                    style: TextStyle(
-                      color: palette.accentText,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (time > 0)
+    final accent = palette.eink || palette.custom != null
+        ? palette.accentText
+        : palette.dark
+        ? const Color(0xffdcb68d)
+        : const Color(0xff886039);
+    final secondary = TextStyle(
+      fontSize: 12,
+      color: palette.muted,
+      height: 1.35,
+    );
+    return Semantics(
+      button: true,
+      hint: '点按$verb，长按删除记录',
+      child: InkWell(
+        key: featured ? const Key('mine-recent-featured') : null,
+        onTap: () => _resume(context, item),
+        onLongPress: () => _remove(context, item),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: preview ? 15 : 0,
+            vertical: 10,
+          ),
+          child: Row(
+            children: [
+              RecentCover(item: item),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      _since(time),
-                      style: TextStyle(color: palette.muted, fontSize: 11),
+                      item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 1.3,
+                        color: palette.ink,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                ],
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        if (!compact && meta.isNotEmpty)
+                          Text('$kind · ', style: secondary),
+                        Expanded(
+                          child: Text(
+                            meta.isEmpty ? kind : meta,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: secondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (compact)
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          if (featured)
+                            Text(
+                              verb,
+                              style: secondary.copyWith(
+                                color: accent,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            )
+                          else if (meta.isNotEmpty)
+                            Text(kind, style: secondary),
+                          if (since.isNotEmpty) Text(since, style: secondary),
+                        ],
+                      ),
+                  ],
+                ),
               ),
-          ],
+              if (!compact) ...[
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (featured)
+                      Text(
+                        verb,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: accent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    if (since.isNotEmpty) ...[
+                      if (featured) const SizedBox(height: 4),
+                      Text(since, style: secondary),
+                    ],
+                  ],
+                ),
+              ],
+              const SizedBox(width: 4),
+              Icon(
+                LucideIcons.chevron_right,
+                size: 15,
+                color: featured ? accent : palette.muted,
+              ),
+            ],
+          ),
         ),
       ),
     );

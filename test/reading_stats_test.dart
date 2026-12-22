@@ -3,6 +3,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/models/reading_stats.dart';
 
 void main() {
+  test(
+    'weekly categories share measured, retained and estimated time with the heatmap',
+    () {
+      final day = DateTime(2026, 12, 23);
+      final time = day.millisecondsSinceEpoch;
+      final stats = ReadingStats.from(
+        history: [
+          {'id': 'same', 'kind': 'book', 'time': time},
+          {'id': 'same', 'kind': 'audio', 'time': time},
+          {'id': 'comic', 'kind': 'manga', 'time': time},
+          {'id': 'show', 'kind': 'manju', 'time': time},
+        ],
+        readTime: {
+          'same': {'2026-12-23': 120},
+          'audio:same': {'2026-12-23': 180},
+          'audio:removed': {'2026-12-23': 60},
+          'show': {'2026-12-23': 270},
+          'retained': {'2026-12-23': 90},
+        },
+        readTimeKinds: {'retained': 'video'},
+      );
+      expect(
+        stats.activityMinutesOn(day, ReadingActivity.reading),
+        2 + flatBookMinutes,
+      );
+      expect(stats.activityMinutesOn(day, ReadingActivity.listening), 4);
+      expect(stats.activityMinutesOn(day, ReadingActivity.watching), 6);
+      expect(stats.minutesOn(day), 12 + flatBookMinutes);
+      expect(stats.weekMinutes(day), stats.minutesOn(day));
+    },
+  );
+
   test('heatmap columns follow calendar weeks for every selected weekday', () {
     for (var day = 1; day <= 7; day++) {
       final selected = DateTime(2026, 9, day);
