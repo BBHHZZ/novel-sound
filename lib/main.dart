@@ -37,6 +37,7 @@ import 'pages/library_page.dart';
 import 'pages/mine_page.dart';
 import 'pages/plugin_source_pages.dart';
 import 'pages/theme_page.dart';
+import 'pages/vps_fallback_settings_page.dart';
 import 'services/app_log.dart';
 import 'services/chinese_render_binding.dart';
 import 'services/logging/application_exit_info.dart';
@@ -66,6 +67,7 @@ import 'services/boss_key_preferences.dart';
 import 'services/boss_key_service.dart';
 import 'services/playback_hotkey_service.dart';
 import 'services/network_proxy_preferences.dart';
+import 'services/vps_fallback_preferences.dart';
 import 'services/digg_store.dart';
 import 'services/legacy_encrypted_hive_migration.dart';
 import 'services/drama_channel_preferences.dart';
@@ -427,7 +429,12 @@ Future<void> _loadLocalData() async {
     // 短剧分区上次停在哪个频道（官方 SP `last_tab_type`）：同样只读一次，
     // 页面在 initState 同步取用，首帧不会先闪「推荐」。
     DramaChannelPreferences.load(sp);
+    // VPS 兜底后端线路配置：同步加载避免首帧请求读到默认值。
+    VpsFallbackPreferences.instance.loadFrom(sp);
   });
+  if (VpsFallbackPreferences.instance.hasCustomSecretHint) {
+    unawaited(VpsFallbackPreferences.instance.loadSecret());
+  }
 }
 
 Future<void> _initializeHive() async {
@@ -1572,6 +1579,21 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                   ),
                   icon: const Icon(LucideIcons.settings),
                   label: const Text('服务面板'),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const VpsFallbackSettingsPage(),
+                      ),
+                    );
+                    if (mounted && VpsFallbackPreferences.instance.isVpsReady) {
+                      unawaited(_startBackend());
+                    }
+                  },
+                  icon: const Icon(LucideIcons.server),
+                  label: const Text('配置 VPS 兜底后端'),
                 ),
                 if (isWindowsDesktop || isLinuxDesktop)
                   TextButton(
