@@ -12,6 +12,7 @@ import 'package:fqapp/services/failover_backend_transport.dart';
 import 'package:fqapp/services/secure_key_storage.dart';
 import 'package:fqapp/services/vps_backend_transport.dart';
 import 'package:fqapp/services/vps_fallback_preferences.dart';
+import 'package:fqapp/services/vps_hmac_signer.dart';
 import 'package:fqapp/widgets/app_ui/app_ui_scope.dart';
 import 'package:fqapp/widgets/settings/settings_adaptive.dart';
 import 'package:fqapp/widgets/settings/settings_widgets.dart';
@@ -798,6 +799,125 @@ void main() {
           expect(padding.left, expected.left);
         },
       );
+
+      testWidgets('默认线路留空密钥可测试、保存、切换仅远程与自动模式', (tester) async {
+        final prefs = VpsFallbackPreferences.instance;
+        prefs.resetForTest(
+          secretStorage: secureStorage,
+          builtInSecretOverride: 'test-built-in',
+        );
+        final env = await pumpPage(tester);
+        await openEditor(tester);
+
+        Future<void> tap(String key) async {
+          final button = find.byKey(ValueKey(key));
+          await tester.ensureVisible(button);
+          await tester.pumpAndSettle();
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+        }
+
+        final field = find.byKey(const Key('vps-secret-field'));
+        expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+        expect(
+          tester.widget<TextField>(field).decoration!.hintText,
+          '留空使用内置密钥',
+        );
+        await tap('vps-draft-probe');
+        expect(env.vpsRequests.map((r) => r.url.path), ['/healthz', '/health']);
+        expect(
+          env.vpsRequests.last.headers[VpsHmacSigner.signatureHeader],
+          isNotEmpty,
+        );
+        await tap('vps-save-button');
+        expect(field, findsNothing);
+        expect(prefs.isVpsReady, isTrue);
+        expect(prefs.customSecret.value, isEmpty);
+        expect(
+          await secureStorage.read(VpsFallbackPreferences.secretKey),
+          isNull,
+        );
+
+        await tap('vps-mode-vps');
+        expect(env.failover.state.value.mode, BackendRouteMode.vpsOnly);
+        expect(field, findsNothing);
+        await openEditor(tester);
+        await tap('vps-save-button');
+        expect(field, findsNothing);
+        await tap('vps-mode-auto');
+        expect(env.failover.state.value.mode, BackendRouteMode.auto);
+        expect(env.failover.state.value.vpsConfigured, isTrue);
+      });
+
+      testWidgets('自建地址未填密钥只检查连通性，自动模式也不能保存', (tester) async {
+        final prefs = VpsFallbackPreferences.instance;
+        prefs.resetForTest(
+          secretStorage: secureStorage,
+          builtInSecretOverride: 'test-built-in',
+        );
+        final env = await pumpPage(tester);
+        await openEditor(tester);
+        await tester.enterText(
+          find.byKey(const Key('vps-url-field')),
+          'https://custom.example.com',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('vps-draft-probe')));
+        await tester.pumpAndSettle();
+        expect(env.vpsRequests.single.url.path, '/healthz');
+        expect(
+          env.vpsRequests.single.headers[VpsHmacSigner.signatureHeader],
+          isNull,
+        );
+        await tester.tap(find.byKey(const Key('vps-save-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('请填写自建节点的 HMAC 密钥。'), findsOneWidget);
+        expect(find.byKey(const Key('vps-url-field')), findsOneWidget);
+        expect(
+          prefs.config.value.serverUrl,
+          VpsFallbackConfig.defaultServerUrl,
+        );
+      });
+
+      testWidgets('未注入密钥的构建说明原因，不能把空密钥标为可用', (tester) async {
+        final prefs = VpsFallbackPreferences.instance;
+        prefs.resetForTest(
+          secretStorage: secureStorage,
+          builtInSecretOverride: '',
+        );
+        final env = await pumpPage(tester);
+        await tester.tap(find.byKey(const Key('vps-mode-vps')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('当前构建未包含内置密钥'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('vps-draft-probe')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('节点可达'), findsOneWidget);
+        expect(find.textContaining('未配置 HMAC 密钥'), findsNothing);
+        expect(env.vpsRequests.single.url.path, '/healthz');
+        expect(prefs.isVpsReady, isFalse);
+        expect(env.failover.state.value.mode, BackendRouteMode.auto);
+      });
+
+      testWidgets('已保存的自建地址没有密钥时不能从仅本地切换到自动', (tester) async {
+        final prefs = VpsFallbackPreferences.instance;
+        prefs.resetForTest(
+          secretStorage: secureStorage,
+          builtInSecretOverride: 'test-built-in',
+        );
+        await prefs.save(
+          const VpsFallbackConfig(
+            mode: BackendRouteMode.localOnly,
+            serverUrl: 'https://custom.example.com',
+          ),
+          customSecret: '',
+        );
+        final env = await pumpPage(tester);
+        await tester.tap(find.byKey(const Key('vps-mode-auto')));
+        await tester.pumpAndSettle();
+        expect(find.text('请填写自建节点的 HMAC 密钥。'), findsOneWidget);
+        expect(env.failover.state.value.mode, BackendRouteMode.localOnly);
+        expect(prefs.isVpsReady, isFalse);
+      });
 
       testWidgets(
         'refuses to activate vpsOnly when custom host has no HMAC secret',

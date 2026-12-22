@@ -243,7 +243,9 @@ class VpsBackendTransport implements BackendTransport {
         healthzStatusCode: healthzResp.statusCode,
         healthzLatencyMs: healthzWatch.elapsedMilliseconds,
         healthOk: false,
-        summary: '节点可达（${healthzWatch.elapsedMilliseconds}ms），但未配置 HMAC 密钥',
+        summary: VpsFallbackConfig.isDefaultOrigin(serverUrl)
+            ? '节点可达（${healthzWatch.elapsedMilliseconds}ms），当前构建未包含内置密钥'
+            : '节点可达（${healthzWatch.elapsedMilliseconds}ms），但未配置 HMAC 密钥',
         error: 'missing_secret',
       );
     }
