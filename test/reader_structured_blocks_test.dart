@@ -11,6 +11,7 @@ import 'package:fqapp/widgets/reader/reader_chapter_layout.dart';
 import 'package:fqapp/widgets/reader/reader_paged_view.dart';
 import 'package:fqapp/widgets/reader/reader_joined_scroll.dart';
 import 'package:fqapp/widgets/reader/reader_text_selection.dart';
+import 'package:fqapp/widgets/reader/reader_rule_rendering.dart';
 import 'package:fqapp/services/text_replacement_engine.dart';
 
 void main() {
@@ -199,6 +200,29 @@ void main() {
       '第一段',
       '第二段',
     ]);
+    final next = ReaderLayoutSpec(
+      viewport: spec.viewport,
+      textScaler: spec.textScaler,
+      preferences: spec.preferences.copyWith(
+        themePreset: ReaderThemePreset.parchment,
+      ),
+      fontFamily: null,
+    );
+    final restyled = layout.withVisualSpec(next);
+    expect(restyled, isNot(same(layout)));
+    final rules = restyled.withRuleRestyle(
+      ReaderRuleResolver(preferences: next.preferences),
+    )!;
+    final repaged = rules.withPageStartAt(
+      readerSnapshotBlocks(rules).last.start,
+    );
+    for (final updated in [restyled, rules, repaged]) {
+      expect(updated.snapshotTitleBlockIndex, layout.snapshotTitleBlockIndex);
+      expect(readerSnapshotBlocks(updated).map((block) => block.text), [
+        '第一段',
+        '第二段',
+      ]);
+    }
   });
 
   test('AI 快照段落偏移按替换后的显示文本换算', () {

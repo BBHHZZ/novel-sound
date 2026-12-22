@@ -180,6 +180,70 @@ void main() {
     expect(issue.detailKey, contains('第2段'));
   });
 
+  group('整章配对归因', () {
+    void check(
+      List<String> paragraphs,
+      List<(String, String)> changes,
+      List<int> rejected,
+    ) {
+      final snapshot = _snapshot(paragraphs);
+      final edits = [
+        for (final (original, replacement) in changes)
+          AiRawEdit(
+            original: original,
+            replacement: replacement,
+            category: '标点',
+            reason: '测试',
+          ),
+      ];
+      final validation = const AiValidator().validateContent(
+        jsonEncode({'edits': edits.map((edit) => edit.toJson()).toList()}),
+        snapshot,
+      );
+      final issue = validation.errors.singleWhere(
+        (e) => e.code == kAiQuoteUnbalancedCode,
+      );
+      expect(issue.editIndices, unorderedEquals(rejected));
+      final dropped = <AiRawEdit>[];
+      final (kept, result) = aiRevalidateWithoutGuardedEdits(
+        edits,
+        validation,
+        snapshot,
+        droppedOut: dropped,
+      );
+      expect(result.valid, isTrue);
+      expect(dropped, unorderedEquals(rejected.map((i) => edits[i])));
+      expect(kept, [
+        for (var i = 0; i < edits.length; i++)
+          if (!rejected.contains(i)) edits[i],
+      ]);
+    }
+
+    test('闭引号被删，开引号所在段的错别字修复保留', () {
+      check(['他推开们，说：“走吧。', '明天见。”'], [('推开们', '推开门'), ('明天见。”', '明天见。')], [1]);
+    });
+
+    test('两种引号分别受损，保留独立的括号修复', () {
+      check(
+        ['他（愣了一下，说：“走吧。”她说：「好。」'],
+        [('愣了一下', '愣了一下）'), ('走吧。”', '走吧。'), ('好。」', '好。')],
+        [1, 2],
+      );
+    });
+
+    test('同类引号的多个缺口不连带删除配平的引语', () {
+      check(
+        ['他问：“去哪？”她答：“回家。”有人说再见。'],
+        [('去哪？”', '去哪？'), ('回家。”', '回家。'), ('说再见。', '说“再见。”')],
+        [0, 1],
+      );
+    });
+
+    test('交换引号顺序也能归因，不丢掉同段纠错', () {
+      check(['他推开们，说：“走吧。”'], [('推开们', '推开门'), ('“走吧。”', '”走吧。“')], [1]);
+    });
+  });
+
   test('同段里的引号错误不会连带丢掉前面那条正确修改', () {
     final snapshot = _snapshot(['他推开们，说：“走吧。”']);
     final validation = const AiValidator().validateContent(

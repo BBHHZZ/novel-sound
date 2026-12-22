@@ -1147,68 +1147,42 @@ class AiValidator {
   ) {
     final before = _unmatchedPairSymbols(snapshot.paragraphs);
     final after = _unmatchedPairSymbols(composed);
-    if (!_pairRegression(before, after)) return const [];
-    // 新出现的缺口落在哪几段，责任就在哪几段里找。
     final introduced = _introducedPairSymbols(before, after);
+    if (introduced.isEmpty) return const [];
     final affected = {for (final pair in introduced) pair.paragraphIndex};
-    var candidates = <_Located>[
+
+    // 缺口可能在开引号所在段，实际删除闭引号的编辑却在另一段。
+    // 在全章找会改变相应符号配对的编辑，跳过错字修正和自成对的引语。
+    final types = {for (final pair in introduced) pair.pairIndex};
+    final candidates = [
       for (final location in locations)
-        if (affected.contains(location.paragraphIndex)) location,
-    ];
-    // 同一段里可能还有别的正确修改，不能因为它排在前面就把责任算到它头上：
-    // 先只看真正改动了配对符号的编辑。
-    final pairChanging = <_Located>[
-      for (final location in candidates)
-        if (_changesPairCharacters(
-          location.edit.original,
-          location.edit.replacement,
+        if (types.any(
+          (type) =>
+              _pairEffect(location.edit.original, type) !=
+              _pairEffect(location.edit.replacement, type),
         ))
           location,
     ];
-    if (pairChanging.isNotEmpty) candidates = pairChanging;
-    if (candidates.isEmpty) {
-      // 受影响的段落里没有编辑（例如跨段对白在别段补了闭引号）：退回到全章
-      // 里改动了配对符号的编辑。
-      candidates = <_Located>[
+    final indices = <int>{};
+    for (final candidate in candidates.take(kAiQuoteAttributionMaxTrials)) {
+      final trial = _composeEdits(snapshot, [
         for (final location in locations)
-          if (_changesPairCharacters(
-            location.edit.original,
-            location.edit.replacement,
-          ))
-            location,
-      ];
-    }
-    var indices = <int>{};
-    if (candidates.isNotEmpty) {
-      // 候选不唯一时逐条试删复核：去掉某条修改后缺口不再变差，它才是肇事的
-      // 修改；都还在变差说明是几条一起造成的，一起记上。
-      final confirmed = <int>[];
-      for (final candidate in candidates.take(kAiQuoteAttributionMaxTrials)) {
-        final trial = <_Located>[
-          for (final location in locations)
-            if (location.editIndex != candidate.editIndex) location,
-        ];
-        final trialComposed = _composeEdits(snapshot, trial);
-        if (!_pairRegression(
-          before,
-          _unmatchedPairSymbols(trialComposed.paragraphs),
-        )) {
-          confirmed.add(candidate.editIndex);
-        }
-      }
-      indices.addAll(
-        confirmed.isNotEmpty
-            ? confirmed
-            : candidates.map((candidate) => candidate.editIndex),
+          if (location.editIndex != candidate.editIndex) location,
+      ]);
+      final remaining = _introducedPairSymbols(
+        before,
+        _unmatchedPairSymbols(trial.paragraphs),
       );
+      // 多处错误可以独立出现。只要撤销后消除了部分新增缺口、且没有
+      // 引入或转移其他缺口，就能确认责任。剔除后仍会再次校验整章。
+      if (remaining.length < introduced.length &&
+          _introducedPairSymbols(introduced, remaining).isEmpty) {
+        indices.add(candidate.editIndex);
+      }
     }
     if (indices.isEmpty) {
-      indices.addAll(
-        _singleImplicated(
-          locations,
-          paragraphIndex: affected.isEmpty ? null : affected.first,
-        ),
-      );
+      // 多条编辑共同改变配对、单独撤销无法改善时，仍只退回相关候选。
+      indices.addAll(candidates.map((candidate) => candidate.editIndex));
     }
     final implicated = {
       for (final location in locations)
@@ -1276,35 +1250,22 @@ class AiValidator {
     return unmatched;
   }
 
-  /// 修改后的缺口集合是否比修改前更糟。
-  ///
-  /// 判据是集合包含关系：修改后剩下的每个缺口都必须是修改前就有的那个缺口
-  /// （同一对符号、同样的左右、在同一段里）。新增缺口、左右角色对调、缺口
-  /// 搬到别的段，都算变差。
-  static bool _pairRegression(
-    List<_UnmatchedPair> before,
-    List<_UnmatchedPair> after,
-  ) {
-    final remaining = <String>[for (final pair in before) pair.signature];
-    for (final pair in after) {
-      final index = remaining.indexOf(pair.signature);
-      if (index < 0) return true;
-      remaining.removeAt(index);
-    }
-    return false;
-  }
-
   /// 修改后新出现的缺口：修改前就有、修改后仍原样存在的那些不算。
   static List<_UnmatchedPair> _introducedPairSymbols(
     List<_UnmatchedPair> before,
     List<_UnmatchedPair> after,
   ) {
-    final remaining = <String>[for (final pair in before) pair.signature];
+    final remaining = <String, int>{};
+    for (final pair in before) {
+      final key = pair.signature;
+      remaining[key] = (remaining[key] ?? 0) + 1;
+    }
     final introduced = <_UnmatchedPair>[];
     for (final pair in after) {
-      final index = remaining.indexOf(pair.signature);
-      if (index >= 0) {
-        remaining.removeAt(index);
+      final key = pair.signature;
+      final count = remaining[key] ?? 0;
+      if (count > 0) {
+        remaining[key] = count - 1;
         continue;
       }
       introduced.add(pair);
@@ -1323,22 +1284,25 @@ class AiValidator {
     return roles;
   }();
 
-  static bool _changesPairCharacters(String original, String replacement) {
-    final counts = List<int>.filled(kAiPunctuationPairs.length * 2, 0);
-    for (var index = 0; index < original.length; index++) {
-      final role = _pairRoles[original.codeUnitAt(index)];
-      if (role == null) continue;
-      counts[role > 0 ? (role - 1) * 2 : (-role - 1) * 2 + 1]--;
+  // 抵消片段内已经配对的符号后，只剩需要从前文匹配的闭符号、
+  // 留给后文匹配的开符号。两者分别计数，才能识别左右顺序颠倒。
+  static (int, int) _pairEffect(String text, int pairIndex) {
+    final role = pairIndex + 1;
+    var closes = 0;
+    var opens = 0;
+    for (final unit in text.codeUnits) {
+      final current = _pairRoles[unit];
+      if (current == role) {
+        opens++;
+      } else if (current == -role) {
+        if (opens > 0) {
+          opens--;
+        } else {
+          closes++;
+        }
+      }
     }
-    for (var index = 0; index < replacement.length; index++) {
-      final role = _pairRoles[replacement.codeUnitAt(index)];
-      if (role == null) continue;
-      counts[role > 0 ? (role - 1) * 2 : (-role - 1) * 2 + 1]++;
-    }
-    for (final count in counts) {
-      if (count != 0) return true;
-    }
-    return false;
+    return (closes, opens);
   }
 
   /// 屏蔽词还原会根据上下文补全被遮蔽的字符，因此允许改动紧跟在数字后的
