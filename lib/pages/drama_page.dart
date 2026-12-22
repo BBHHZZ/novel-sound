@@ -53,6 +53,7 @@ import '../widgets/drama_pull_refresh_hint.dart';
 import '../widgets/home/classic_home_tab_bar.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/home/home_media_card.dart';
+import '../widgets/player/drama_feed_orientation.dart';
 import '../widgets/player/playlet_comment_panel.dart';
 import '../widgets/player/playlet_danmaku_layer.dart';
 import '../widgets/player/playlet_danmaku_loader.dart';
@@ -1943,7 +1944,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
     // 图标亮度跟着页面走。
     final isVideoFlow = channel.playsInline;
     final lightPage = !isVideoFlow;
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final content = AnnotatedRegion<SystemUiOverlayStyle>(
       // 深色外观下浅色页也是深色画布，状态栏图标要跟着换成浅色。
       value:
           (lightPage && !palette.dark
@@ -2145,6 +2146,11 @@ class _DramaPageState extends ConsumerState<DramaPage>
           ],
         ),
       ),
+    );
+    return DramaFeedOrientation(
+      enabled: isVideoFlow && _openingId == null,
+      shellIndex: widget.shellIndex,
+      child: content,
     );
   }
 

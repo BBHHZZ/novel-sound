@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fqapp/models/media_item.dart';
+import 'package:fqapp/services/drama_orientation.dart';
 import 'package:fqapp/services/player_layout_preferences.dart';
 import 'package:fqapp/widgets/video_player_chrome.dart';
 
@@ -49,6 +50,76 @@ void main() {
   setUp(
     () => SharedPreferences.setMockInitialValues({'player_playback_rate': 1.0}),
   );
+
+  testWidgets('短剧倒置跨集生效，横屏全屏优先，返回和退出恢复方向', (tester) async {
+    const channel = MethodChannel('fqapp/reader');
+    final modes = <int?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setReaderOrientation') {
+        modes.add((call.arguments as Map)['orientation'] as int?);
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      DramaOrientation.current.value = DramaOrientation.system;
+    });
+    final system = _OrientationLog()..install(tester);
+    await tester.binding.setSurfaceSize(const Size(400, 888));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final first = FakeNativePlayer(width: 1080, height: 1920)..isPlaying = true;
+    final next = FakeNativePlayer(width: 1920, height: 1080)..isPlaying = true;
+    await DramaOrientation.inverted.save();
+    await tester.pumpWidget(_app(first, shortSeries: true));
+    await tester.pumpAndSettle();
+    expect(modes, [4]);
+    await tester.pumpWidget(_app(next, shortSeries: true));
+    await tester.pumpAndSettle();
+    expect(modes, [4]);
+
+    await tester.tap(find.byKey(const ValueKey('player-fullscreen-pill')));
+    await tester.pumpAndSettle();
+    expect(modes, [4, null]);
+    expect(system.last, contains('DeviceOrientation.landscapeLeft'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(system.last, isEmpty);
+    expect(modes, [4, null, 4]);
+
+    final navigator = Navigator.of(
+      tester.element(find.byType(VideoPlayerChrome)),
+    );
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('详情')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(modes.last, isNull);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(modes.last, 4);
+    await DramaOrientation.system.save();
+    await tester.pumpAndSettle();
+    expect(modes.last, isNull);
+    expect(system.last, ['DeviceOrientation.portraitUp']);
+    await DramaOrientation.upright.save();
+    await tester.pumpAndSettle();
+    expect(modes.last, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(modes.last, isNull);
+
+    await tester.pumpWidget(_app(first));
+    await tester.pumpAndSettle();
+    expect(modes.last, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await first.dispose();
+    await next.dispose();
+  });
 
   testWidgets('an episode change never forces portrait', (tester) async {
     // The reported bug: playing a landscape episode fullscreen, the next

@@ -12,6 +12,7 @@ import 'package:lottie/lottie.dart';
 
 import '../models/audio_extra.dart';
 import '../models/media_item.dart';
+import '../services/drama_orientation.dart';
 import '../services/episode_source_cache.dart';
 import '../services/haptic_preferences.dart';
 import '../services/ios_audio_session.dart';
@@ -23,6 +24,7 @@ import '../services/player_load_diagnostics.dart';
 import '../services/player_preferences.dart';
 import '../services/player_style_config.dart';
 import '../services/player_system_ui.dart';
+import '../services/reader_device.dart';
 import '../services/short_series_font_scale.dart';
 import '../models/playlet_comment.dart';
 import 'home/home_design.dart';
@@ -598,6 +600,9 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   int _rateGeneration = 0;
   Future<void> _systemUiUpdates = Future<void>.value();
   bool _systemUiTouched = false;
+  final _orientationDevice = ReaderDevice();
+  List<DeviceOrientation>? _playerOrientation;
+  bool _usingDramaOrientation = false;
 
   /// 横滑调进度的起手位置与激活状态。null = 没有进行中的横滑；
   /// `_dragSeekActive` = 已证明是横向主导的拖动（见 [_updateDragSeek]）。
@@ -777,6 +782,8 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     // feed 的「横屏钮」只在入场这一次生效；用户之后自己切全屏时不能再
     // 沿用（见 `_entryLandscape`）。
     _entryLandscape = widget.openFullScreen;
+    DramaOrientation.current.addListener(_onDramaOrientationChanged);
+    if (!_entryLandscape) _onDramaOrientationChanged();
     if (widget.openFullScreen) {
       // 官方横屏钮进的是独立横屏 Activity，页面一起来就是横屏全屏，没有
       // 「先竖屏、再点一次」的中间态。这里同等：进页即置全屏态并请求
@@ -809,6 +816,9 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   @override
   void didUpdateWidget(VideoPlayerChrome oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.shortSeries != widget.shortSeries) {
+      _onDramaOrientationChanged();
+    }
     if (oldWidget.pictureInPictureMode != widget.pictureInPictureMode) {
       oldWidget.pictureInPictureMode?.removeListener(_pictureInPictureChanged);
       widget.pictureInPictureMode?.addListener(_pictureInPictureChanged);
@@ -939,12 +949,16 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     if (_boosting && widget.player != null) {
       unawaited(widget.player!.setRate(_rate).catchError((Object _) {}));
     }
+    DramaOrientation.current.removeListener(_onDramaOrientationChanged);
     if (_systemUiTouched) {
       // 离开播放页要把「退出全屏后钉竖屏」一起放开，否则后面的页面
       // 会被一起锁在竖屏。
       unawaited(
         _systemUiUpdates.then((_) => _restoreSystemUi(releasePin: true)),
       );
+    } else if (_usingDramaOrientation) {
+      // 从未进全屏时只交还方向，不改下一页的系统栏。
+      _queueSystemUi(() => _orientationDevice.syncOrientation(null));
     }
     super.dispose();
   }

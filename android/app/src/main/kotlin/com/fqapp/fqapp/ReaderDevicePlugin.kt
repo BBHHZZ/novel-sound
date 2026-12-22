@@ -230,6 +230,7 @@ class ReaderDevicePlugin : FlutterPlugin, ActivityAware,
                     3 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
                     4 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
                     5 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                    6 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                     else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
                 if (requested == null) orientation.close(id) else orientation.open(id, requested)

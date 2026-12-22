@@ -59,7 +59,7 @@ extension _VideoPlayerChromeSystemUi on _VideoPlayerChromeState {
         // 免得把正在看的方向翻一下（issue #59）。
         final orientations = _fullScreenOrientationsForSource;
         if (orientations != null) {
-          await SystemChrome.setPreferredOrientations(orientations);
+          await _setOrientation(orientations);
         }
       } else if (pinPortrait) {
         _portraitPinned = true;
@@ -124,10 +124,48 @@ extension _VideoPlayerChromeSystemUi on _VideoPlayerChromeState {
     return math.max(56.0, titleHeight + 8);
   }
 
+  int? get _dramaMode => widget.shortSeries && DramaOrientation.supported
+      ? DramaOrientation.current.value.mode
+      : null;
+
+  void _onDramaOrientationChanged() {
+    if (_dramaMode == null && !_usingDramaOrientation) return;
+    _queueSystemUi(() async {
+      if (!mounted || _routeCovered) return;
+      await _setOrientation(_playerOrientation);
+    });
+  }
+
+  // 记录播放器原本会请求的方向。换集还没拿到尺寸时沿用它，横版全屏
+  // 继续走 SystemChrome。两个通道交接前先还原，避免把横屏存成退出方向。
+  Future<void> _setOrientation(List<DeviceOrientation>? request) async {
+    final previous = _playerOrientation;
+    _playerOrientation = request;
+    final mode = mounted && !_routeCovered ? _dramaMode : null;
+    if (mode != null &&
+        !(request?.contains(DeviceOrientation.landscapeLeft) ?? false)) {
+      if (!_usingDramaOrientation && previous != null && previous.isNotEmpty) {
+        await SystemChrome.setPreferredOrientations(const []);
+        if (!mounted || _routeCovered) return;
+      }
+      _usingDramaOrientation = true;
+      await _orientationDevice.syncOrientation(mode);
+      return;
+    }
+    if (_usingDramaOrientation) {
+      _usingDramaOrientation = false;
+      await _orientationDevice.syncOrientation(null);
+      if (request == null || request.isEmpty) return;
+    }
+    if (request != null) {
+      await SystemChrome.setPreferredOrientations(request);
+    }
+  }
+
   Future<void> _restoreSystemUi({bool releasePin = false}) async {
     if (releasePin) _portraitPinned = false;
     try {
-      await SystemChrome.setPreferredOrientations(
+      await _setOrientation(
         _portraitPinned
             ? const [DeviceOrientation.portraitUp]
             : const <DeviceOrientation>[],
@@ -148,6 +186,9 @@ extension _VideoPlayerChromeSystemUi on _VideoPlayerChromeState {
     _routeCovered = covered;
     _setState(() {});
     if (covered) {
+      if (_usingDramaOrientation) {
+        _queueSystemUi(() => _orientationDevice.syncOrientation(null));
+      }
       // 新路由盖住播放页：把系统栏还给上层页面。全屏时不走
       // `_restoreSystemUi`，否则被 push 的详情页会跟着转屏。
       if (_portraitPinned) {
@@ -159,6 +200,7 @@ extension _VideoPlayerChromeSystemUi on _VideoPlayerChromeState {
       }
       return;
     }
+    _onDramaOrientationChanged();
     if (_portraitPinSuspended) {
       _portraitPinSuspended = false;
       _portraitPinned = true;

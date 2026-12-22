@@ -19,6 +19,7 @@ import 'package:fqapp/services/app_theme.dart';
 import 'package:fqapp/services/digg_store.dart';
 import 'package:fqapp/services/drama_channel_preferences.dart';
 import 'package:fqapp/services/drama_mute_preferences.dart';
+import 'package:fqapp/services/drama_orientation.dart';
 import 'package:fqapp/services/player_panel_preferences.dart';
 import 'package:fqapp/services/player_preferences.dart';
 import 'package:fqapp/services/shelf_store.dart';
@@ -770,6 +771,52 @@ void main() {
       isTrue,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('推荐流长按选择自动翻转，离开短剧释放，返回恢复并可重载', (tester) async {
+    const channel = MethodChannel('fqapp/reader');
+    final modes = <int?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setReaderOrientation') {
+        modes.add((call.arguments as Map)['orientation'] as int?);
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      DramaOrientation.current.value = DramaOrientation.system;
+    });
+    final session = _Session(hasFirstFrame: true);
+    await _mount(tester, session);
+    await tester.longPress(find.byKey(const Key('drama_card_gestures')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await _flush(tester);
+    final entry = find.byKey(const ValueKey('player-more-orientation'));
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.text('固定倒置'), findsOneWidget);
+    expect(find.text('固定正向'), findsOneWidget);
+    await tester.tap(find.text('自动翻转'));
+    await tester.pumpAndSettle();
+    expect(modes, [6]);
+    expect(find.text('自动翻转'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    shellVisibleTab.value = 0;
+    await _flush(tester);
+    expect(modes, [6, null]);
+    DramaOrientation.current.value = DramaOrientation.system;
+    DramaOrientation.load(await SharedPreferences.getInstance());
+    expect(DramaOrientation.current.value, DramaOrientation.auto);
+    shellVisibleTab.value = 1;
+    await _flush(tester);
+    expect(modes, [6, null, 6]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(modes, [6, null, 6, null]);
   });
 
   testWidgets('中带长按打开更多面板，选倍速生效并持久化，不挂快进提示', (tester) async {
