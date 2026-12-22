@@ -1,6 +1,7 @@
 import 'platform_channel.dart';
 import 'platform_capabilities.dart';
 import 'desktop_platform.dart';
+import 'desktop_listening_volume.dart';
 import 'linux_platform.dart';
 
 import 'dart:async';
@@ -516,6 +517,57 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   bool get sleepAtChapterEnd => _sleepChoice.endOfChapter;
   bool get isHttpTts => httpRule != null;
   NativePlayer? get httpPlayer => _httpPlayer;
+
+  int _volumeRevision = 0;
+
+  Future<void> applyListeningVolume() async {
+    if (!isMediaDesktop || closed) return;
+    if (isHttpTts) {
+      final player = _httpPlayer;
+      await DesktopListeningVolume.apply(player);
+      if (isLinuxDesktop && player != null && identical(player, _httpPlayer)) {
+        _publish();
+      }
+      return;
+    }
+    if (!_ready) return;
+    final revision = ++_volumeRevision;
+    // AVSpeechUtterance snapshots volume at creation. Coalesce slider motion,
+    // but stop a loud utterance immediately when the user mutes.
+    if (isMacOSDesktop &&
+        _queued.isNotEmpty &&
+        DesktopListeningVolume.level.value > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      if (closed || !_ready || revision != _volumeRevision) return;
+    }
+    final restart =
+        isMacOSDesktop &&
+        !loading &&
+        _current(_generation) &&
+        _queued.isNotEmpty;
+    final token = restart ? ++_generation : _generation;
+    if (restart) {
+      _resetQueue(_offset);
+    }
+    try {
+      await _engineCall<void>(() async {
+        if (closed || !_ready) return;
+        if (restart && _current(token)) await SystemTts.stop();
+        if (!closed && _ready) {
+          await SystemTts.setVolume(DesktopListeningVolume.level.value);
+        }
+      });
+      if (restart && _current(token)) {
+        _schedulePump(token);
+        await _pumps;
+      } else if (isLinuxDesktop && revision == _volumeRevision) {
+        _publish();
+      }
+    } catch (error) {
+      if (restart && _current(token)) await _fail(error);
+    }
+  }
+
   Duration? get sleepRemaining {
     final deadline = _sleepDeadline;
     if (deadline == null) return null;
@@ -786,6 +838,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           if (player == null) throw StateError('HTTP 朗读播放器尚未就绪');
           if (property == 'Volume') {
             await player.setVolume(value);
+            if (isMediaDesktop && !closed && identical(player, _httpPlayer)) {
+              DesktopListeningVolume.select(value);
+            }
             return value;
           }
           await player.setRate(value);
@@ -797,8 +852,13 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         );
         if (closed) throw StateError('Closed TTS');
         final settings = await SystemTts._call<Map>('getPlaybackSettings');
-        return (settings![property == 'Volume' ? 'volume' : 'rate'] as num)
-            .toDouble();
+        final actual =
+            (settings![property == 'Volume' ? 'volume' : 'rate'] as num)
+                .toDouble();
+        if (isMediaDesktop && property == 'Volume' && !closed) {
+          DesktopListeningVolume.select(actual);
+        }
+        return actual;
       },
       onAction: (action) {
         if (closed) return;
@@ -991,6 +1051,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         if (!_current(token)) return;
       }
       _ready = true;
+      if (isMediaDesktop && !isHttpTts && DesktopListeningVolume.hasSelection) {
+        await applyListeningVolume();
+        if (!_current(token)) return;
+      }
     }
     loading = false;
     _resetQueue(_offset);
@@ -1029,13 +1093,16 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     // Re-checked per sentence: a pause inside the loop must not enqueue more.
-    while (_current(token) && _queued.length < 2) {
+    // The macOS flutter_tts bridge has one callback ID and no per-sentence
+    // start events. Keep its ID bound to the utterance actually playing.
+    final queueDepth = isMacOSDesktop ? 1 : 2;
+    while (_current(token) && _queued.length < queueDepth) {
       final range = nextSentenceRange(_text, _cursor, maxLength: _maxLength);
       if (range == null) return;
       _cursor = range.end;
       final id = '${identityHashCode(this)}-${++_serial}';
       _queued[id] = range;
-      final flush = _flushing;
+      final flush = _flushing || isMacOSDesktop;
       if (flush) {
         _flushing = false;
         // The first utterance of a position is the one that will speak, so it
@@ -1117,6 +1184,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       }
       await player.setRate(_rate);
       if (!_current(token) || request.isCancelled) return;
+      if (isMediaDesktop) {
+        await DesktopListeningVolume.apply(player);
+        if (!_current(token) || request.isCancelled) return;
+      }
       await player.play();
       if (!_current(token) || request.isCancelled) return;
       loading = false;
@@ -1713,7 +1784,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         await NativePlayer.startListenForeground(
           owner: _mediaOwner,
-          linuxTts: true,
+          linuxTts: !isHttpTts,
+          linuxPlayerId: _httpPlayer?.playerId,
+          linuxVolumeFallback: DesktopListeningVolume.level.value,
           minimumRate: 0.25,
           maximumRate: 4,
           title: book.title,

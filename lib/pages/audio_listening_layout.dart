@@ -20,6 +20,7 @@ extension _AudioListeningLayout on _AudioPageState {
             AudioTopBar(
               onCollapse: () => Navigator.maybePop(context),
               onMore: _showMore,
+              trailing: isMediaDesktop ? _listeningVolume(theme.ink) : null,
               theme: theme,
             ),
             Expanded(

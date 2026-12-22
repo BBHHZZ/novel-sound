@@ -881,6 +881,8 @@ class NativePlayer {
     String? owner,
     bool seeked = false,
     int? linuxPlayerId,
+    // Keep MPRIS at the session level between players (e.g. HTTP sentences).
+    double linuxVolumeFallback = 1,
     bool linuxTts = false,
     double minimumRate = 0.5,
     double maximumRate = 3,
@@ -921,7 +923,7 @@ class NativePlayer {
         if (isLinuxDesktop) ...{
           'transportV2': true,
           'seeked': seeked,
-          'volume': settings?['volume'] ?? 1.0,
+          'volume': settings?['volume'] ?? linuxVolumeFallback,
           'minimumRate': minimumRate,
           'maximumRate': maximumRate,
         },

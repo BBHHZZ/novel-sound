@@ -1,3 +1,4 @@
+import 'package:fqapp/services/desktop_listening_volume.dart';
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:fqapp/services/desktop_platform.dart';
@@ -31,11 +32,103 @@ final _source = EpisodeSource('u720', 'kMain', [
   EpisodeVariant(name: '720P', url: 'u720', keyHex: 'k720', height: 720),
 ]);
 
+class _SlowVolume extends FakeNativePlayer {
+  final gate = Completer<void>();
+  @override
+  Future<void> setVolume(double value) async {
+    if (value > 0) await gate.future;
+    await super.setVolume(value);
+  }
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({'player_playback_rate': 1.0});
     AudioPreferences.instance.resetForTest();
   });
+
+  testWidgets(
+    'mute during a pending episode volume write takes effect before play',
+    (tester) async {
+      DesktopListeningVolume.resetForTest();
+      addTearDown(DesktopListeningVolume.resetForTest);
+      DesktopListeningVolume.select(.80);
+      final created = <FakeNativePlayer>[];
+      final pending = _SlowVolume();
+      int num = 0;
+      await _pump(
+        tester,
+        created: created,
+        createPlayer: () => num++ == 0 ? FakeNativePlayer() : pending,
+      );
+      expect(created.first.calls, containsAllInOrder(['volume:0.8', 'play']));
+      created.first.completedEvents.add(true);
+      await tester.pumpAndSettle();
+      expect(created.last, same(pending));
+      expect(pending.calls, isNot(contains('play')));
+      await tester.tap(find.byKey(const ValueKey('desktop-volume-button')));
+      await tester.pumpAndSettle();
+      expect(DesktopListeningVolume.level.value, 0);
+      pending.gate.complete();
+      await tester.pumpAndSettle();
+      expect(pending.calls, containsAllInOrder(['volume:0.0', 'play']));
+      expect(pending.volume, 0);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'desktop listen mode restores the listening level before each episode',
+    (tester) async {
+      DesktopListeningVolume.resetForTest();
+      addTearDown(DesktopListeningVolume.resetForTest);
+      DesktopListeningVolume.select(.32);
+      final created = <FakeNativePlayer>[];
+      await _pump(tester, created: created);
+      expect(created.first.calls, containsAllInOrder(['volume:0.32', 'play']));
+      await tester.tap(find.byKey(const ValueKey('desktop-volume-button')));
+      await tester.pumpAndSettle();
+      expect(created.first.volume, 0);
+      created.first.completedEvents.add(true);
+      await tester.pumpAndSettle();
+      expect(created.last.calls, containsAllInOrder(['volume:0.0', 'play']));
+      await tester.tap(find.byKey(const ValueKey('desktop-volume-button')));
+      await tester.pumpAndSettle();
+      expect(created.last.volume, .32);
+      await tester.pump(const Duration(milliseconds: 450));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'Linux listen mode keeps the session volume without a native settings snapshot',
+    (tester) async {
+      DesktopListeningVolume.resetForTest();
+      addTearDown(DesktopListeningVolume.resetForTest);
+      final advertised = <double>[];
+      const channel = MethodChannel('fqapp/native_player');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'startListenForeground') {
+          advertised.add(call.arguments['volume'] as double);
+        }
+        return null;
+      });
+      final created = <FakeNativePlayer>[];
+      await _pump(tester, created: created);
+      expect(advertised.last, 1);
+      await tester.tap(find.byKey(const ValueKey('desktop-volume-button')));
+      await tester.pumpAndSettle();
+      expect(created.single.volume, 0);
+      expect(advertised.last, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      NativePlayer.clearRemoteCommandHandler();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 
   testWidgets(
     'Linux publishes actual playing state and suspend respects manual pause',

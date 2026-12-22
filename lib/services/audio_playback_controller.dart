@@ -335,6 +335,9 @@ class _AudioPlaybackController extends ChangeNotifier
           await player.setRate(value);
         }
         if (!_current(generation, player)) throw StateError('Stale player');
+        if (isMediaDesktop && property == 'Volume') {
+          DesktopListeningVolume.select(value);
+        }
         if (property == 'Rate') _update(() => _rate = value);
         return value;
       },
@@ -774,6 +777,7 @@ class _AudioPlaybackController extends ChangeNotifier
         owner: _mediaOwner,
         seeked: seeked,
         linuxPlayerId: player?.playerId,
+        linuxVolumeFallback: DesktopListeningVolume.level.value,
         title: _title,
         episode: _chapters[_index].title,
         chapterId: _chapters[_index].itemId,
@@ -1984,6 +1988,20 @@ class _AudioPlaybackController extends ChangeNotifier
     return true;
   }
 
+  // A voice change can play its candidate before it replaces the old player.
+  Future<void> _applyListeningVolume() async {
+    final player = _player;
+    final candidate = _stagedSelection?.player;
+    await Future.wait([
+      DesktopListeningVolume.apply(player),
+      if (candidate != null && candidate != _player)
+        DesktopListeningVolume.apply(candidate),
+    ]);
+    if (isLinuxDesktop && player != null && identical(player, _player)) {
+      _syncForeground();
+    }
+  }
+
   Future<void> _play(NativePlayer player, int generation) async {
     if (!_current(generation, player) || !_wantPlay) return;
     if (isMediaDesktop || isIOSPlatform) {
@@ -1995,6 +2013,10 @@ class _AudioPlaybackController extends ChangeNotifier
       return;
     }
     if (isAndroidPlatform) NativePlayer.claimRemoteOwner(_mediaOwner);
+    if (isMediaDesktop) {
+      await DesktopListeningVolume.apply(player);
+      if (!_current(generation, player) || !_wantPlay) return;
+    }
     await player.play();
     if (!_current(generation, player)) return;
     if (!player.playWhenReady) {

@@ -1,3 +1,4 @@
+import 'desktop_volume_control.dart';
 import '../services/desktop_platform.dart';
 import 'desktop_video_chrome.dart';
 
@@ -21,6 +22,7 @@ import '../services/playback_gesture_levels.dart';
 import '../services/player_layout_preferences.dart';
 import '../services/player_load_diagnostics.dart';
 import '../services/player_preferences.dart';
+import '../services/player_panel_preferences.dart';
 import '../services/player_style_config.dart';
 import '../services/player_system_ui.dart';
 import '../services/short_series_font_scale.dart';
@@ -489,6 +491,41 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   /// 双击按下的位置：官方双击的中带判定需要 y 坐标
   /// （`jq3/x$q.onDoubleTap` 的 44dp..屏高-240dp）。
   Offset? _doubleTapDownPosition;
+  bool _desktopVolumeOpen = false;
+  late final _desktopVolume = ValueNotifier<double>(
+    widget.defaultMute ? 0 : PlayerPanelPreferences.sessionVolumeLevel,
+  );
+
+  Future<void> _changeDesktopVolume(double value) async {
+    _desktopVolume.value = value;
+    try {
+      await (widget.onPlaybackVolumeChanged?.call(value) ??
+          widget.player?.setVolume(value));
+    } catch (_) {
+      // The episode may have changed during the platform call.
+    }
+  }
+
+  KeyEventResult _desktopVolumeKey(FocusNode node, KeyEvent event) {
+    if (!_ready ||
+        _locked ||
+        _routeCovered ||
+        _overlayOpen ||
+        _panelOpen ||
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<EditableText>() !=
+            null) {
+      return KeyEventResult.ignored;
+    }
+    return DesktopVolumeControl.handleArrow(event, (up) {
+      unawaited(
+        _changeDesktopVolume(
+          DesktopVolumeControl.step(_desktopVolume.value, up),
+        ),
+      );
+    });
+  }
+
   bool _visible = true;
   bool _seeking = false;
   bool _resumeAfterSeek = false;
@@ -815,6 +852,13 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   @override
   void didUpdateWidget(VideoPlayerChrome oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (isMediaDesktop &&
+        (oldWidget.player != widget.player ||
+            oldWidget.defaultMute != widget.defaultMute)) {
+      _desktopVolume.value = widget.defaultMute
+          ? 0
+          : PlayerPanelPreferences.sessionVolumeLevel;
+    }
     if (oldWidget.pictureInPictureMode != widget.pictureInPictureMode) {
       oldWidget.pictureInPictureMode?.removeListener(_pictureInPictureChanged);
       widget.pictureInPictureMode?.addListener(_pictureInPictureChanged);
@@ -934,6 +978,7 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     _gestureHudTimer?.cancel();
     _splitHintTimer?.cancel();
     _gestureHud.dispose();
+    if (isMediaDesktop) _desktopVolume.dispose();
     // 手势调过亮度才需要还原：没调过就别去动系统亮度。
     if (_brightnessOverridden) {
       unawaited(PlaybackGestureLevels.resetBrightness());
@@ -1130,7 +1175,21 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
       systemNavigationBarColor: Colors.black,
       systemNavigationBarIconBrightness: Brightness.light,
     ),
-    child: _buildChrome(context),
+    child: isMediaDesktop
+        ? Focus(
+            autofocus: true,
+            skipTraversal: true,
+            onKeyEvent: _desktopVolumeKey,
+            child: MouseRegion(
+              onHover: (_) {
+                if (_locked || _clearScreen || _desktopVolumeOpen) return;
+                if (!_visible) setState(() => _visible = true);
+                _scheduleHide();
+              },
+              child: _buildChrome(context),
+            ),
+          )
+        : _buildChrome(context),
   );
 
   Widget _buildChrome(BuildContext context) {

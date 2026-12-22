@@ -11,6 +11,7 @@ import 'package:fqapp/services/episode_source_cache.dart';
 import 'package:fqapp/services/inline_video_playback.dart';
 import 'package:fqapp/services/native_player.dart';
 import 'package:fqapp/services/quality_memory.dart';
+import 'package:fqapp/services/player_panel_preferences.dart';
 
 import 'support/controlled_player.dart';
 import 'support/fakes.dart';
@@ -34,6 +35,53 @@ void main() {
     QualityMemory.clearForTesting();
   });
   tearDown(QualityMemory.clearForTesting);
+
+  test(
+    'desktop inline volume and mute are applied before the next episode plays',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        PlayerPanelPreferences.setDefaultMute(false);
+        PlayerPanelPreferences.resetVolumeForTesting();
+      });
+      final players = <ControlledNativePlayer>[];
+      final session = InlineVideoPlayback(
+        directoryLoader: (id, tab) async => [
+          [
+            for (var i = 1; i <= 3; i++)
+              Chapter(itemId: '$id-$i', title: '第 $i 集', volumeName: ''),
+          ],
+        ],
+        sources: EpisodeSourceCache(
+          loader: (id, {required bool prefetch}) async =>
+              EpisodeSource('https://example.invalid/$id.mp4'),
+        ),
+        playerFactory: () {
+          final player = ControlledNativePlayer();
+          players.add(player);
+          return player;
+        },
+        historyStore: MemoryReaderStore(),
+      );
+      addTearDown(session.dispose);
+      await session.activate(_series('a'));
+      await session.setVolume(.42);
+      await session.activate(_series('a'), startEpisodeIndex: 1);
+      expect(players.last.calls, containsAllInOrder(['volume:0.42', 'play']));
+      await session.setVolume(0);
+      await session.activate(_series('a'), startEpisodeIndex: 2);
+      expect(players.last.calls, containsAllInOrder(['volume:0.0', 'play']));
+      await session.toggleMute();
+      expect(players.last.calls.last, 'volume:0.42');
+      await session.setVolume(.03);
+      await session.activate(_series('a'), startEpisodeIndex: 0);
+      expect(players.last.calls, containsAllInOrder(['volume:0.03', 'play']));
+      await session.toggleMute();
+      await session.toggleMute();
+      expect(players.last.calls.last, 'volume:0.03');
+    },
+  );
 
   test(
     'Windows mpv decoder failure swaps once before the first frame',

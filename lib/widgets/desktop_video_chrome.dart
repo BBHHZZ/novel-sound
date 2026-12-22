@@ -1,3 +1,4 @@
+import 'desktop_volume_control.dart';
 import '../services/player_panel_preferences.dart';
 import '../services/player_preferences.dart';
 import '../models/media_item.dart';
@@ -50,7 +51,8 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
   int _drawerTab = 0;
   bool _statisticsVisible = false;
   final Object _cleanScreenOwner = Object();
-  double _volume = 1;
+  final _volume = ValueNotifier<double>(1);
+  bool _volumeOpen = false;
   double _rate = 1;
   double? _scrub;
   Timer? _hide;
@@ -88,7 +90,9 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
         if (mounted) setState(() => _rate = value);
       }),
     );
-    _volume = c.defaultMute ? 0 : PlayerPanelPreferences.volumeLevel;
+    _volume.value = c.defaultMute
+        ? 0
+        : PlayerPanelPreferences.sessionVolumeLevel;
     DesktopPlatform.fullscreen.addListener(_fullscreenChanged);
     if (_windowsHongguo && DesktopPlatform.fullscreen.value) _scheduleHide();
     DesktopPlatform.miniWindowMode.addListener(_syncCleanScreenShell);
@@ -106,6 +110,13 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
   void didUpdateWidget(covariant DesktopVideoChrome oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.configuration.player != c.player) _bindPosition();
+    if ((oldWidget.configuration.defaultMute != c.defaultMute &&
+            c.defaultMute != (_volume.value == 0)) ||
+        oldWidget.configuration.player != c.player) {
+      _volume.value = c.defaultMute
+          ? 0
+          : PlayerPanelPreferences.sessionVolumeLevel;
+    }
     if (oldWidget.configuration.seriesId != c.seriesId) {
       _drawerTab = 0;
       _dockCollapsed = false;
@@ -206,6 +217,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     _positionSub?.cancel();
     _catalogController.dispose();
     _position.dispose();
+    _volume.dispose();
     if (DesktopPlatform.miniWindowMode.value == DesktopMiniWindowMode.player) {
       unawaited(DesktopPlatform.instance.exitMiniWindow());
     }
@@ -227,6 +239,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
 
   void _scheduleHide() {
     _hide?.cancel();
+    if (_volumeOpen) return;
     _hide = Timer(const Duration(seconds: 3), () {
       if (mounted && c.playing && _scrub == null) {
         if (_transportFocus.hasFocus) {
@@ -264,8 +277,30 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     }
   }
 
-  Future<void>? _applyVolume(double volume) =>
-      widget.onVolumeSelected?.call(volume) ?? c.player?.setVolume(volume);
+  Future<void> _changeVolume(double value) async {
+    _volume.value = value;
+    try {
+      await (widget.onVolumeSelected?.call(value) ??
+          c.player?.setVolume(value));
+    } catch (_) {
+      // The current player may already be retiring during an episode switch.
+    }
+  }
+
+  Widget _volumeButton(double size) => ValueListenableBuilder<double>(
+    valueListenable: _volume,
+    builder: (_, value, _) => DesktopVolumeControl(
+      size: size,
+      value: value,
+      unmute: PlayerPanelPreferences.takeUnmuteLevel,
+      onChanged: _changeVolume,
+      onOpenChanged: (open) {
+        if (!mounted) return;
+        _volumeOpen = open;
+        _show();
+      },
+    ),
+  );
 
   Future<void> _full() =>
       DesktopPlatform.instance.setFullscreen(!DesktopPlatform.fullscreen.value);
@@ -332,14 +367,14 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     } else if ((key == LogicalKeyboardKey.arrowUp ||
             key == LogicalKeyboardKey.arrowDown) &&
         noModifiers) {
-      setState(
-        () => _volume =
-            (_volume + (key == LogicalKeyboardKey.arrowUp ? .05 : -.05)).clamp(
-              0,
-              1,
-            ),
+      unawaited(
+        _changeVolume(
+          DesktopVolumeControl.step(
+            _volume.value,
+            key == LogicalKeyboardKey.arrowUp,
+          ),
+        ),
       );
-      unawaited(_applyVolume(_volume) ?? Future<void>.value());
     } else if (key == LogicalKeyboardKey.keyF && noModifiers) {
       unawaited(_full());
     } else if (key == LogicalKeyboardKey.keyC && noModifiers) {
@@ -849,31 +884,6 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                   ),
                                 ),
                               ),
-                            IconButton(
-                              tooltip: '静音',
-                              visualDensity: VisualDensity.compact,
-                              constraints: const BoxConstraints.tightFor(
-                                width: 34,
-                                height: 36,
-                              ),
-                              padding: EdgeInsets.zero,
-                              onPressed: () {
-                                setState(
-                                  () => _volume = _volume == 0
-                                      ? PlayerPanelPreferences.takeUnmuteLevel()
-                                      : 0,
-                                );
-                                unawaited(
-                                  _applyVolume(_volume) ?? Future<void>.value(),
-                                );
-                              },
-                              icon: Icon(
-                                _volume == 0
-                                    ? Icons.volume_off
-                                    : Icons.volume_up,
-                                size: 18,
-                              ),
-                            ),
                             _DesktopPlayerMenu(
                               label: '更多播放控制',
                               items: [
@@ -894,19 +904,6 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                         )
                                       : null,
                                   child: const Text('快进 10 秒'),
-                                ),
-                                SizedBox(
-                                  width: 180,
-                                  child: Slider(
-                                    value: _volume,
-                                    onChanged: (value) {
-                                      setState(() => _volume = value);
-                                      unawaited(
-                                        _applyVolume(value) ??
-                                            Future<void>.value(),
-                                      );
-                                    },
-                                  ),
                                 ),
                               ],
                               child: const Padding(
@@ -935,6 +932,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                         ),
                       ),
                     ),
+                    _volumeButton(34),
                     IconButton(
                       key: const ValueKey('desktop-player-clear-screen'),
                       tooltip: _clearScreen ? '退出清屏 (C / Esc)' : '清屏观看 (C)',
@@ -1396,25 +1394,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                       ),
                                     ] else
                                       const Spacer(),
-                                    _MiniIconButton(
-                                      tooltip: '静音',
-                                      icon: _volume == 0
-                                          ? Icons.volume_off
-                                          : Icons.volume_up,
-                                      iconSize: 16,
-                                      color: Colors.white,
-                                      onTap: () {
-                                        setState(
-                                          () => _volume = _volume == 0
-                                              ? PlayerPanelPreferences.takeUnmuteLevel()
-                                              : 0,
-                                        );
-                                        unawaited(
-                                          _applyVolume(_volume) ??
-                                              Future<void>.value(),
-                                        );
-                                      },
-                                    ),
+                                    _volumeButton(28),
                                     if (c.onToggleDanmaku != null &&
                                         constraints.maxWidth >= 245)
                                       _MiniIconButton(
@@ -1760,40 +1740,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                             child: Text('清晰度'),
                                           ),
                                         ),
-                                      IconButton(
-                                        tooltip: '静音',
-                                        onPressed: () {
-                                          // 解除静音回到记住的档位，不跳到系统满音量。
-                                          setState(
-                                            () => _volume = _volume == 0
-                                                ? PlayerPanelPreferences.takeUnmuteLevel()
-                                                : 0,
-                                          );
-                                          unawaited(
-                                            _applyVolume(_volume) ??
-                                                Future<void>.value(),
-                                          );
-                                        },
-                                        icon: Icon(
-                                          _volume == 0
-                                              ? Icons.volume_off
-                                              : Icons.volume_up,
-                                        ),
-                                      ),
-                                      if (constraints.maxWidth >= 900)
-                                        SizedBox(
-                                          width: 82,
-                                          child: Slider(
-                                            value: _volume,
-                                            onChanged: (v) {
-                                              setState(() => _volume = v);
-                                              unawaited(
-                                                _applyVolume(v) ??
-                                                    Future<void>.value(),
-                                              );
-                                            },
-                                          ),
-                                        ),
+                                      _volumeButton(40),
                                       IconButton(
                                         tooltip: '选集',
                                         onPressed: _showCatalog,

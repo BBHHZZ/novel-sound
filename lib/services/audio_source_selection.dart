@@ -731,6 +731,10 @@ extension _AudioSourceSelection on _AudioPlaybackController {
           }
         }),
       );
+      if (isMediaDesktop) {
+        await DesktopListeningVolume.apply(player);
+        if (!current()) throw StateError('声音切换已取消');
+      }
       if (_wantPlay) {
         await player.play();
         if (!_wantPlay) await player.pause();
