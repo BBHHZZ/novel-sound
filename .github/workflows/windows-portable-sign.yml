@@ -4,7 +4,7 @@ run-name: ${{ inputs.preview_normal_sha256 != '' && format('Preview pack v{0} ·
 # Isolated signing for the optional Windows portable ZIP (see
 # windows/portable/README.md). Ordinary build jobs never see the private
 # key: windows.yml only stages an unsigned portable app directory, and
-# this workflow's single job runs in the protected "windows-signing"
+# the signing job runs in the protected "windows-signing"
 # environment, builds the launcher/signer from the reviewed dispatched
 # ref (github.sha) with windows/portable/public-key.xml, and feeds the
 # private key to Signer.exe over stdin only.
@@ -23,11 +23,10 @@ run-name: ${{ inputs.preview_normal_sha256 != '' && format('Preview pack v{0} ·
 #
 # pack    - sign the staged portable app directory from a successful
 #           windows.yml push run, verify it against the target release's
-#           fqapp-windows-v<ver>.zip digest, delete any stale .zip.signed,
-#           upload fqapp-windows-portable-v<ver>.zip, and archive the
-#           packed ZIP as a 30-day artifact (for future preview approvals).
-#           First distribution is manual-install only; pack alone grants
-#           no auto-update.
+#           fqapp-windows-v<ver>.zip digest and archive the signed ZIP for
+#           30 days. Only a manual pack can replace a ZIP or delete a stale
+#           .zip.signed. Automated requests publish the reviewed archive
+#           separately without overwriting assets. Neither grants upgrades.
 # approve - after source -> target data compatibility is verified,
 #           sign the outer .zip.signed feed manifest for the tested
 #           source versions (v<ver> release tags or run:<pack_run_id>
@@ -92,6 +91,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     environment: windows-signing
+    outputs:
+      release_id: ${{ steps.pack.outputs.release_id }}
+      zip_sha256: ${{ steps.pack.outputs.zip_sha256 }}
+      windows_sha: ${{ steps.source.outputs.windows_sha }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -189,7 +192,7 @@ jobs:
           $publicKey = (Get-Content windows/portable/public-key.xml -Raw).Trim()
           ./windows/portable/build.ps1 -PublicKey $publicKey -OutDir "$env:RUNNER_TEMP\portable-tools"
 
-      - name: Pack and upload the portable ZIP (manual install only)
+      - name: Pack the portable ZIP (manual install only)
         id: pack
         if: inputs.mode == 'pack'
         shell: pwsh
@@ -255,7 +258,9 @@ jobs:
           if (-not (Test-Path $zip)) { throw "Signed portable ZIP missing: $zip" }
 
           if ($env:PREVIEW_NORMAL_SHA256) {
-            ./windows/portable/preview_pack.ps1 publish -ReleaseId $release.id -Zip $zip
+            # Bind the upload to these signed bytes and the page checked after review.
+            "release_id=$($release.id)" >> $env:GITHUB_OUTPUT
+            "zip_sha256=$((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           } else {
             # Only an explicit manual re-pack may replace assets or revoke approval.
             $staleManifest = "$assetName.signed"
@@ -391,3 +396,38 @@ jobs:
             "- Normal ZIP SHA-256: ``$releaseNormalHash``"
             ($output | ForEach-Object { "- $_" })
           ) >> $env:GITHUB_STEP_SUMMARY
+
+  publish-preview-pack:
+    needs: sign
+    if: inputs.mode == 'pack' && inputs.preview_normal_sha256 != ''
+    # Never block a regular release while a reviewer is deciding. Only
+    # serialize the final write with release.yml's preview recreation.
+    concurrency: release-assets-preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: windows/portable/preview_pack.ps1
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-portable-packed
+          path: packed
+      - name: Publish only the approved pack job's ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          VERSION: ${{ inputs.version }}
+          WINDOWS_RUN_ID: ${{ inputs.windows_run_id }}
+          WINDOWS_SHA: ${{ needs.sign.outputs.windows_sha }}
+          PREVIEW_NORMAL_SHA256: ${{ inputs.preview_normal_sha256 }}
+          RELEASE_ID: ${{ needs.sign.outputs.release_id }}
+          PACKED_SHA256: ${{ needs.sign.outputs.zip_sha256 }}
+        run: |
+          ./windows/portable/preview_pack.ps1 publish -ReleaseId $env:RELEASE_ID `
+            -Zip "packed/fqapp-windows-portable-v$env:VERSION.zip" -ZipSHA256 $env:PACKED_SHA256

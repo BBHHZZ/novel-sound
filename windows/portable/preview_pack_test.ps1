@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $scriptPath = Join-Path $PSScriptRoot 'preview_pack.ps1'
 $fixture = "$Work/release2/fqapp-windows-portable-v1.0.207.zip"
 $expected = Get-Digest "$Work/base2.zip"
+$packed = Get-Digest $fixture
 $mock = @{requests=@(); uploads=@()}
 $review = @{type='required_reviewers'; reviewers=@(@{type='User'})}
 $primary = @{name='fqapp-windows-v1.0.207.zip'; state='uploaded'; digest="sha256:$expected"}
@@ -30,8 +31,8 @@ function Invoke-RestMethod($Uri,$InFile,$Method,$Headers,$MaximumRedirection,$Co
     if ($Method -cne 'Post' -or $InFile -cne $fixture) { throw 'Unexpected portable upload' }
     @{state='uploaded';name=(Split-Path $InFile -Leaf);digest="sha256:$(Get-Digest $InFile)"}
 }
-function Test-Refusal($Reason, $Phase='request') {
-    try { & $scriptPath $Phase -ReleaseId 123 -Zip $fixture }
+function Test-Refusal($Reason, $Phase='request', $Hash=$packed) {
+    try { & $scriptPath $Phase -ReleaseId 123 -Zip $fixture -ZipSHA256 $Hash }
     catch {
         if ($_.Exception.Message -cnotmatch $Reason) { throw }
         Write-Host "PASS preview pack denied ($Phase): $Reason"
@@ -90,7 +91,9 @@ try {
     $page.assets[1].name = 'fqapp-windows-portable-v1.0.207.zip'
     Test-Refusal 'already has portable assets' publish
     $page.assets = @($primary)
-    & $scriptPath publish -ReleaseId 123 -Zip $fixture
+    Test-Refusal 'does not match the reviewed signing job' publish ('0'*64)
+    Test-Refusal 'does not match the reviewed signing job' publish ''
+    & $scriptPath publish -ReleaseId 123 -Zip $fixture -ZipSHA256 $packed
     if ($mock.uploads.Count -ne 1 -or $mock.uploads[0] -cne 'https://uploads.github.com/repos/ch6vip/novel-sound/releases/123/assets?name=fqapp-windows-portable-v1.0.207.zip') {
         throw 'Expected exactly one ZIP upload to the reviewed release'
     }

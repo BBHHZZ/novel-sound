@@ -477,6 +477,8 @@ jobs:
 
   release:
     needs: [runs, ios]
+    # Serialize preview recreation with the short post-review ZIP upload.
+    concurrency: release-assets-${{ inputs.tag || 'preview' }}
     outputs:
       new_windows_sha256: ${{ steps.preview.outputs.new_windows_sha256 }}
       base_version: ${{ steps.assemble.outputs.base_version }}

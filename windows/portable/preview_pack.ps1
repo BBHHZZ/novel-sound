@@ -1,9 +1,10 @@
 # The release job may request pack, never approve. Signing and publishing
-# stay in windows-portable-sign.yml behind the environment review.
+# require a successful environment review in windows-portable-sign.yml.
 param(
     [Parameter(Mandatory)][ValidateSet('request','check','publish')][string]$Phase,
     [long]$ReleaseId,
-    [string]$Zip
+    [string]$Zip,
+    [string]$ZipSHA256
 )
 $ErrorActionPreference = 'Stop'
 $repo = 'ch6vip/novel-sound'
@@ -67,6 +68,7 @@ if ($Phase -eq 'check') { return }
 
 if ([IO.Path]::GetFileName($Zip) -cne $portable) { throw 'Wrong portable ZIP' }
 $digest = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($digest -cne $ZipSHA256) { throw 'ZIP does not match the reviewed signing job' }
 $uri = "https://uploads.github.com/repos/$repo/releases/$ReleaseId/assets?name=$portable"
 $uploaded = Invoke-RestMethod -Method Post -Uri $uri -MaximumRedirection 0 -InFile $Zip `
     -ContentType 'application/octet-stream' -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
