@@ -11,7 +11,13 @@ import '../../services/reader_preferences.dart';
 import '../../services/renderer_capabilities.dart';
 import '../../services/reader_menu_settings.dart';
 import '../theme_backdrop.dart';
+import '../wenku/wenku_ui.dart' show PerformanceScope;
 import 'reader_theme.dart';
+
+final ImageFilter _readerClassicPanelBlurFilter = ImageFilter.blur(
+  sigmaX: 12,
+  sigmaY: 12,
+);
 
 class ReaderClassicToolbar extends StatelessWidget {
   const ReaderClassicToolbar({
@@ -343,10 +349,13 @@ class _ReaderClassicControlsState extends State<ReaderClassicControls> {
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(16),
                 ),
-                child: usesSoftwareGpuRendering
+                child:
+                    usesSoftwareGpuRendering ||
+                        !PerformanceScope.of(context).edgeBlur ||
+                        MediaQuery.highContrastOf(context)
                     ? panelBody
                     : BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                        filter: _readerClassicPanelBlurFilter,
                         child: panelBody,
                       ),
               );
