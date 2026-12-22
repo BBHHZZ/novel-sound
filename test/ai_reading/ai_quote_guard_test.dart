@@ -1,0 +1,200 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fqapp/services/ai_reading/ai_chapter_snapshot.dart';
+import 'package:fqapp/services/ai_reading/ai_models.dart';
+import 'package:fqapp/services/ai_reading/ai_protocol.dart';
+import 'package:fqapp/services/chapter_text_formatter.dart';
+
+AiChapterSnapshot _snapshot(List<String> paragraphs) =>
+    AiChapterSnapshotBuilder.fromContent(
+      ChapterContent(
+        blocks: [for (final text in paragraphs) ChapterParagraph(text)],
+      ),
+      '',
+    );
+
+String _edit(String original, String replacement, {String category = '标点'}) =>
+    '{"edits":[{"original":"$original","replacement":"$replacement",'
+    '"category":"$category","reason":"测试"}]}';
+
+void main() {
+  group('引号括号配对', () {
+    test('修改掉了右引号会被挡下', () {
+      final snapshot = _snapshot(['他说：“走吧。”']);
+      final result = const AiValidator().validateContent(
+        _edit('走吧。”', '走吧。'),
+        snapshot,
+      );
+      expect(result.valid, isFalse);
+      expect(result.errors.single.code, kAiQuoteUnbalancedCode);
+      expect(result.errors.single.editIndices, isNotEmpty);
+    });
+
+    test('多出来一个右引号会被挡下', () {
+      final snapshot = _snapshot(['他说：“走吧。”']);
+      final result = const AiValidator().validateContent(
+        _edit('。”', '。””'),
+        snapshot,
+      );
+      expect(result.valid, isFalse);
+      expect(result.errors.single.code, kAiQuoteUnbalancedCode);
+    });
+
+    test('原文本来就没配对、模型没动就放行', () {
+      final snapshot = _snapshot(['他说：“走吧。', '他快步走了。']);
+      final result = const AiValidator().validateContent(
+        _edit('他快步走了。', '他快步走远了。'),
+        snapshot,
+      );
+      expect(result.valid, isTrue);
+    });
+
+    test('跨段对话的引号能配上就放行', () {
+      final snapshot = _snapshot(['“走吧。', '明天见。”']);
+      final result = const AiValidator().validateContent(
+        _edit('明天见。”', '明天见。'),
+        snapshot,
+      );
+      expect(result.valid, isFalse);
+      expect(result.errors.single.code, kAiQuoteUnbalancedCode);
+    });
+
+    test('成对换成另一种引号放行', () {
+      final snapshot = _snapshot(['他说：“走吧。”']);
+      final result = const AiValidator().validateContent(
+        _edit('“走吧。”', '「走吧。」'),
+        snapshot,
+      );
+      expect(result.valid, isTrue);
+    });
+
+    test('括号被拆散会被挡下', () {
+      final snapshot = _snapshot(['他补充（这是注释）一句。']);
+      final result = const AiValidator().validateContent(
+        _edit('）', '））'),
+        snapshot,
+      );
+      expect(result.valid, isFalse);
+      expect(result.errors.single.code, kAiQuoteUnbalancedCode);
+    });
+
+    test('普通修改不受影响', () {
+      final snapshot = _snapshot(['他说：“走吧。”']);
+      final result = const AiValidator().validateContent(
+        _edit('走吧', '快走'),
+        snapshot,
+      );
+      expect(result.valid, isTrue);
+    });
+
+    test('整章变差但逐段都看不出变差时只指向改动配对字符的编辑', () {
+      final snapshot = _snapshot(['“走吧。', '明天见。”', '他推开门。']);
+      final validation = const AiValidator().validateContent(
+        '{"edits":['
+        '{"original":"他推开门","replacement":"他推开了门",'
+        '"category":"语病","reason":"测试"},'
+        '{"original":"明天见。”","replacement":"明天见。",'
+        '"category":"标点","reason":"测试"}'
+        ']}',
+        snapshot,
+      );
+      expect(validation.valid, isFalse);
+      final issue = validation.errors.firstWhere(
+        (e) => e.code == kAiQuoteUnbalancedCode,
+      );
+      expect(issue.detailKey, '全章的引号或括号没有配对');
+      expect(issue.editIndices, [1]);
+    });
+
+    test('一修一坏但缺口总数不变也会被挡下', () {
+      final snapshot = _snapshot(['“甲””乙']);
+      final validation = const AiValidator().validateContent(
+        _edit('”乙', '乙“'),
+        snapshot,
+      );
+      expect(validation.valid, isFalse);
+      final issue = validation.errors.firstWhere(
+        (e) => e.code == kAiQuoteUnbalancedCode,
+      );
+      expect(issue.editIndices, contains(0));
+      expect(issue.detailKey, contains('第1段'));
+    });
+
+    test('把缺口从上一段搬到下一段同样会被挡下', () {
+      final snapshot = _snapshot(['“甲””乙', '“丙丁”']);
+      final validation = const AiValidator().validateContent(
+        '{"edits":['
+        '{"original":"”乙","replacement":"乙",'
+        '"category":"标点","reason":"测试"},'
+        '{"original":"丙丁”","replacement":"丙丁",'
+        '"category":"标点","reason":"测试"}'
+        ']}',
+        snapshot,
+      );
+      expect(validation.valid, isFalse);
+      final issue = validation.errors.firstWhere(
+        (e) => e.code == kAiQuoteUnbalancedCode,
+      );
+      expect(issue.detailKey, contains('第2段'));
+      expect(issue.editIndices, contains(1));
+    });
+  });
+
+  group('修复轮文案', () {
+    test('配对被破坏要说明怎么改', () {
+      final message = aiBuildRepairMessage([
+        const AiValidationIssue(
+          code: kAiQuoteUnbalancedCode,
+          detailKey: '第1段的引号或括号没有配对',
+        ),
+      ]);
+      expect(message, contains(kAiQuoteUnbalancedCode));
+      expect(message, contains('没有配对'));
+      expect(message, contains('成对'));
+    });
+
+    test('展示层会丢掉造成配对问题的修改', () {
+      final snapshot = _snapshot(['他说：“走吧。”']);
+      final validation = const AiValidator().validateContent(
+        _edit('走吧。”', '走吧。'),
+        snapshot,
+      );
+      expect(validation.valid, isFalse);
+      final (edits, result) = aiRevalidateWithoutGuardedEdits(
+        const [
+          AiRawEdit(
+            original: '走吧。”',
+            replacement: '走吧。',
+            category: '标点',
+            reason: '测试',
+          ),
+        ],
+        validation,
+        snapshot,
+      );
+      expect(edits, isEmpty);
+      expect(result.valid, isTrue);
+    });
+  });
+
+  group('配对统计与编辑 json', () {
+    test('错误里带上出错的段落', () {
+      final snapshot = _snapshot(['他说：“走吧。”']);
+      final validation = const AiValidator().validateContent(
+        jsonEncode({
+          'edits': [
+            {
+              'original': '走吧。”',
+              'replacement': '走吧。',
+              'category': '标点',
+              'reason': '测试',
+            },
+          ],
+        }),
+        snapshot,
+      );
+      expect(validation.errors.single.detailKey, contains('第1段'));
+    });
+  });
+}

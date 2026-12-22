@@ -22,6 +22,18 @@ import 'reader_rule_rendering.dart';
 part 'reader_structured_blocks.dart';
 part 'reader_title_layout.dart';
 
+/// 与 AI 校对快照段落一一对应的正文块。
+///
+/// 快照只收录 [ChapterParagraph]，标题、图片、代码块和表格都不参与
+/// paragraphIndex；跳转定位必须使用同一口径，否则含结构化块的章节会错位。
+List<ReaderContentBlock> readerSnapshotBlocks(ReaderChapterLayout layout) => [
+  for (final block in layout.blocks)
+    if (!block.isTitle &&
+        block.isProse &&
+        block.index != layout.snapshotTitleBlockIndex)
+      block,
+];
+
 String? readerVerticalUnsupportedReason(ChapterContent content) {
   if (content.blocks.any((block) => block is! ChapterParagraph)) {
     return '本章含图片、表格或代码块，已回退横排';
@@ -598,9 +610,26 @@ class ReaderChapterLayoutBuilder {
     this.bubbleBuilder,
   }) {
     final source = replacement?.source ?? content;
-    final body = spec.preferences.style.flag('_removeSameTitle', true)
-        ? source.withoutLeadingTitle(title)
-        : source;
+    final removeSameTitle = spec.preferences.style.flag(
+      '_removeSameTitle',
+      true,
+    );
+    final body = removeSameTitle ? source.withoutLeadingTitle(title) : source;
+    // AI 快照始终剔除开头的同标题正文段；关闭「移除重复标题」时该段仍
+    // 显示在布局里，但跳转映射必须依旧跳过它，否则段落下标会错位一段。
+    if (!removeSameTitle) {
+      final titleKey = title.replaceAll(RegExp(r'\s+'), '');
+      if (titleKey.isNotEmpty) {
+        for (var i = 0; i < source.blocks.length; i++) {
+          final block = source.blocks[i];
+          if (block is! ChapterParagraph || block.isImageCaption) continue;
+          if (block.text.replaceAll(RegExp(r'\s+'), '') == titleKey) {
+            _snapshotTitleElementIndex = i + 1;
+          }
+          break;
+        }
+      }
+    }
     _sourceIndices = {
       for (var i = 0; i < source.blocks.length; i++) source.blocks[i]: i,
     };
@@ -676,6 +705,8 @@ class ReaderChapterLayoutBuilder {
   late final List<ChapterBlock> _elements;
   late final List<ChapterBlock> _display;
   late final Map<int, ({String text, int start})> _ruleContexts;
+  int? _snapshotTitleElementIndex;
+  int? _snapshotTitleBlockIndex;
 
   final List<ReaderContentBlock> _blocks = <ReaderContentBlock>[];
   int _elementIndex = 0;
@@ -762,6 +793,9 @@ class ReaderChapterLayoutBuilder {
           ? null
           : bubbleBuilder!(paraIndex!, bubbleCount, bubbleVariant);
       final blockIndex = _blocks.length;
+      if (elementIndex == _snapshotTitleElementIndex) {
+        _snapshotTitleBlockIndex = blockIndex;
+      }
       // The title is block 0 and is not an editable paragraph, so the ordinal
       // used for identity starts at the first body paragraph. The title itself
       // must not take a textId: its ordinal fallback would be -(-1 + 1) = 0,
@@ -870,6 +904,7 @@ class ReaderChapterLayoutBuilder {
       _legacyText.length,
       List.unmodifiable(_sourceBlocks),
       math.max(0, _sourceOffset - 1),
+      _snapshotTitleBlockIndex,
     );
     return true;
   }
@@ -884,6 +919,9 @@ class ReaderChapterLayout {
   final int legacyTextLength;
   final List<_SourceBlock> _sourceBlocks;
   final int sourceTextLength;
+
+  /// 布局中保留显示、但 AI 快照已将其作为标题剔除的正文块下标。
+  final int? snapshotTitleBlockIndex;
 
   /// The existing source axis includes the synthetic title and media markers.
   /// EPUB must use these coordinates rather than legacy/AI/TTS text offsets.
@@ -928,6 +966,7 @@ class ReaderChapterLayout {
     this.legacyTextLength,
     this._sourceBlocks,
     this.sourceTextLength,
+    this.snapshotTitleBlockIndex,
   );
 
   factory ReaderChapterLayout({
@@ -1066,6 +1105,31 @@ class ReaderChapterLayout {
         .clamp(0, textLength);
   }
 
+  /// 把 AI 快照段落下标与段内原文偏移换算成最终显示偏移。
+  ///
+  /// 本章被 AI 修改或自定义规则改写后，显示文本与原文长度可能不同；
+  /// 直接用原文偏移会在查找面板里错位或零命中。返回 null 表示该段不在
+  /// 当前布局中，由调用方退回按块起点定位。
+  int? displayOffsetForSnapshotParagraph(
+    int paragraph,
+    int offset,
+    List<int> paragraphBlockIndices, {
+    TextBoundaryBias bias = TextBoundaryBias.start,
+  }) {
+    if (paragraph < 0 || paragraph >= paragraphBlockIndices.length) {
+      return null;
+    }
+    final sourceIndex = paragraphBlockIndices[paragraph];
+    for (final source in _sourceBlocks) {
+      if (source.sourceIndex != sourceIndex) continue;
+      final local = offset.clamp(0, source.text.length);
+      return (source.displayStart +
+              (source.map?.toDisplay(local, bias: bias) ?? local))
+          .clamp(0, textLength);
+    }
+    return null;
+  }
+
   String sourceTextInRange(int start, int end) {
     final out = StringBuffer();
     for (final block in _sourceBlocks) {
@@ -1115,6 +1179,7 @@ class ReaderChapterLayout {
       legacyTextLength,
       _sourceBlocks,
       sourceTextLength,
+      snapshotTitleBlockIndex,
     );
   }
 
