@@ -272,8 +272,20 @@ Future<void> _loadLocalData() async {
   // optional() 吞错留日志，结果晚到会经 softwareGpuRenderingNotifier 触发
   // FqApp 重建。
   unawaited(optional(probeRendererCapabilities));
+  unawaited(
+    optional(() async {
+      await probeMemoryClass();
+      if (!lowRamDevice.value) return;
+      // The PDF reader also owns native page images outside this shared cache.
+      final cache = PaintingBinding.instance.imageCache;
+      const lowRamBudget = 64 * 1024 * 1024;
+      if (cache.maximumSizeBytes > lowRamBudget) {
+        cache.maximumSizeBytes = lowRamBudget;
+      }
+    }),
+  );
 
-  // 以下四项与必需项并行发起，但不参与启动闸门等待，避免开箱与解码 I/O
+  // 以下可选项与必需项并行发起，但不参与启动闸门等待，避免开箱与解码 I/O
   // 拖住 RootShell 挂载：
   // - HomeFeedCache / RankCache：未就绪时页面按「无缓存」降级；首页与榜单
   //   首次读取缓存前会 await 在途的 warmUp（见 pendingWarmUp），冷启动仍能
@@ -304,6 +316,9 @@ Future<void> _loadLocalData() async {
       optional(HiveDramaDownloadStore.instance.warmUp),
       // 听书音频离线记录箱：与短剧箱分开，同样只在就绪时才查离线命中。
       optional(HiveAudioDownloadStore.instance.warmUp),
+      // The reader uses local defaults until the controller signals readiness.
+      // Recovery and retention cleanup must not delay the shell's first frame.
+      optional(AiReadingController.instance.init),
     ]),
   );
 
@@ -344,8 +359,7 @@ Future<void> _loadLocalData() async {
     // 分类），必须等 init 完成再挂载 RootShell，避免首帧按空列表误判。
     optional(PluginManager.instance.init),
     optional(LegadoSourceStore.instance.init),
-    // AI 设置/缓存/反馈箱：失败只让 AI 功能退化，不能拖住阅读。
-    optional(AiReadingController.instance.init),
+
     // 主题样式与 SharedPreferences 一并并行：两者都是启动链上的必要项，
     // 不该排在并行段之后串行等。prefs 读失败即启动失败(失败页 + 重试);
     // 样式 store 是可选外观偏好,内部吞错,读失败只回落默认外观(#421)。
@@ -419,6 +433,11 @@ Future<void> _loadLocalData() async {
     einkModeNotifier.value = sp.getBool(einkModeKey) ?? false;
     // OLED 纯黑与墨水屏互斥；两个旧值同时为 true 时墨水屏优先。
     oledModeNotifier.value = sp.getBool(oledModeKey) ?? false;
+    final savedEffects = sp.get(effectsModeKey);
+    effectsMode.value = EffectsMode.values.firstWhere(
+      (mode) => mode.name == savedEffects,
+      orElse: () => EffectsMode.auto,
+    );
     themeTransitionEnabledNotifier.value =
         sp.get(themeTransitionEnabledKey) is bool
         ? sp.getBool(themeTransitionEnabledKey)!
@@ -537,15 +556,17 @@ class _FqAppState extends State<FqApp> {
                     _styleStore,
                     themeTransitionEnabledNotifier,
                     softwareGpuRenderingNotifier,
+                    effectsMode,
+                    lowRamDevice,
                     AppLocaleService.instance.preference,
                     AppLocaleService.instance.dictionaryRevision,
                   ]),
                   builder: (context, _) {
-                    final softwareGpu = usesSoftwareGpuRendering;
+                    final lite = useLightEffects;
                     // E-ink also suppresses the transition when leaving it.
                     final suppressThemeTween =
                         eink ||
-                        softwareGpu ||
+                        lite ||
                         _lastMaterialEink ||
                         themeTransitionEnabledNotifier.value;
                     _lastMaterialEink = eink;
@@ -581,8 +602,7 @@ class _FqAppState extends State<FqApp> {
                           child: LiquidThemeReveal(
                             brightness: Theme.of(context).brightness,
                             enabled:
-                                themeTransitionEnabledNotifier.value &&
-                                !softwareGpu,
+                                themeTransitionEnabledNotifier.value && !lite,
                             eink: eink,
                             child: AppUiScope(
                               store: _styleStore,
@@ -616,20 +636,16 @@ class _FqAppState extends State<FqApp> {
                             ),
                           ),
                         );
-                        if (softwareGpu) {
-                          app = MediaQuery(
-                            data: MediaQuery.of(
-                              context,
-                            ).copyWith(disableAnimations: true),
-                            child: PerformanceScope(
-                              preferences: const PerformancePreferences(
-                                enabled: true,
-                              ),
-                              explicitReduceMotion: true,
-                              child: app,
-                            ),
-                          );
-                        }
+                        app = EffectMediaQuery(
+                          disableAnimations:
+                              lite || MediaQuery.disableAnimationsOf(context),
+                          child: PerformanceScope(
+                            preferences: PerformancePreferences(enabled: lite),
+                            explicitReduceMotion:
+                                lite || MediaQuery.disableAnimationsOf(context),
+                            child: app,
+                          ),
+                        );
                         return AppLockGate(child: app);
                       },
                       onGenerateTitle: (context) =>

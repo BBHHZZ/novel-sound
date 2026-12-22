@@ -182,6 +182,7 @@ class VideoPlayerChrome extends StatefulWidget {
 
   /// 弹幕（官方 \`DanmakuRequestHelper\`）：时间轴条目 + 开关状态。
   final List<PlayletComment> danmaku;
+  final Listenable? danmakuChanges;
   final bool danmakuEnabled;
   final VoidCallback? onToggleDanmaku;
 
@@ -289,6 +290,7 @@ class VideoPlayerChrome extends StatefulWidget {
     this.defaultMute = true,
     this.onDefaultMuteChanged,
     this.danmaku = const [],
+    this.danmakuChanges,
     this.danmakuEnabled = true,
     this.onToggleDanmaku,
     this.danmakuSettings = const DanmakuSettings(),
@@ -395,6 +397,7 @@ class VideoPlayerChrome extends StatefulWidget {
     defaultMute: panel.defaultMute,
     onDefaultMuteChanged: panel.onDefaultMuteChanged,
     danmaku: danmaku.entries,
+    danmakuChanges: danmaku.changes,
     danmakuEnabled: danmaku.enabled,
     onToggleDanmaku: danmaku.onToggle,
     danmakuSettings: danmaku.settings,
@@ -654,8 +657,11 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
       : MediaQuery.sizeOf(context).width;
 
   /// 遮罩/淡入强度：面板相对静止档的展开比例（0 关 → 1 全开）。
-  double get _panelStrength =>
-      (_panelFraction / math.max(_panelRestFraction, .01)).clamp(0.0, 1.0);
+  late final _panelOpacity = Animation<double>.fromValueListenable(
+    _panelExtent,
+    transformer: (extent) =>
+        (extent / math.max(_panelRestFraction, .01)).clamp(0.0, 1.0),
+  );
   double get _progressValue {
     final durationMs = math.max(0, widget.duration.inMilliseconds);
     return _seekValue.value ??
@@ -1494,7 +1500,7 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
               widget.danmakuEnabled &&
               !_locked &&
               !_clearScreen &&
-              widget.danmaku.isNotEmpty)
+              (widget.danmakuChanges != null || widget.danmaku.isNotEmpty))
             Positioned(
               // 竖屏顶栏（返回键 / 集数那一行）压在画面上：整层从它下沿
               // 开始，第一轨才不会盖住返回键（SafeArea 会再叠状态栏）。
@@ -1518,26 +1524,31 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
                     data: MediaQuery.of(
                       context,
                     ).copyWith(textScaler: outerScaler),
-                    child: PlayletDanmakuLayer(
-                      key: const ValueKey('player-danmaku-layer'),
-                      entries: widget.danmaku,
-                      position: _position,
-                      rate: _boosting ? 2 : _rate,
-                      // 官方横屏飞行 12000ms、竖屏 10000ms。分屏视频盒即使宽
-                      // 扁（竖屏片源按 4:3 切盒）也不是横屏播放：判据必须是
-                      // 设备朝向，否则竖屏分屏会误用横屏飞行时长与轨道密度。
-                      landscape:
-                          landscape ||
-                          MediaQuery.orientationOf(context) ==
-                              Orientation.landscape,
-                      settings: widget.danmakuSettings,
-                      playing:
-                          _ready &&
-                          widget.playing &&
-                          !(widget.player?.buffering ?? false) &&
-                          _appActive &&
-                          !_seeking &&
-                          !_dragSeekActive,
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([widget.danmakuChanges]),
+                      builder: (context, _) => widget.danmaku.isEmpty
+                          ? const SizedBox.shrink()
+                          : PlayletDanmakuLayer(
+                              key: const ValueKey('player-danmaku-layer'),
+                              entries: widget.danmaku,
+                              position: _position,
+                              rate: _boosting ? 2 : _rate,
+                              // 官方横屏飞行 12000ms、竖屏 10000ms。分屏视频盒即使宽
+                              // 扁（竖屏片源按 4:3 切盒）也不是横屏播放：判据必须是
+                              // 设备朝向，否则竖屏分屏会误用横屏飞行时长与轨道密度。
+                              landscape:
+                                  landscape ||
+                                  MediaQuery.orientationOf(context) ==
+                                      Orientation.landscape,
+                              settings: widget.danmakuSettings,
+                              playing:
+                                  _ready &&
+                                  widget.playing &&
+                                  !(widget.player?.buffering ?? false) &&
+                                  _appActive &&
+                                  !_seeking &&
+                                  !_dragSeekActive,
+                            ),
                     ),
                   ),
                 ),
@@ -1797,7 +1808,7 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
               child: ListenableBuilder(
                 listenable: _panel,
                 builder: (context, _) {
-                  final strength = _panelStrength;
+                  final strength = _panelOpacity.value;
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => unawaited(_animatePanel(0)),
@@ -1820,8 +1831,8 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
               // 透明度跟随进度；child 提升避免每个 extent tick 重建面板子树（0-rebuild 断言）。
               child: NotificationListener<ScrollNotification>(
                 onNotification: _onPanelScroll,
-                child: ListenableBuilder(
-                  listenable: _panel,
+                child: FadeTransition(
+                  opacity: _panelOpacity,
                   child: DraggableScrollableSheet(
                     controller: _panel,
                     initialChildSize: 0,
@@ -1863,8 +1874,6 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
                       onDragCancel: () => _endPanelDrag(DragEndDetails()),
                     ),
                   ),
-                  builder: (context, child) =>
-                      Opacity(opacity: _panelStrength, child: child),
                 ),
               ),
             ),

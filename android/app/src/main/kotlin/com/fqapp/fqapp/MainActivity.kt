@@ -272,6 +272,8 @@ class MainActivity : FlutterActivity() {
             ).also { channel ->
                 channel.setMethodCallHandler { call, result ->
                     when (call.method) {
+                        "isLowRamDevice" ->
+                            result.success((getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true)
                         "hasHardwareGles2" ->
                             result.success(RendererCompatibility.hasHardwareGles2(this))
 

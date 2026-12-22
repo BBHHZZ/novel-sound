@@ -393,9 +393,10 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
                         id,
                         toneId: entry.toneId!,
                       );
-                      if (chapter == null ||
-                          File(chapter.filePath).statSync().size !=
-                              chapter.bytes) {
+                      if (chapter == null) throw StateError('该章节未缓存');
+                      final stat = await File(chapter.filePath).stat();
+                      if (stat.type != FileSystemEntityType.file ||
+                          stat.size != chapter.bytes) {
                         throw StateError('该章节未缓存');
                       }
                       return chapter.toSource();

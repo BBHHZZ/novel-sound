@@ -521,7 +521,7 @@ void main() {
         () => page.sourceLoader!('cached-audio', toneId: 'other-tone'),
       );
       expect(source!.toneId, 'tone-a');
-      expect(source.url, 'file://${file.path}');
+      expect(Uri.parse(source.url), file.uri);
       await tester.runAsync(() async {
         await file.writeAsBytes([1]);
         await expectLater(page.sourceLoader!('cached-audio'), throwsStateError);

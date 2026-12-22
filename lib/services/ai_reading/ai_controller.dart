@@ -138,7 +138,9 @@ class AiReadingController extends ChangeNotifier {
     _settings.addListener(_onSettingsChanged);
     AiFeedbackService.instance.removeListener(_onSettingsChanged);
     AiFeedbackService.instance.addListener(_onSettingsChanged);
-    notifyListeners();
+    // Views composed before startup completed may still use default settings
+    // or have missed an existing formal result. Refresh them once.
+    _onSettingsChanged();
   }
 
   void _onSettingsChanged() {
@@ -192,26 +194,36 @@ class AiReadingController extends ChangeNotifier {
       content,
       chapterTitle,
     );
-    final effective = _settings.resolve(bookId);
-    final config = AiCompositionConfig(
-      aiRequestEnabled: effective.enabled,
-      displayMode: effective.displayMode,
-      temporaryOriginal: temporaryOriginal,
-      previewSourceStart: previewSourceStart,
-      previewSourceEnd: previewSourceEnd,
-    );
-    final composition = await _composition.compose(
-      bookId: bookId,
-      chapterId: chapterId,
-      chapterTitle: chapterTitle,
-      content: content,
-      snapshot: snapshot,
-      customSnapshot: customSnapshot,
-      config: config,
-      replacementEngine: replacementEngine,
-      replacementContext: replacementContext,
-      replacementTarget: replacementTarget,
-    );
+    // A reader still loading this chapter ignores change notifications.
+    // If init finished during composition, retry once before publishing a
+    // stale display revision. Never wait for storage on the cold path.
+    AiEffectiveSettings effective;
+    AiCompositionConfig config;
+    AiCompositionResult composition;
+    bool startedReady;
+    do {
+      startedReady = _initialized;
+      effective = _settings.resolve(bookId);
+      config = AiCompositionConfig(
+        aiRequestEnabled: effective.enabled,
+        displayMode: effective.displayMode,
+        temporaryOriginal: temporaryOriginal,
+        previewSourceStart: previewSourceStart,
+        previewSourceEnd: previewSourceEnd,
+      );
+      composition = await _composition.compose(
+        bookId: bookId,
+        chapterId: chapterId,
+        chapterTitle: chapterTitle,
+        content: content,
+        snapshot: snapshot,
+        customSnapshot: customSnapshot,
+        config: config,
+        replacementEngine: replacementEngine,
+        replacementContext: replacementContext,
+        replacementTarget: replacementTarget,
+      );
+    } while (!startedReady && _initialized);
     final formal = composition.formal;
     if (formal != null) {
       final recorded = '$bookId\u0000$chapterId\u0000${formal.canonicalHash}';

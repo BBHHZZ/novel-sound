@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/app_build_info.dart';
 import '../services/app_theme.dart';
+import '../services/renderer_capabilities.dart';
 import '../services/app_theme_style.dart';
 import '../services/app_style_tokens.dart';
 import '../services/audio_preferences.dart';
@@ -234,6 +235,7 @@ class _SettingsPageState extends State<SettingsPage> {
           SettingsCategorySection(
             title: '显示与布局',
             items: [
+              _effectsItem(),
               _themeTransitionItem(),
               if (!AppStyleTokens.of(context).isArchive)
                 _shelfHeaderStyleItem(),
@@ -921,6 +923,43 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     }
   }
+
+  SettingsItem _effectsItem() => SettingsItem(
+    icon: Icons.speed,
+    title: '性能与特效',
+    subtitle: '自动模式在低内存设备上减少玻璃、模糊和动效，软件渲染时始终使用轻量模式',
+    keywords: const ['流畅', '玻璃', '轻量模式'],
+    rowBuilder: (context) => ValueListenableBuilder(
+      valueListenable: effectsMode,
+      builder: (context, mode, _) => GlassSettingMenu<EffectsMode>(
+        key: const ValueKey('settings-effects-mode'),
+        icon: Icons.speed,
+        label: '性能与特效',
+        value: mode,
+        valueLabel: usesSoftwareGpuRendering ? '轻量（软件渲染）' : mode.label,
+        options: {
+          for (final option in EffectsMode.values) option: option.label,
+        },
+        reduceMotion: MediaQuery.disableAnimationsOf(context),
+        onChanged: (choice) async {
+          effectsMode.value = choice;
+          try {
+            final sp = await SharedPreferences.getInstance();
+            if (effectsMode.value == choice &&
+                !await sp.setString(effectsModeKey, choice.name)) {
+              throw StateError('Unable to save effects mode');
+            }
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(const SnackBar(content: Text('特效已更新，但未能保存')));
+            }
+          }
+        },
+      ),
+    ),
+  );
 
   SettingsItem _themeTransitionItem() => SettingsItem(
     icon: Icons.water_drop_outlined,

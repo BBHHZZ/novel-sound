@@ -427,15 +427,11 @@ class InlineVideoPlayback {
 
     NativePlayer? candidate;
     try {
+      final history = _readResume(contentId);
       final episodes = await _episodesFor(contentId, tab, series);
       if (!_current(generation)) return;
       if (episodes.isEmpty) throw const ApiException('剧集列表暂时无法加载');
-      Map<String, dynamic>? saved;
-      try {
-        saved = await _history.load(contentId);
-      } catch (_) {
-        // Local storage is optional for starting a video.
-      }
+      final saved = await history;
       if (!_current(generation)) return;
       final savedIndex = resumeEpisodeIndex(saved, episodes);
       final index = (startEpisodeIndex ?? savedIndex ?? 0).clamp(
@@ -634,17 +630,27 @@ class InlineVideoPlayback {
     }
   }
 
-  /// Prefetches the directory and initial episode stream for [nextSeries] in the background.
+  Future<Map<String, dynamic>?> _readResume(String id) async {
+    try {
+      return await _history.load(id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Prefetches the directory and resume episode stream for [nextSeries] in the background.
   Future<void> prefetchNextDrama(MediaItem nextSeries) async {
     if (_disposed) return;
     final generation = _generation;
     final contentId = nextSeries.seriesId ?? nextSeries.id;
     final tab = nextSeries.kind == 'manju' ? '漫剧' : '短剧';
     try {
+      final history = _readResume(contentId);
       final episodes = await _episodesFor(contentId, tab, nextSeries);
+      final saved = await history;
       if (_disposed || generation != _generation || episodes.isEmpty) return;
       await _sources.prefetch(
-        episodes.first,
+        episodes[resumeEpisodeIndex(saved, episodes) ?? 0],
         stillWanted: () => !_disposed && generation == _generation,
       );
     } catch (_) {
@@ -696,19 +702,19 @@ class InlineVideoPlayback {
       playing.value = false;
       return;
     }
-    await _persistProgress();
-    // Saving progress can take longer than the interruption that asked for the
-    // pause: a drag that ends, a tab that comes back or a route that pops sets
-    // the intent back to "wants play" while this write is still in flight. The
-    // pause must not land afterwards, or the card stays frozen on its last
-    // frame with nothing left to restart it.
-    if (!identical(player, _player) || _wantsPlay || _disposed) return;
-    try {
-      await player.pause();
-    } catch (_) {
-      // A player that refuses to pause is about to be released anyway.
+    // Capture the old position now but do not block the native pause on I/O.
+    Future<void> pausePlayer() async {
+      try {
+        await player.pause();
+      } catch (_) {
+        // A player that refuses to pause is about to be released anyway.
+      }
+      if (identical(player, _player) && !_wantsPlay && !_disposed) {
+        playing.value = false;
+      }
     }
-    if (identical(player, _player) && !_wantsPlay) playing.value = false;
+
+    await Future.wait([Future.sync(_persistProgress), pausePlayer()]);
   }
 
   /// Restart the paused player. Does nothing after [release].

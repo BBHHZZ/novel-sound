@@ -478,6 +478,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
 
   /// True between the feed's scroll start and end notifications.
   bool _paging = false;
+  bool _screenChanged = false;
 
   /// 上次滚轮切剧的时刻（桌面 feed）：一格滚轮常连发多个信号事件，
   /// 冷却内的都丢弃，保证一次滚动只切一条。
@@ -686,18 +687,16 @@ class _DramaPageState extends ConsumerState<DramaPage>
     onLoad: (page) {
       if (!mounted) return;
       final focus = _inline.position.value.inMilliseconds;
-      setState(() {
-        final retention = _feedDanmaku.load(page, focusMs: focus);
-        if (retention.dropped) {
-          _feedDanmakuLoader.noteRetainedRange(
-            minOffsetMs: retention.minOffsetMs,
-            maxOffsetMs: retention.maxOffsetMs,
-            droppedBehind: retention.droppedBehind,
-            droppedAhead: retention.droppedAhead,
-            emptied: retention.emptied,
-          );
-        }
-      });
+      final retention = _feedDanmaku.load(page, focusMs: focus);
+      if (retention.dropped) {
+        _feedDanmakuLoader.noteRetainedRange(
+          minOffsetMs: retention.minOffsetMs,
+          maxOffsetMs: retention.maxOffsetMs,
+          droppedBehind: retention.droppedBehind,
+          droppedAhead: retention.droppedAhead,
+          emptied: retention.emptied,
+        );
+      }
     },
   );
 
@@ -822,6 +821,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
     _feedDanmakuTimer?.cancel();
     _feedDanmakuFlight?.cancel();
     _feedDanmakuLoader.dispose();
+    _feedDanmaku.dispose();
     unawaited(_inline.dispose());
     _guideFadeIn?.cancel();
     _guideTick?.cancel();
@@ -1300,6 +1300,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
     }
     if (notification is ScrollStartNotification) {
       _paging = true;
+      _screenChanged = false;
       unawaited(_inline.pause());
     } else if (notification is ScrollEndNotification) {
       final shouldRefresh = _pullDistance.value >= kDramaPullRefreshTrigger;
@@ -1308,6 +1309,10 @@ class _DramaPageState extends ConsumerState<DramaPage>
         unawaited(_refresh());
       }
       _paging = false;
+      if (_screenChanged) {
+        _screenChanged = false;
+        setState(() {});
+      }
       // A drag that snaps back to the same card only needs its playback back;
       // a drag that landed elsewhere starts the new card.
       if (_currentItem()?.id == _inline.activeId.value) {
@@ -2464,12 +2469,15 @@ class _DramaPageState extends ConsumerState<DramaPage>
         itemCount: items.length,
         onPageChanged: (index) {
           if (!active) return;
-          // The page that owns the texture is decided by `_screenIndex`, so it
-          // has to go through setState: without it the card list is never
-          // rebuilt, `video` stays on the first page and every page after it
-          // keeps showing its cover even though the session has already
-          // switched to the new drama.
-          setState(() => _screenIndex = index);
+          // Remember the landing page immediately for playback. Rebind the
+          // texture once, at settle, instead of rebuilding the whole feed
+          // each time a drag crosses the halfway point.
+          if (_paging) {
+            _screenIndex = index;
+            _screenChanged = true;
+          } else {
+            setState(() => _screenIndex = index);
+          }
 
           // 记录停留卡片，快照保存时作为下次冷启动的续接点（官方落地缓存
           // `recordNextVideoData` 的等价物：单条视频 + 位置）。
@@ -2536,7 +2544,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
                 ? _FeedDanmakuOverlay(
                     item: item,
                     playback: _inline,
-                    entries: _feedDanmaku.entries,
+                    timeline: _feedDanmaku,
                     enabled: _feedDanmakuEnabled,
                     clearScreen: _feedClearScreen,
                     settings: _feedDanmakuSettings,
@@ -2685,7 +2693,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
                       _FeedDanmakuOverlay(
                         item: item,
                         playback: _inline,
-                        entries: _feedDanmaku.entries,
+                        timeline: _feedDanmaku,
                         enabled: _feedDanmakuEnabled,
                         clearScreen:
                             DesktopShellState.playerCleanScreen.value != null,
@@ -3742,7 +3750,7 @@ class _DramaFeedCard extends StatelessWidget {
             left: 0,
             right: 0,
             bottom: bottomInset,
-            child: _SeekBar(playback: playback!),
+            child: RepaintBoundary(child: _SeekBar(playback: playback!)),
           ),
         // 官方「取消静音」药丸（feed 变体 `mq3.c` + `bvf.xml`，108×36dp 展开），
         // 不是播放页的 `ck8.xml` 变体（12sp+16dp lottie、3s 定时）。官方出厂
@@ -3866,7 +3874,7 @@ class _DramaFeedCard extends StatelessWidget {
 class _FeedDanmakuOverlay extends StatelessWidget {
   final MediaItem item;
   final InlineVideoPlayback playback;
-  final List<PlayletComment> entries;
+  final DanmakuTimeline timeline;
   final bool enabled;
   final bool clearScreen;
   final DanmakuSettings settings;
@@ -3874,7 +3882,7 @@ class _FeedDanmakuOverlay extends StatelessWidget {
   const _FeedDanmakuOverlay({
     required this.item,
     required this.playback,
-    required this.entries,
+    required this.timeline,
     required this.enabled,
     required this.clearScreen,
     required this.settings,
@@ -3884,6 +3892,7 @@ class _FeedDanmakuOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: Listenable.merge([
+        timeline,
         playback.activeId,
         playback.playing,
         playback.rate,
@@ -3892,13 +3901,13 @@ class _FeedDanmakuOverlay extends StatelessWidget {
         final active =
             enabled &&
             !clearScreen &&
-            entries.isNotEmpty &&
+            !timeline.isEmpty &&
             playback.activeId.value == item.id;
         if (!active) return const SizedBox.shrink();
         return Positioned.fill(
           child: IgnorePointer(
             child: PlayletDanmakuLayer(
-              entries: entries,
+              entries: timeline.entries,
               position: playback.position,
               rate: playback.rate.value,
               playing: playback.playing.value,
@@ -4242,6 +4251,10 @@ class _SeekBar extends StatelessWidget {
         child: SizedBox(
           height: 24,
           child: _SeekTrack(
+            key: ValueKey((
+              playback.activeId.value,
+              playback.activeEpisodeIndex,
+            )),
             progress: progress,
             currentPosition: playback.position.value,
             totalDuration: total,
@@ -4266,6 +4279,7 @@ class _SeekTrack extends StatefulWidget {
   final ValueChanged<double> onSeek;
 
   const _SeekTrack({
+    super.key,
     required this.progress,
     required this.currentPosition,
     required this.totalDuration,
@@ -4293,13 +4307,12 @@ class _SeekTrackState extends State<_SeekTrack> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final width = constraints.maxWidth;
-      void seekTo(double dx) {
+      void preview(double dx) {
         final fraction = width <= 0 ? 0.0 : (dx / width).clamp(0.0, 1.0);
         setState(() {
           _isDragging = true;
           _dragProgress = fraction;
         });
-        widget.onSeek(fraction);
       }
 
       final effectiveProgress = _isDragging ? _dragProgress : widget.progress;
@@ -4310,15 +4323,21 @@ class _SeekTrackState extends State<_SeekTrack> {
       return GestureDetector(
         key: const Key('drama_seek_bar'),
         behavior: HitTestBehavior.opaque,
-        onHorizontalDragStart: (details) => seekTo(details.localPosition.dx),
-        onHorizontalDragUpdate: (details) => seekTo(details.localPosition.dx),
+        onHorizontalDragStart: (details) => preview(details.localPosition.dx),
+        onHorizontalDragUpdate: (details) => preview(details.localPosition.dx),
         onHorizontalDragEnd: (_) {
-          if (mounted) setState(() => _isDragging = false);
+          if (!_isDragging) return;
+          setState(() => _isDragging = false);
+          widget.onSeek(_dragProgress);
         },
         onHorizontalDragCancel: () {
           if (mounted) setState(() => _isDragging = false);
         },
-        onTapDown: (details) => seekTo(details.localPosition.dx),
+        onTapUp: (details) {
+          if (width > 0) {
+            widget.onSeek((details.localPosition.dx / width).clamp(0.0, 1.0));
+          }
+        },
         child: SizedBox(
           height: 24,
           child: Stack(

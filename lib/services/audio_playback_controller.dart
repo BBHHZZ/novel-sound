@@ -1445,9 +1445,7 @@ class _AudioPlaybackController extends ChangeNotifier
     try {
       final cached = await store.chapter(itemId, toneId: toneId);
       if (cached == null || cached.bookId != bookId) return null;
-      // 用同步探测：这一层会在 widget 测试的 fake-async 区域里跑，真异步
-      // 文件 I/O 在那里永不完成（CRIT-014 同源）。
-      final stat = File(cached.filePath).statSync();
+      final stat = await File(cached.filePath).stat();
       if (stat.type != FileSystemEntityType.file || stat.size != cached.bytes) {
         return null;
       }
