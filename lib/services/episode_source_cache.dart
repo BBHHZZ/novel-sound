@@ -210,6 +210,7 @@ class EpisodeSourceCache {
     required bool prefetch,
   })
   _loader;
+  final Future<EpisodeSource> Function(Chapter)? _codecFallbackLoader;
   final Duration Function() _now;
   final _ready = <String, _SourceEntry>{};
   final _pending = <String, _SourceEntry>{};
@@ -217,20 +218,32 @@ class EpisodeSourceCache {
   Future<void>? _prefetching;
   bool _disposed = false;
 
-  EpisodeSourceCache({required this._loader, Duration Function()? now})
-    : _now = now ?? _monotonicClock();
+  EpisodeSourceCache({
+    required this._loader,
+    this._codecFallbackLoader,
+    Duration Function()? now,
+  }) : _now = now ?? _monotonicClock();
 
   void retainOnly(Set<String> ids) {
     _retained = Set.of(ids);
     _ready.removeWhere((id, _) => !ids.contains(id));
   }
 
-  EpisodeSourceRequest request(Chapter chapter, {bool refresh = false}) =>
-      _request(chapter, refresh: refresh, prefetch: false);
+  EpisodeSourceRequest request(
+    Chapter chapter, {
+    bool refresh = false,
+    bool codecFallback = false,
+  }) => _request(
+    chapter,
+    refresh: refresh || codecFallback,
+    prefetch: false,
+    codecFallback: codecFallback,
+  );
 
   EpisodeSourceRequest _request(
     Chapter chapter, {
     bool refresh = false,
+    bool codecFallback = false,
     required bool prefetch,
   }) {
     if (_disposed) throw StateError('Episode source cache is disposed');
@@ -258,24 +271,30 @@ class EpisodeSourceCache {
     }
     final entry = _SourceEntry(_now(), prefetch);
     _pending[id] = entry;
-    entry.future = Future.sync(() => _loader(chapter, prefetch: prefetch)).then(
-      (source) {
-        if (!_disposed && identical(_pending[id], entry)) {
-          _pending.remove(id);
-          if (_fresh(entry) && (_retained?.contains(id) ?? true)) {
-            _ready[id] = entry;
-            while (_ready.length > capacity) {
-              _ready.remove(_ready.keys.first);
+    final swap = codecFallback ? _codecFallbackLoader : null;
+    entry.future =
+        Future.sync(
+          () => swap != null
+              ? swap(chapter)
+              : _loader(chapter, prefetch: prefetch),
+        ).then(
+          (source) {
+            if (!_disposed && identical(_pending[id], entry)) {
+              _pending.remove(id);
+              if (_fresh(entry) && (_retained?.contains(id) ?? true)) {
+                _ready[id] = entry;
+                while (_ready.length > capacity) {
+                  _ready.remove(_ready.keys.first);
+                }
+              }
             }
-          }
-        }
-        return source;
-      },
-      onError: (Object error, StackTrace stack) {
-        if (identical(_pending[id], entry)) _pending.remove(id);
-        Error.throwWithStackTrace(error, stack);
-      },
-    );
+            return source;
+          },
+          onError: (Object error, StackTrace stack) {
+            if (identical(_pending[id], entry)) _pending.remove(id);
+            Error.throwWithStackTrace(error, stack);
+          },
+        );
     return EpisodeSourceRequest(entry.future, EpisodeSourceOrigin.network);
   }
 

@@ -54,6 +54,9 @@ class InlineVideoPlayback {
     _sources =
         sources ??
         EpisodeSourceCache(
+          codecFallbackLoader: (chapter) async => EpisodeSource.fromResponse(
+            await _content(chapter.itemId, codecFallback: true),
+          ),
           loader: (chapter, {required bool prefetch}) async =>
               EpisodeSource.fromResponse(
                 await _content(chapter.itemId, prefetch: prefetch),
@@ -249,6 +252,7 @@ class InlineVideoPlayback {
   Future<Map<String, dynamic>> _content(
     String itemId, {
     bool prefetch = false,
+    bool codecFallback = false,
   }) async {
     final loader = contentLoader;
     if (loader != null) return loader(itemId, _tab);
@@ -257,7 +261,9 @@ class InlineVideoPlayback {
       tab: _tab,
       mode: 'stream',
       // 装了内置转码器就声明自己吃 bytevc2(#466);否则核心维持原拒绝结论。
-      transcode: await Bytevc2TranscodeService.instance.available(),
+      transcode:
+          !codecFallback && await Bytevc2TranscodeService.instance.available(),
+      codecFallback: codecFallback,
       purpose: prefetch ? PlaybackPurpose.prefetch : PlaybackPurpose.foreground,
     );
   }
@@ -323,6 +329,7 @@ class InlineVideoPlayback {
     int? startEpisodeIndex,
     Duration? startPosition,
     bool preservePlayIntent = false,
+    bool codecFallback = false,
   }) async {
     if (_disposed) return;
     if (!isVideoKind(series.kind)) {
@@ -460,7 +467,10 @@ class InlineVideoPlayback {
         position.value = Duration(milliseconds: startMs);
       }
       activeVid.value = episodes[index].itemId;
-      var source = await _sourceFor(episodes[index]);
+      var source = await _sourceFor(
+        episodes[index],
+        codecFallback: codecFallback,
+      );
       // 会话内记住的画质选择（官方=引擎当前档）：按画质名在本集自己
       // 的 variants 里找，找到就用，找不到回默认。记忆由
       // [QualityMemory] 在 Feed 与播放页之间共享；只记名、不搬
@@ -799,7 +809,10 @@ class InlineVideoPlayback {
   /// 听书页的取流入口：离线优先，在线走会话的取流
   /// 缓存——与全页播放页 `_resolveSource` 同构。失败返回 null，由听书页
   /// 呈现错误态，不抛穿。
-  Future<EpisodeSource> _sourceFor(Chapter episode) async {
+  Future<EpisodeSource> _sourceFor(
+    Chapter episode, {
+    bool codecFallback = false,
+  }) async {
     final store = HiveDramaDownloadStore.instance;
     if (store.isReady) {
       try {
@@ -813,7 +826,7 @@ class InlineVideoPlayback {
     }
     return Bytevc2TranscodeService.playable(
       episode,
-      await _sources.request(episode).future,
+      await _sources.request(episode, codecFallback: codecFallback).future,
     );
   }
 
@@ -1174,6 +1187,7 @@ class InlineVideoPlayback {
       startEpisodeIndex: retry.index,
       startPosition: resume,
       preservePlayIntent: true,
+      codecFallback: PlaybackIssue.needsCodecFallback(failure),
     );
   }
 

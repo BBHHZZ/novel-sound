@@ -210,7 +210,7 @@ extension _PlayerPagePreload on _PlayerPageState {
   /// 第二次再换一档清晰度。CDN 偶发卡住、某一档流坏掉时，用户只是多等
   /// 一会儿，看不到「播放失败」。已经在播的集中途出错不在这里重来：那时
   /// 续播点还在异步落盘，重建会从旧进度开始。返回 true 表示已接手。
-  bool _retrySilently({bool backoff = false}) {
+  bool _retrySilently({bool backoff = false, bool codecFallback = false}) {
     if (_silentRetriesLeft <= 0 ||
         DateTime.now().isAfter(_silentRetryUntil) ||
         _hasDisplayed ||
@@ -229,6 +229,7 @@ extension _PlayerPagePreload on _PlayerPageState {
           refresh: true,
           autoplay: _lastAutoplay,
           silent: true,
+          codecFallback: codecFallback && !second,
           avoidVariant: second ? _currentVariantName() : null,
         ),
       );
@@ -262,6 +263,7 @@ extension _PlayerPagePreload on _PlayerPageState {
   Future<(EpisodeSource, int?)> _episodeSource(
     Chapter episode, {
     bool refresh = false,
+    bool codecFallback = false,
     String? avoidVariant,
     PlayerLoadTrace? trace,
   }) async {
@@ -270,7 +272,11 @@ extension _PlayerPagePreload on _PlayerPageState {
       trace?.source = 'offline';
       return (offline, null);
     }
-    final request = _sources.request(episode, refresh: refresh);
+    final request = _sources.request(
+      episode,
+      refresh: refresh,
+      codecFallback: codecFallback,
+    );
     trace?.source = request.origin.name;
     var online = await request.future;
     int? qualityHeight;

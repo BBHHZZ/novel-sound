@@ -315,6 +315,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     }
     _diagnostics = widget.loadDiagnostics ?? PlayerLoadDiagnostics();
     _sources = EpisodeSourceCache(
+      codecFallbackLoader: (episode) async => EpisodeSource.fromResponse(
+        await (widget.contentLoader?.call(episode) ??
+            ApiClient.instance.content(
+              episode.itemId,
+              tab: widget.kind == 'manju' ? '漫剧' : '短剧',
+              mode: 'stream',
+              codecFallback: true,
+              purpose: PlaybackPurpose.foreground,
+            )),
+      ),
       loader: (episode, {required bool prefetch}) async =>
           EpisodeSource.fromResponse(
             await (widget.contentLoader?.call(episode) ??
@@ -678,6 +688,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     bool refresh = false,
     bool autoplay = true,
     bool silent = false,
+    bool codecFallback = false,
     String? avoidVariant,
     _DecoderRecovery? recovery,
   }) async {
@@ -772,6 +783,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
           episode,
           refresh: refresh,
           avoidVariant: avoidVariant,
+          codecFallback: codecFallback,
           trace: trace,
         );
       }
@@ -1035,6 +1047,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (recovery == null &&
         issue.retryable &&
         _retrySilently(
+          codecFallback: PlaybackIssue.needsCodecFallback(error),
           backoff: error is ApiException && (error.statusCode ?? 0) >= 500,
         )) {
       return;
