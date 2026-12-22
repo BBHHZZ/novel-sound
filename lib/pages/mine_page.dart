@@ -6,7 +6,6 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
-import '../l10n/app_localizations.dart';
 import '../models/reading_stats.dart';
 import '../services/app_style_tokens.dart';
 import '../services/book_open_preferences.dart';
@@ -22,14 +21,14 @@ import '../widgets/mine/classic_mine_heatmap.dart';
 import '../widgets/mine/classic_mine_summary.dart';
 import '../widgets/mine/classic_mine_top_books.dart';
 import '../widgets/mine/mine_entries.dart';
+import '../widgets/settings/settings_widgets.dart' show SurfacePanel;
 import '../widgets/mine/minimal_mine_page.dart';
 import '../widgets/wenku/wenku_ui.dart';
 import 'detail_page.dart';
 import 'reading_statistics_page.dart';
 import 'settings_page.dart';
 
-/// Both presentations keep one page state. Classic restores the statistics-first
-/// page from issue #288 (f329399), while archive keeps its separate stats route.
+/// Keep one page state across presentations. Archive has a separate stats route.
 class MinePage extends StatefulWidget {
   const MinePage({super.key});
 
@@ -309,28 +308,56 @@ class _MinePageState extends State<MinePage> {
           ),
         );
       }
+      final background =
+          palette.dark ||
+              palette.custom != null ||
+              palette.eink ||
+              palette.isStudy
+          ? palette.canvas
+          : const Color(0xfff7f5f1);
       return Scaffold(
-        backgroundColor: palette.canvas,
+        backgroundColor: background,
         appBar: AppBar(
-          title: const Text('我的'),
+          toolbarHeight: 72,
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(
+                child: Container(
+                  width: 30,
+                  padding: const EdgeInsets.only(bottom: 3),
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: palette.ink)),
+                  ),
+                  child: Icon(LucideIcons.user, size: 23, color: palette.ink),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Text(
+                '我的',
+                style: TextStyle(
+                  fontSize: 27,
+                  fontWeight: FontWeight.w700,
+                  color: palette.ink,
+                ),
+              ),
+            ],
+          ),
           centerTitle: false,
-          backgroundColor: palette.canvas,
+          backgroundColor: background,
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
           actions: [
-            Tooltip(
-              message: '应用设置',
-              child: TextButton.icon(
-                key: const ValueKey('classic-mine-settings'),
-                icon: const Icon(LucideIcons.settings, size: 19),
-                label: Text(AppLocalizations.of(context).settingsTitle),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
-                ),
+            IconButton(
+              key: const ValueKey('classic-mine-settings'),
+              tooltip: '应用设置',
+              icon: Icon(LucideIcons.settings, size: 21, color: palette.ink),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
               ),
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 6),
           ],
         ),
         body: ThemeBackdrop(
@@ -342,10 +369,39 @@ class _MinePageState extends State<MinePage> {
                 key: const PageStorageKey('my-page-classic'),
                 padding: EdgeInsets.only(bottom: homeBottomClearance(context)),
                 children: [
-                  ClassicMineSummary(stats: _stats, today: today),
+                  ClassicMineSummary(
+                    stats: _stats,
+                    today: today,
+                    onOpenStatistics: phone
+                        ? () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => const ReadingStatisticsPage(),
+                            ),
+                          )
+                        : null,
+                  ),
                   recent,
-                  if (phone) const ClassicMinePrimaryTools(),
-                  ClassicMineHeatmap(stats: _stats, today: today),
+                  if (phone) ...[
+                    const ClassicMinePrimaryTools(),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        homeGutter,
+                        16,
+                        homeGutter,
+                        0,
+                      ),
+                      child: SurfacePanel(
+                        radius: 16,
+                        child: ClassicMineHeatmap(
+                          stats: _stats,
+                          today: today,
+                          inPanel: true,
+                        ),
+                      ),
+                    ),
+                  ] else
+                    ClassicMineHeatmap(stats: _stats, today: today),
                   ClassicMineTopBooks(
                     rank: rank,
                     onOpen: _openEntry,
