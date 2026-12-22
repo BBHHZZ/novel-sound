@@ -616,6 +616,11 @@ extension _ReaderPageProgress on _ReaderPageState {
     // Turning AI display off is also a signal to stop spending on chapters
     // the reader may never display in optimized mode.
     if (effective.displayMode != AiDisplayMode.aiOptimized) return;
+    // 与 maybePrefetch 保持同一门槛：未同意/本机停用时不拉评论也不预取。
+    if (!controller.settings.device.hasCloudConsent ||
+        controller.settings.device.deviceDisabled) {
+      return;
+    }
     if (_index + 1 >= _chapters.length) return;
     final progress = _paged
         ? ((_readerPageCount ?? 1) > 1
@@ -624,6 +629,8 @@ extension _ReaderPageProgress on _ReaderPageState {
         : (_lastMaxScroll > 0
               ? (_lastPosition / _lastMaxScroll).clamp(0.0, 1.0)
               : 0.0);
+    // 进度未到阈值时不排预取，避免每滚动一次都拉正文和读者评论。
+    if (progress < effective.prefetchTriggerRatio) return;
     final sourceIndex = _index;
     final ahead = effective.maxPrefetchChapters.clamp(1, 3);
     for (var offset = 1; offset <= ahead; offset++) {
@@ -661,6 +668,8 @@ extension _ReaderPageProgress on _ReaderPageState {
         return;
       }
       final content = ChapterContent.fromCacheText(loaded.text);
+      // 预取的结果要和用户自己点校对时一致，所以同样带上读者留言；评论改
+      // 成惰性加载，只有真正要发模型请求（未命中正式缓存等）时才拉取。
       await AiReadingController.instance.maybePrefetch(
         bookId: widget.bookId,
         nextChapterId: chapter.itemId,
@@ -668,6 +677,12 @@ extension _ReaderPageProgress on _ReaderPageState {
         nextContent: content,
         nextChapterVersion: chapter.version,
         chapterProgress: progress,
+        commentsLoader: () => _chapterReaderComments(
+          itemId: chapter.itemId,
+          version: chapter.version,
+          content: content,
+          title: chapter.title,
+        ),
       );
     } catch (_) {
       // Prefetch is opportunistic; reading stays on the current chapter.

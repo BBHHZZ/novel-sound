@@ -56,6 +56,11 @@ mixin _ReaderPageFields on State<ReaderPage> {
   /// per book, and a failed call must keep the entry points visible.
   String? _commentConfigBookId;
   bool _commentConfigShow = true;
+
+  /// 已拉到的读者评论正文：校对请求与面板共用同一份，不重复请求。
+  /// 版本 / 段落上限 / 空结果不入缓存的约定见 [AiChapterCommentsCache]。
+  /// 使用进程内共享实例，书级校对与阅读页也不重复请求段评接口。
+  final _aiCommentsCache = AiChapterCommentsCache.shared;
   final _underlineCache =
       <
         String,
