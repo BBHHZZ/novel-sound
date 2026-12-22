@@ -2190,6 +2190,29 @@ const desktopPlayerDiagnostics = bool.fromEnvironment(
   'FQAPP_PLAYER_DIAGNOSTICS',
 );
 
+/// mpv reports decoder and transport errors on the same stream. Only the
+/// category crosses the player bridge, never the raw message or media URL.
+Map<String, Object> desktopPlaybackFailure(
+  String message, {
+  String? videoDecoderLog,
+}) {
+  final text = message.toLowerCase();
+  final videoDecoder =
+      isWindowsDesktop &&
+      ((message == videoDecoderLog && text.contains('decoder')) ||
+          text.contains('failed to initialize a video decoder') ||
+          text.contains('could not open codec for video') ||
+          text.contains('video decoder init failed') ||
+          text.contains('failed to open video decoder') ||
+          (text.contains('decoder') &&
+              (text.contains('bvc2') || text.contains('bytevc2'))));
+  return {
+    'message': '媒体播放失败，请重试或切换清晰度',
+    if (videoDecoder) 'isVideoDecoderError': true,
+    if (videoDecoder) 'errorCode': 4005,
+  };
+}
+
 class _DesktopPlayer {
   _DesktopPlayer(this.id, this.emit) {
     video = VideoController(player);
@@ -2200,6 +2223,7 @@ class _DesktopPlayer {
       }
     }
 
+    String? videoDecoderLog;
     subscriptions.addAll([
       player.stream.position.listen((v) => event('position', v.inMilliseconds)),
       player.stream.duration.listen((v) => event('duration', v.inMilliseconds)),
@@ -2214,16 +2238,26 @@ class _DesktopPlayer {
       player.stream.error.listen((message) {
         // 界面只给通用提示；原始错误（解码器、HTTP 状态、解密）留在日志里排查。
         AppLog.w('desktop-player', 'id=$id mpv error: $message');
-        event('error', {'message': '媒体播放失败，请重试或切换清晰度'});
+        event(
+          'error',
+          desktopPlaybackFailure(message, videoDecoderLog: videoDecoderLog),
+        );
+        videoDecoderLog = null;
       }),
       // 默认只有 error 级会到这里；诊断构建放宽到 info，能看到开流、
       // 选轨、编码格式、硬解是否生效等起播过程。
-      player.stream.log.listen(
-        (log) => AppLog.d(
+      player.stream.log.listen((log) {
+        // media_kit emits the structured log before the same error text.
+        // For unknown MP4 tags libmpv omits the codec name entirely, and
+        // only the vd prefix distinguishes video from audio.
+        if (log.level == 'error' && log.prefix == 'vd') {
+          videoDecoderLog = log.text;
+        }
+        AppLog.d(
           'mpv',
           'id=$id [${log.prefix}] ${log.level}: ${log.text.trimRight()}',
-        ),
-      ),
+        );
+      }),
     ]);
     unawaited(
       video.waitUntilFirstFrameRendered.then((_) => event('firstFrame', true)),

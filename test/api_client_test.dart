@@ -459,6 +459,19 @@ void main() {
     expect(sent.path, contains('/api/v1/videos/'));
     expect(sent.queryParameters['mode'], special);
     expect(sent.queryParameters['_playback_purpose'], 'prefetch');
+    expect(sent.queryParameters, isNot(contains('codec_fallback')));
+    await api.content(special, tab: '漫剧', mode: 'stream', codecFallback: true);
+    expect(sent.queryParameters['codec_fallback'], '1');
+    expect(sent.queryParameters, isNot(contains('transcode')));
+    await api.content(
+      special,
+      tab: '短剧',
+      mode: 'stream',
+      codecFallback: true,
+      transcode: true,
+    );
+    expect(sent.queryParameters, isNot(contains('codec_fallback')));
+    expect(sent.queryParameters['transcode'], '1');
     // gate key 仍是原始 URL:同 URL 的 foreground/prefetch 合并为一次在飞请求。
     // 传输 URI 带第一发起者的用途;joiner 不重发,只共享该航班,日志记自己
     // 请求的用途(queue=shared)。
