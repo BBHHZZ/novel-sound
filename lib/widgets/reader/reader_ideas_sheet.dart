@@ -7,14 +7,15 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../../models/book_comment.dart';
 import '../../models/chapter_ideas.dart';
+import '../../models/comment_identity.dart';
 import '../../models/comment_reply.dart';
 import '../../services/api_client.dart';
 import '../../services/app_log.dart';
 import '../../services/reader_preferences.dart';
 import '../author_liked_badge.dart';
+import '../comment_byline.dart';
 import '../comment_emoji.dart';
 import '../comment_images.dart';
-import '../home/home_design.dart';
 import '../system_insets_scope.dart';
 import 'reader_theme.dart';
 import 'heif_illustration_provider.dart';
@@ -104,7 +105,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
   bool _failed = false;
   String _loadError = '';
   String _moreError = '';
-  late String _authorId = _accountId(widget.authorId);
+  late String _authorId = widget.authorId;
   late bool _hideImages = widget.hideImages;
   late final ScrollController _scroll;
 
@@ -138,13 +139,9 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
     if (_authorId.isEmpty && loader != null) unawaited(_loadAuthor(loader));
   }
 
-  // Book details can prefix the author account ID with its novel namespace.
-  static String _accountId(String id) =>
-      id.startsWith('2_') ? id.substring(2) : id;
-
   Future<void> _loadAuthor(Future<String> Function() loader) async {
     try {
-      final id = _accountId(await loader());
+      final id = await loader();
       if (mounted && id.isNotEmpty) setState(() => _authorId = id);
     } catch (_) {
       // Comments can still be read without a verified author badge.
@@ -509,10 +506,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
             key: ValueKey((index, comments[index].id)),
             comment: comments[index],
             memory: widget.memory,
-            byBookAuthor:
-                _authorId.isNotEmpty &&
-                _authorId != '0' &&
-                _accountId(comments[index].userId) == _authorId,
+            bookAuthorId: _authorId,
             // 官方发布条配置里的 textColor 与 mentionColor：正文与 @提及随主题走。
             textColor: widget.preset.paletteOf(context).paraCommentTextColor,
             mutedColor: _mutedColor,
@@ -594,7 +588,7 @@ class _CommentRow extends StatefulWidget {
   final Future<CommentReplyPage> Function(BookComment comment)? replyLoader;
   final Future<CommentReplyPage> Function(BookComment comment, String? cursor)?
   pagedReplyLoader;
-  final bool byBookAuthor;
+  final String bookAuthorId;
   final bool hideImages;
   final bool docked;
 
@@ -602,8 +596,8 @@ class _CommentRow extends StatefulWidget {
     super.key,
     required this.comment,
     required this.memory,
-    required this.byBookAuthor,
     required this.docked,
+    required this.bookAuthorId,
     required this.textColor,
     required this.mutedColor,
     required this.mentionColor,
@@ -977,41 +971,27 @@ class _CommentRowState extends State<_CommentRow>
               children: [
                 // 胶囊高度锁定为昵称行高，行内居中：胶囊顶底与昵称顶底
                 // 两条直线对齐，胶囊里的文字再在内部居中。
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        comment.userName.isEmpty ? '读者' : comment.userName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: mutedColor,
-                          fontSize: 14,
-                          height: 1.3,
-                        ),
-                      ),
+                CommentByline(
+                  name: Text(
+                    comment.userName.isEmpty ? '读者' : comment.userName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: mutedColor,
+                      fontSize: 14,
+                      height: 1.3,
                     ),
-                    if (widget.byBookAuthor)
-                      Padding(
-                        padding: EdgeInsets.only(left: 5),
-                        child: Text(
-                          '作者',
-                          style: TextStyle(
-                            color: HomePalette.accentOf(context),
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
+                  ),
+                  userId: comment.userId,
+                  bookAuthorId: widget.bookAuthorId,
+                  trailing: [
                     if (comment.authorLiked)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 5),
-                        child: AuthorLikedBadge(
-                          key: const ValueKey('reader_author_liked_badge'),
-                          mutedColor: mutedColor,
-                          minHeight: MediaQuery.textScalerOf(
-                            context,
-                          ).scale(14 * 1.3),
-                        ),
+                      AuthorLikedBadge(
+                        key: const ValueKey('reader_author_liked_badge'),
+                        mutedColor: mutedColor,
+                        minHeight: MediaQuery.textScalerOf(
+                          context,
+                        ).scale(14 * 1.3),
                       ),
                   ],
                 ),
@@ -1191,8 +1171,8 @@ class _CommentRowState extends State<_CommentRow>
                   _ReplyList(
                     key: ValueKey('reader_reply_list_${comment.id}'),
                     page: loaded,
-                    commentAuthor: comment.userName,
-                    commentAuthorId: comment.userId,
+                    comment: comment,
+                    bookAuthorId: widget.bookAuthorId,
                     textColor: textColor,
                     mutedColor: mutedColor,
                     mentionColor: widget.mentionColor,
@@ -1257,8 +1237,8 @@ class _CommentRowState extends State<_CommentRow>
 /// Read-only reply list under an expanded paragraph comment.
 class _ReplyList extends StatelessWidget {
   final CommentReplyPage page;
-  final String commentAuthor;
-  final String commentAuthorId;
+  final BookComment comment;
+  final String bookAuthorId;
   final Color textColor;
   final Color mutedColor;
   final Color mentionColor;
@@ -1270,8 +1250,8 @@ class _ReplyList extends StatelessWidget {
   const _ReplyList({
     super.key,
     required this.page,
-    required this.commentAuthor,
-    required this.commentAuthorId,
+    required this.comment,
+    required this.bookAuthorId,
     required this.textColor,
     required this.mutedColor,
     required this.mentionColor,
@@ -1284,6 +1264,7 @@ class _ReplyList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (page.isEmpty) return const SizedBox.shrink();
+    final ownerId = page.threadOwnerId(comment);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1297,10 +1278,14 @@ class _ReplyList extends StatelessWidget {
               final replyKey = reply.id.isNotEmpty ? reply.id : 'idx_$i';
               return _ReplyTile(
                 reply: reply,
+                bookAuthorId: bookAuthorId,
+                isThreadOwner:
+                    ownerId != null &&
+                    sameCommentAccount(reply.userId, ownerId),
                 replyKey: replyKey,
                 targetLabel: reply.replyTargetLabel(
-                  commentAuthor,
-                  commentAuthorId: commentAuthorId,
+                  comment.userName,
+                  commentAuthorId: comment.userId,
                   loadedReplies: page.replies,
                 ),
                 textColor: textColor,
@@ -1321,6 +1306,8 @@ class _ReplyList extends StatelessWidget {
 
 class _ReplyTile extends StatelessWidget {
   final CommentReply reply;
+  final String bookAuthorId;
+  final bool isThreadOwner;
   final String replyKey;
   final String targetLabel;
   final Color textColor;
@@ -1333,6 +1320,8 @@ class _ReplyTile extends StatelessWidget {
 
   const _ReplyTile({
     required this.reply,
+    required this.bookAuthorId,
+    required this.isThreadOwner,
     required this.replyKey,
     required this.targetLabel,
     required this.textColor,
@@ -1366,27 +1355,26 @@ class _ReplyTile extends StatelessWidget {
             children: [
               // 昵称行与层主同一套排版：14 号灰字、行高 1.3，时间跟在
               // 昵称后面用层主日期的样式，不再挤进正文段落里。
-              Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: mutedColor,
-                        fontSize: 14,
-                        height: 1.3,
-                      ),
-                    ),
+              CommentByline(
+                name: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: mutedColor,
+                    fontSize: 14,
+                    height: 1.3,
                   ),
-                  if (time.isNotEmpty) ...[
-                    const SizedBox(width: 6),
+                ),
+                userId: reply.userId,
+                bookAuthorId: bookAuthorId,
+                isThreadOwner: isThreadOwner,
+                trailing: [
+                  if (time.isNotEmpty)
                     Text(
                       time,
                       style: TextStyle(color: mutedColor, fontSize: 12.5),
                     ),
-                  ],
                 ],
               ),
               const SizedBox(height: 4),

@@ -17,6 +17,7 @@ Future<void> _show(
   Future<BookCommentPage> Function(ParagraphIdeas, String?) comments, {
   Future<CommentReplyPage> Function(BookComment, String?)? replies,
   bool hideImages = false,
+  Future<String> Function()? loadAuthorId,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -26,6 +27,7 @@ Future<void> _show(
           child: ReaderIdeasSheet(
             key: ObjectKey(memory),
             memory: memory,
+            loadAuthorId: loadAuthorId,
             onDockClose: () {},
             ideas: const ChapterIdeas(
               paragraphs: [ParagraphIdeas(paraIndex: 1, count: 1)],
@@ -49,6 +51,61 @@ Future<void> _close(WidgetTester tester) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('restored replies use the current book author and thread owner', (
+    tester,
+  ) async {
+    final memory = ReaderIdeasMemory();
+    var pageLoads = 0;
+    var replyLoads = 0;
+    Future<void> open(String authorId) => _show(
+      tester,
+      memory,
+      (_, _) async {
+        pageLoads++;
+        return const BookCommentPage(
+          comments: [
+            BookComment(
+              id: 'thread',
+              userId: '42',
+              userName: '听海',
+              text: '灯亮了吗？',
+              authorLiked: true,
+              replyCount: 2,
+            ),
+          ],
+        );
+      },
+      replies: (_, _) async {
+        replyLoads++;
+        return const CommentReplyPage(
+          replies: [
+            CommentReply(id: 'a', userId: '123', userName: '夜航', text: '再等一章'),
+            CommentReply(id: 'b', userId: '42', userName: '听海', text: '好'),
+          ],
+        );
+      },
+      loadAuthorId: () async => authorId,
+    );
+
+    await open('');
+    await tester.tap(find.byKey(const Key('reader_reply_toggle_thread')));
+    await tester.pumpAndSettle();
+    expect(find.text('本书作者'), findsNothing);
+    await _close(tester);
+    await open('2_123');
+
+    expect(pageLoads, 1);
+    expect(replyLoads, 1);
+    expect(find.text('作者赞过'), findsOneWidget);
+    expect(find.text('楼主'), findsOneWidget);
+    expect(find.text('本书作者'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('本书作者')).dy,
+      closeTo(tester.getCenter(find.text('夜航')).dy, 1),
+    );
+    expect(find.text('作者'), findsNothing);
+  });
 
   testWidgets(
     'restores scroll and loaded pages and resumes from the last cursor',
