@@ -81,6 +81,7 @@ extension _ReaderToc on _ReaderPageState {
       AiReadingController.instance.cancelPrefetch();
       _closeSelectionBar(clearSelection: true);
       _setState(() {
+        if (matched < 0) _desktopComments = null;
         _chapters = chapters;
         _index = next;
         // Joined scroll caches use numeric indices; recreate them after remapping.
@@ -252,6 +253,7 @@ extension _ReaderToc on _ReaderPageState {
       _setState(() {
         _sourceChapters = res.book.chapters;
         _chapters = ordered;
+        _desktopComments = null;
         _index = nextIndex;
         _setControlsVisible(false);
       });

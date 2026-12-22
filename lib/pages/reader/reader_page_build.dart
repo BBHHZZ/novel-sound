@@ -151,7 +151,7 @@ extension _ReaderPageBuild on _ReaderPageState {
     bool? canToggleFullscreen,
     bool? canToggleMiniWindow,
   }) {
-    if (!isWindowsDesktop) return;
+    if (!isMediaDesktop) return;
     if (canToggleSidebar != null) {
       _desktopCanToggleSidebar = canToggleSidebar;
     }
@@ -161,31 +161,35 @@ extension _ReaderPageBuild on _ReaderPageState {
     if (canToggleMiniWindow != null) {
       _desktopCanToggleMiniWindow = canToggleMiniWindow;
     }
+    if (!isWindowsDesktop) return;
     if (!_ownsDesktopShell) {
       DesktopShellState.clearReaderChrome(_desktopShellOwner);
       return;
     }
+    DesktopShellState.setReaderChrome(_desktopChrome());
+  }
+
+  DesktopReaderChrome _desktopChrome() {
     final colors = _desktopChromePalette();
-    DesktopShellState.setReaderChrome(
-      DesktopReaderChrome(
-        owner: _desktopShellOwner,
-        title: widget.title,
-        isDark: colors.isDark,
-        isEink: colors.isEink,
-        barBackground: colors.barBackground,
-        surface: colors.surface,
-        hoverBackground: colors.hoverBackground,
-        border: colors.border,
-        ink: colors.ink,
-        muted: colors.muted,
-        accent: colors.accent,
-        canToggleSidebar: _desktopCanToggleSidebar,
-        sidebarOpen: _preferences.desktopSidebarOpen,
-        canToggleFullscreen: _desktopCanToggleFullscreen,
-        canToggleMiniWindow: _desktopCanToggleMiniWindow,
-        onToggleSidebar: _toggleDesktopSidebar,
-        onToggleMiniWindow: _toggleReaderMiniWindow,
-      ),
+    return DesktopReaderChrome(
+      owner: _desktopShellOwner,
+      title: widget.title,
+      isDark: colors.isDark,
+      isEink: colors.isEink,
+      barBackground: colors.barBackground,
+      surface: colors.surface,
+      hoverBackground: colors.hoverBackground,
+      border: colors.border,
+      ink: colors.ink,
+      muted: colors.muted,
+      accent: colors.accent,
+      canToggleSidebar: _desktopCanToggleSidebar,
+      sidebarOpen: _desktopDirectoryDocked,
+      canToggleFullscreen: _desktopCanToggleFullscreen,
+      canToggleMiniWindow: _desktopCanToggleMiniWindow,
+      onToggleSidebar: _desktopToggleDirectory,
+      onToggleMiniWindow: _toggleReaderMiniWindow,
+      actions: _desktopActions(),
     );
   }
 
@@ -218,7 +222,7 @@ extension _ReaderPageBuild on _ReaderPageState {
         !keyboard.isMetaPressed &&
         !keyboard.isShiftPressed;
 
-    if (isWindowsDesktop &&
+    if (isMediaDesktop &&
         key == LogicalKeyboardKey.keyB &&
         keyboard.isControlPressed &&
         !keyboard.isAltPressed &&
@@ -233,7 +237,7 @@ extension _ReaderPageBuild on _ReaderPageState {
       }
       return KeyEventResult.handled;
     }
-    if (isWindowsDesktop &&
+    if (isMediaDesktop &&
         key == LogicalKeyboardKey.keyM &&
         keyboard.isControlPressed &&
         !keyboard.isAltPressed &&
@@ -247,11 +251,15 @@ extension _ReaderPageBuild on _ReaderPageState {
         null) {
       return KeyEventResult.ignored;
     }
-    if (isWindowsDesktop && key == LogicalKeyboardKey.f11 && noModifiers) {
+    if (isMediaDesktop && key == LogicalKeyboardKey.f11 && noModifiers) {
       unawaited(DesktopPlatform.instance.setFullscreen(!fullscreen));
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape) {
+      if (_desktopComments != null && _canDockDesktopComments) {
+        _closeDesktopComments();
+        return KeyEventResult.handled;
+      }
       if (fullscreen) {
         unawaited(DesktopPlatform.instance.setFullscreen(false));
         return KeyEventResult.handled;
@@ -289,7 +297,7 @@ extension _ReaderPageBuild on _ReaderPageState {
   }
 
   Widget _buildReader(BuildContext context) {
-    if (!isWindowsDesktop) {
+    if (!isMediaDesktop) {
       if (!TabletLayout.activeOf(context)) return _buildReaderSurface(context);
       final viewport = MediaQuery.sizeOf(context);
       final spread =
@@ -317,192 +325,46 @@ extension _ReaderPageBuild on _ReaderPageState {
             DesktopMiniWindowMode.reader;
         return LayoutBuilder(
           builder: (context, bounds) {
-            const sidebarWidth = 248.0;
-            final columnMode = _displayPreferences.columnMode;
-            final automaticSpreadWithoutSidebar =
-                _paged &&
-                columnMode == ReaderColumnMode.auto &&
-                columnMode.resolveColumns(
-                      Size(bounds.maxWidth, bounds.maxHeight),
-                    ) >
-                    1;
-            final sidebarWouldDisableAutomaticSpread =
-                automaticSpreadWithoutSidebar &&
-                columnMode.resolveColumns(
-                      Size(bounds.maxWidth - sidebarWidth, bounds.maxHeight),
-                    ) ==
-                    1;
+            final ownBar =
+                !miniWindow && !fullscreen && !(hasFrame && isWindowsDesktop);
+            final top = miniWindow ? 32.0 : (ownBar ? 52.0 : 0.0);
+            final view = Size(
+              bounds.maxWidth,
+              math.max(0, bounds.maxHeight - top),
+            );
+            final columns = _displayPreferences.columnMode;
+            final layout = DesktopReaderLayout.resolve(
+              view: view,
+              directory:
+                  !fullscreen && !miniWindow && _preferences.desktopSidebarOpen,
+              comments: !miniWindow && _desktopComments != null,
+              directoryWidth: _menuSettings
+                  .integer('desktopDirectoryWidth', 272)
+                  .toDouble(),
+              commentsWidth: _menuSettings
+                  .integer('desktopCommentsWidth', 416)
+                  .toDouble(),
+              pageWidth: _desktopPageWidth,
+              spreadAt: (size) =>
+                  !miniWindow && _paged && columns.resolveColumns(size) > 1,
+              protectSpread: columns == ReaderColumnMode.auto,
+            );
+            _canDockDesktopComments = !miniWindow && layout.canDockComments;
+            _desktopDirectoryDocked = layout.directoryWidth > 0;
             final canDockSidebar =
-                !fullscreen &&
-                !miniWindow &&
-                bounds.maxWidth >= 1000 &&
-                !sidebarWouldDisableAutomaticSpread;
-            final canToggleFullscreen =
-                !fullscreen && !miniWindow && bounds.maxWidth >= 700;
-            final canToggleMiniWindow = !fullscreen && !miniWindow;
-            final showSidebar =
-                canDockSidebar && _preferences.desktopSidebarOpen;
+                !fullscreen && !miniWindow && layout.canDockDirectory;
+            _canDockDesktopDirectory = canDockSidebar;
             _syncDesktopShell(
-              canToggleSidebar: canDockSidebar,
-              canToggleFullscreen: canToggleFullscreen,
-              canToggleMiniWindow: canToggleMiniWindow,
+              canToggleSidebar: !miniWindow,
+              canToggleFullscreen: !miniWindow,
+              canToggleMiniWindow: !fullscreen && !miniWindow,
             );
-            final viewport = Size(
-              bounds.maxWidth - (showSidebar ? sidebarWidth : 0),
-              bounds.maxHeight - (miniWindow ? 32.0 : 0.0),
+            Widget titleBar() => DesktopReaderTopBar(
+              chrome: _desktopChrome(),
+              onBack: () => Navigator.of(context).pop(),
             );
-            final wideSpread =
-                !miniWindow &&
-                _paged &&
-                _displayPreferences.columnMode.resolveColumns(viewport) > 1;
-            // 阅读纸宽：分栏时铺满可用窗口，只留设置里的水平内边距。
-            //
-            // 之前不论窗口多宽都吃 max(1440, 高度 + 1)（单栏 880）。4K 屏 175%
-            // 缩放下窗口逻辑宽 2194dp，纸只有 1440dp，两侧各空 377dp——首页早已
-            // 按「桌面不吃固定 1440」处理（见 home_page.dart），阅读页同理。
-            //
-            // 单栏 / 滚动模式铺满就是九十来字一行，眼睛跟不住，所以保留
-            // 1040dp 上限（21px 字号下约四十字）。
-            final paperMaxWidth = wideSpread
-                ? viewport.width
-                : math.min(viewport.width, 1040.0);
-            final readingArea = Stack(
-              fit: StackFit.expand,
-              children: [
-                Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: paperMaxWidth),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Listener(
-                          onPointerSignal: _desktopScroll,
-                          child: _buildReaderSurface(context),
-                        ),
-                        Positioned.fill(
-                          child: IgnorePointer(
-                            child: ValueListenableBuilder<double>(
-                              valueListenable: DesktopPlatform.readerBrightness,
-                              builder: (_, brightness, _) => ColoredBox(
-                                color: Colors.black.withValues(
-                                  alpha: 1 - brightness,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (!miniWindow &&
-                    bounds.maxWidth >= 700 &&
-                    (fullscreen || !hasFrame))
-                  ValueListenableBuilder<bool>(
-                    valueListenable: _controlsVisibility,
-                    builder: (context, controls, _) {
-                      final showUtilityPill =
-                          !showSidebar || controls || fullscreen;
-                      if (!showUtilityPill) {
-                        return const SizedBox.shrink();
-                      }
-                      return Positioned(
-                        top: 12,
-                        left: 12,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: chromeColors.barBackground.withValues(
-                              alpha: 0.92,
-                            ),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: chromeColors.border),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (canDockSidebar)
-                                IconButton(
-                                  key: const Key(
-                                    'reader-desktop-sidebar-toggle',
-                                  ),
-                                  tooltip: _preferences.desktopSidebarOpen
-                                      ? '收起目录 (Ctrl+B)'
-                                      : '展开目录 (Ctrl+B)',
-                                  visualDensity: VisualDensity.compact,
-                                  constraints: const BoxConstraints.tightFor(
-                                    width: 34,
-                                    height: 32,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  onPressed: _toggleDesktopSidebar,
-                                  icon: Icon(
-                                    _preferences.desktopSidebarOpen
-                                        ? LucideIcons.panel_left_close
-                                        : LucideIcons.panel_left_open,
-                                    size: 16,
-                                    color: chromeColors.ink,
-                                  ),
-                                ),
-                              if (!fullscreen)
-                                IconButton(
-                                  key: const Key(
-                                    'reader-desktop-mini-window-toggle',
-                                  ),
-                                  tooltip: '迷你窗阅读 (Ctrl+M)',
-                                  visualDensity: VisualDensity.compact,
-                                  constraints: const BoxConstraints.tightFor(
-                                    width: 34,
-                                    height: 32,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  onPressed: _toggleReaderMiniWindow,
-                                  icon: Icon(
-                                    LucideIcons.picture_in_picture_2,
-                                    size: 15,
-                                    color: chromeColors.ink,
-                                  ),
-                                ),
-                              IconButton(
-                                key: const Key(
-                                  'reader-desktop-fullscreen-toggle',
-                                ),
-                                tooltip: fullscreen
-                                    ? '退出全屏 (F11)'
-                                    : '全屏阅读 (F11)',
-                                visualDensity: VisualDensity.compact,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 34,
-                                  height: 32,
-                                ),
-                                padding: EdgeInsets.zero,
-                                onPressed: () => unawaited(
-                                  DesktopPlatform.instance.setFullscreen(
-                                    !fullscreen,
-                                  ),
-                                ),
-                                icon: Icon(
-                                  fullscreen
-                                      ? LucideIcons.minimize_2
-                                      : LucideIcons.maximize_2,
-                                  size: 15,
-                                  color: chromeColors.ink,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-              ],
-            );
-            return DecoratedBox(
-              decoration: BoxDecoration(
-                color: _effectiveBackgroundColor,
-                border: miniWindow
-                    ? Border.all(color: chromeColors.border)
-                    : null,
-              ),
+            return ColoredBox(
+              color: _effectiveBackgroundColor,
               child: Focus(
                 focusNode: _desktopFocusNode,
                 autofocus: true,
@@ -513,57 +375,132 @@ extension _ReaderPageBuild on _ReaderPageState {
                   fullscreen: fullscreen,
                   miniWindow: miniWindow,
                 ),
-                child: miniWindow
-                    ? Column(
-                        children: [
-                          _ReaderMiniWindowBar(
-                            title: _displayChapterTitle.trim().isNotEmpty
-                                ? _displayChapterTitle
-                                : widget.title,
-                            barBackground: chromeColors.barBackground,
-                            border: chromeColors.border,
-                            hoverBackground: chromeColors.hoverBackground,
-                            ink: chromeColors.ink,
-                            muted: chromeColors.muted,
-                            accent: chromeColors.accent,
-                            eink: chromeColors.isEink,
-                            onRestore: () => unawaited(
-                              DesktopPlatform.instance.exitMiniWindow(),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Keep this subtree mounted while docking or resizing a panel.
+                    Positioned(
+                      key: const ValueKey('desktop-reader-page'),
+                      top: top,
+                      bottom: 0,
+                      left: layout.left,
+                      width: layout.width,
+                      child: MouseRegion(
+                        onHover: (e) => _desktopMouseMove(e, view.height),
+                        onExit: (_) => _desktopHover.value = false,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Listener(
+                              onPointerSignal: _desktopScroll,
+                              child: _buildReaderSurface(context),
                             ),
-                          ),
-                          Expanded(child: readingArea),
-                        ],
-                      )
-                    : Row(
-                        children: [
-                          if (showSidebar)
-                            DesktopChapterSidebar(
-                              key: const ValueKey(
-                                'reader-desktop-chapter-sidebar',
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: ValueListenableBuilder<double>(
+                                  valueListenable:
+                                      DesktopPlatform.readerBrightness,
+                                  builder: (_, brightness, _) => ColoredBox(
+                                    color: Colors.black.withValues(
+                                      alpha: 1 - brightness,
+                                    ),
+                                  ),
+                                ),
                               ),
-                              width: sidebarWidth,
-                              chapters: _chapters,
-                              currentIndex: _index,
-                              backgroundColor: chromeColors.barBackground,
-                              borderColor: chromeColors.border,
-                              textColor: chromeColors.ink,
-                              mutedColor: chromeColors.muted,
-                              accentColor: chromeColors.accent,
-                              inputFillColor: chromeColors.surface,
-                              hoverColor: chromeColors.hoverBackground,
-                              eink: chromeColors.isEink,
-                              collapseTooltip: '收起目录 (Ctrl+B)',
-                              onCollapse: () => _setDesktopSidebarOpen(false),
-                              onSelected: (index) {
-                                FocusManager.instance.primaryFocus?.unfocus();
-                                _desktopFocusNode.requestFocus();
-                                unawaited(_jumpToChapter(index));
-                              },
-                              content: _desktopTocContent(),
                             ),
-                          Expanded(child: readingArea),
-                        ],
+                          ],
+                        ),
                       ),
+                    ),
+                    if (_desktopDirectoryDocked)
+                      Positioned(
+                        top: top,
+                        bottom: 0,
+                        left: 0,
+                        width: layout.directoryWidth,
+                        child: DesktopChapterSidebar(
+                          key: const ValueKey('reader-desktop-chapter-sidebar'),
+                          width: layout.directoryWidth,
+                          chapters: _chapters,
+                          currentIndex: _index,
+                          backgroundColor: chromeColors.barBackground,
+                          borderColor: chromeColors.border,
+                          textColor: chromeColors.ink,
+                          mutedColor: chromeColors.muted,
+                          accentColor: chromeColors.accent,
+                          inputFillColor: chromeColors.surface,
+                          hoverColor: chromeColors.hoverBackground,
+                          eink: chromeColors.isEink,
+                          collapseTooltip: '收起目录 (Ctrl+B)',
+                          onCollapse: () => _setDesktopSidebarOpen(false),
+                          onSelected: (index) {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            _desktopFocusNode.requestFocus();
+                            unawaited(_jumpToChapter(index));
+                          },
+                          content: _desktopTocContent(),
+                        ),
+                      ),
+                    if (layout.commentsWidth > 0)
+                      Positioned(
+                        top: top,
+                        bottom: 0,
+                        right: 0,
+                        width: layout.commentsWidth,
+                        child: _buildDesktopComments(),
+                      ),
+                    if (_desktopDirectoryDocked)
+                      _desktopDivider(layout, top, view.width, directory: true),
+                    if (layout.commentsWidth > 0)
+                      _desktopDivider(
+                        layout,
+                        top,
+                        view.width,
+                        directory: false,
+                      ),
+                    if (miniWindow)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: top,
+                        child: _ReaderMiniWindowBar(
+                          title: _displayChapterTitle.trim().isNotEmpty
+                              ? _displayChapterTitle
+                              : widget.title,
+                          barBackground: chromeColors.barBackground,
+                          border: chromeColors.border,
+                          hoverBackground: chromeColors.hoverBackground,
+                          ink: chromeColors.ink,
+                          muted: chromeColors.muted,
+                          accent: chromeColors.accent,
+                          eink: chromeColors.isEink,
+                          onRestore: () => unawaited(
+                            DesktopPlatform.instance.exitMiniWindow(),
+                          ),
+                        ),
+                      ),
+                    if (ownBar)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: top,
+                        child: titleBar(),
+                      ),
+                    if (fullscreen && !miniWindow)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: 52,
+                        child: _DesktopRevealBar(
+                          controls: _controlsVisible,
+                          child: titleBar(),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             );
           },
@@ -1124,6 +1061,7 @@ extension _ReaderPageBuild on _ReaderPageState {
 
   Widget _buildReaderSurface(BuildContext context) {
     final preset = _effectivePreset;
+    final desktop = isMediaDesktop && !DesktopPlatform.isMiniWindow;
     // One decision per build, from the live scope, never from the animated
     // theme tokens. Archive keeps the Wenku8/glass chrome untouched.
     final classic = AppUiScope.isClassic(context);
@@ -1176,6 +1114,9 @@ extension _ReaderPageBuild on _ReaderPageState {
                       ),
                     ),
                     SafeArea(
+                      minimum: EdgeInsets.only(
+                        bottom: desktop && _desktopDockFixed ? 48 : 0,
+                      ),
                       child: Column(
                         children: [
                           ?_buildReaderHeader(
@@ -1325,7 +1266,8 @@ extension _ReaderPageBuild on _ReaderPageState {
                         child: _buildFullPageTurnOverlay(context, preset),
                       ),
                     ),
-                    if (!classic &&
+                    if (!desktop &&
+                        !classic &&
                         !_settingsPreviewActive &&
                         !_progressPreviewActive)
                       ReaderEdgeBlur(animation: _chrome)
@@ -1333,13 +1275,14 @@ extension _ReaderPageBuild on _ReaderPageState {
                     // style switch, so the pager/menu subtree is never recreated.
                     else
                       const SizedBox.shrink(),
-                    _menuEdge(
-                      top: true,
-                      child: _buildToolbar(preset, classic: classic),
-                    ),
+                    if (!desktop)
+                      _menuEdge(
+                        top: true,
+                        child: _buildToolbar(preset, classic: classic),
+                      ),
                     if (_searchHighlight != null || _bookFindSession != null)
                       Positioned(
-                        top: windowPadding.top + 58,
+                        top: windowPadding.top + (desktop ? 8 : 58),
                         left: 12,
                         right: 12,
                         child: SafeArea(
@@ -1420,22 +1363,30 @@ extension _ReaderPageBuild on _ReaderPageState {
                                   )
                                 : const SizedBox.shrink(),
                           ),
-                          AnimatedBuilder(
-                            animation: _chrome,
-                            child: _buildReaderControls(
-                              preset,
-                              classic: classic,
+                          if (desktop) ...[
+                            if (_controlsVisible &&
+                                !_settingsPreviewActive &&
+                                !_progressPreviewActive)
+                              _buildReaderMenuPlayers(preset, desktop: true),
+                            _desktopDock(preset),
+                          ] else
+                            AnimatedBuilder(
+                              animation: _chrome,
+                              child: _buildReaderControls(
+                                preset,
+                                classic: classic,
+                              ),
+                              builder: (context, child) => Offstage(
+                                offstage:
+                                    _chrome.value == 0 ||
+                                    _settingsPreviewActive,
+                                child: child,
+                              ),
                             ),
-                            builder: (context, child) => Offstage(
-                              offstage:
-                                  _chrome.value == 0 || _settingsPreviewActive,
-                              child: child,
-                            ),
-                          ),
                         ],
                       ),
                     ),
-                    if (classic)
+                    if (classic && !desktop)
                       Positioned.fill(
                         child: AnimatedBuilder(
                           animation: _chrome,

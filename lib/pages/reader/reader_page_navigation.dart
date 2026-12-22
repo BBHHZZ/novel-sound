@@ -4,7 +4,10 @@ part of '../reader_page.dart';
 /// Preview never loads another chapter or saves each intermediate slider stop.
 extension _ReaderPageNavigation on _ReaderPageState {
   ReaderTextSelection? get _paintedSelection =>
-      _selection ?? _searchHighlight ?? _locationHighlight;
+      _selection ??
+      _searchHighlight ??
+      _locationHighlight ??
+      _desktopCommentHighlight;
 
   double? get _chapterLocalFraction {
     if (_loading || !_progressReady || _chapterLayout == null) return null;

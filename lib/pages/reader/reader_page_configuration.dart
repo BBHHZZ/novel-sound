@@ -7,6 +7,7 @@ class _ReaderPageSlider extends StatefulWidget {
     required this.divisions,
     required this.enabled,
     required this.generation,
+    required this.desktop,
     required this.onChangeStart,
     required this.onChanged,
     required this.onChangeEnd,
@@ -18,6 +19,7 @@ class _ReaderPageSlider extends StatefulWidget {
   final int divisions;
   final bool enabled;
   final int generation;
+  final bool desktop;
   final ValueChanged<double> onChangeStart;
   final ValueChanged<double> onChanged;
   final ValueChanged<double> onChangeEnd;
@@ -51,8 +53,31 @@ class _ReaderPageSliderState extends State<_ReaderPageSlider> {
     super.dispose();
   }
 
+  double? _hover;
+
   @override
-  Widget build(BuildContext context) => Slider(
+  Widget build(BuildContext context) {
+    final slider = _slider();
+    if (!widget.desktop || !widget.enabled) return slider;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final width = math.max(1.0, bounds.maxWidth - 16);
+        final page = (((_hover ?? 0) - 8) / width).clamp(0.0, 1.0) * widget.max;
+        return MouseRegion(
+          onHover: (event) => setState(() => _hover = event.localPosition.dx),
+          onExit: (_) => setState(() => _hover = null),
+          child: Tooltip(
+            message: '第 ${page.round() + 1} 页  /  共 ${widget.divisions + 1} 页',
+            preferBelow: false,
+            waitDuration: const Duration(milliseconds: 160),
+            child: slider,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _slider() => Slider(
     key: const ValueKey('reader-page-progress-slider'),
     value: widget.value,
     min: 0,
@@ -256,7 +281,10 @@ extension _ReaderPageConfiguration on _ReaderPageState {
     showProgress: !_controlsVisible,
   );
 
-  Widget _readerPageProgressControl(ReaderThemePreset preset) {
+  Widget _readerPageProgressControl(
+    ReaderThemePreset preset, {
+    bool desktop = false,
+  }) {
     final count = _readerPageCount ?? 1;
     final current = _currentReaderPageIndex(count);
     final enabled = count > 1 && !_loading && _progressReady;
@@ -291,6 +319,7 @@ extension _ReaderPageConfiguration on _ReaderPageState {
                   divisions: math.max(1, count - 1),
                   enabled: enabled,
                   generation: _loadGeneration,
+                  desktop: desktop,
                   onChangeStart: (value) =>
                       _startChapterPagePreview(value.round()),
                   onChanged: (value) =>

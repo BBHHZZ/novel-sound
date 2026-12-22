@@ -6,6 +6,13 @@ import '../services/desktop_platform.dart';
 import '../services/audio_floating_routes.dart';
 import '../widgets/desktop_chapter_sidebar.dart';
 import '../widgets/desktop_shell_scope.dart';
+import '../widgets/reader/desktop_reader_top_bar.dart';
+import '../widgets/reader/desktop_reader_layout.dart';
+import '../widgets/reader/reader_tap_zone_sheet.dart';
+import '../widgets/audio/default_voice_sheet.dart';
+import 'legado_http_tts_page.dart';
+import 'system_tts_settings_page.dart';
+import '../widgets/reader/settings/reader_font_picker_sheet.dart';
 
 import 'dart:async';
 import 'dart:collection';
@@ -174,6 +181,8 @@ part 'reader/reader_page_book_end.dart';
 part 'reader/reader_page_full_search.dart';
 part 'reader/reader_page_progress.dart';
 part 'reader/reader_page_build.dart';
+part 'reader/reader_page_desktop.dart';
+part 'reader/reader_page_desktop_settings.dart';
 part 'reader/reader_page_content.dart';
 part 'reader/reader_page_joined_content.dart';
 part 'reader/reader_page_video.dart';
@@ -498,6 +507,9 @@ class _ReaderPageState extends State<ReaderPage>
     _bookmarkStore.changes.addListener(_refreshPageBookmarks);
     unawaited(_refreshPageBookmarks());
     _preferencesFuture = _loadPreferences();
+    if (isMediaDesktop) {
+      ShelfStore.instance.listenable.addListener(_onDesktopShelfChanged);
+    }
     if (_sourceChapters.isEmpty) {
       _loading = false;
       _error = '暂无可阅读章节';
@@ -514,6 +526,7 @@ class _ReaderPageState extends State<ReaderPage>
   void didUpdateWidget(covariant ReaderPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.bookId != widget.bookId) {
+      _desktopComments = null;
       _stopAutoTurn();
       _tocWordCounts.clear();
     }
@@ -615,8 +628,12 @@ class _ReaderPageState extends State<ReaderPage>
     _autoReadDisposed = true;
     _autoRead.removeListener(_autoReadChangedListener);
     DramaFeaturePreferences.instance.enabled.removeListener(_onDramaChanged);
-    if (isWindowsDesktop) {
-      DesktopShellState.clearReaderChrome(_desktopShellOwner);
+    _desktopHover.dispose();
+    if (isMediaDesktop) {
+      ShelfStore.instance.listenable.removeListener(_onDesktopShelfChanged);
+      if (isWindowsDesktop) {
+        DesktopShellState.clearReaderChrome(_desktopShellOwner);
+      }
       if (DesktopPlatform.miniWindowMode.value ==
           DesktopMiniWindowMode.reader) {
         unawaited(DesktopPlatform.instance.exitMiniWindow());
@@ -777,22 +794,6 @@ class _ReaderPageState extends State<ReaderPage>
       ),
       child: Builder(builder: _buildReader),
     );
-    if (!isMediaDesktop) return reader;
-    // Windows handles desktop shortcuts (including find, sidebar, fullscreen,
-    // mini-window and space/arrow/page paging) inside _buildReader so the
-    // FocusNode stays synced with sidebar/fullscreen/mini-window state.
-    if (isWindowsDesktop) return reader;
-    return Focus(
-      focusNode: _desktopFocusNode,
-      autofocus: true,
-      onKeyEvent: (node, event) => _handleDesktopKeyEvent(
-        node,
-        event,
-        canDockSidebar: false,
-        fullscreen: DesktopPlatform.fullscreen.value,
-        miniWindow: false,
-      ),
-      child: reader,
-    );
+    return reader;
   }
 }

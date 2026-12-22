@@ -50,6 +50,11 @@ class ReaderIdeasSheet extends StatefulWidget {
   final bool hideImages;
   final ValueChanged<bool>? onHideImagesChanged;
 
+  /// Without a dock callback the existing modal header and interactions remain.
+  final VoidCallback? onDockClose;
+  final String? quote;
+  final VoidCallback? onLocate;
+
   const ReaderIdeasSheet({
     super.key,
     required this.ideas,
@@ -62,6 +67,9 @@ class ReaderIdeasSheet extends StatefulWidget {
     this.loadAuthorId,
     this.hideImages = false,
     this.onHideImagesChanged,
+    this.onDockClose,
+    this.quote,
+    this.onLocate,
   });
 
   @override
@@ -272,6 +280,101 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
     final total = (_page?.totalCount ?? 0) > 0
         ? _page!.totalCount
         : _paragraph?.count ?? 0;
+    final close = widget.onDockClose;
+    final title = Text(
+      '$total条评论',
+      key: const Key('reader-ideas-title'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: _textColor,
+        fontSize: 17,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    final media = IconButton(
+      key: const Key('reader-ideas-toggle-media'),
+      tooltip: _hideImages ? '显示头像和图片' : '隐藏头像和图片',
+      onPressed: _toggleHideImages,
+      color: _textColor,
+      iconSize: close == null ? 22 : 19,
+      icon: Icon(_hideImages ? LucideIcons.image_off : LucideIcons.image),
+    );
+    if (close != null) {
+      final quote = widget.quote;
+      final palette = widget.preset.paletteOf(context);
+      return Material(
+        color: palette.sheetColor,
+        child: Column(
+          children: [
+            SizedBox(
+              height: 54,
+              child: Row(
+                children: [
+                  const SizedBox(width: 16),
+                  Expanded(child: title),
+                  media,
+                  IconButton(
+                    key: const Key('reader-ideas-close'),
+                    tooltip: '收起评论',
+                    onPressed: close,
+                    color: _textColor,
+                    iconSize: 19,
+                    icon: const Icon(LucideIcons.x),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+              ),
+            ),
+            if (quote != null && quote.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Tooltip(
+                  message: '回到原段落',
+                  child: Ink(
+                    decoration: BoxDecoration(
+                      color: palette.accentColor.withValues(alpha: .08),
+                      border: Border(
+                        left: BorderSide(width: 2, color: palette.accentColor),
+                      ),
+                    ),
+                    child: InkWell(
+                      key: const Key('reader-ideas-quote'),
+                      onTap: widget.onLocate,
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                quote,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: _textColor,
+                                  fontSize: 14,
+                                  height: 1.5,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Icon(
+                              LucideIcons.undo_2,
+                              size: 16,
+                              color: palette.accentColor,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            Expanded(child: _commentArea()),
+          ],
+        ),
+      );
+    }
     return SafeArea(
       top: false,
       child: Column(
@@ -283,17 +386,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 56),
-                  child: Text(
-                    '$total条评论',
-                    key: const Key('reader-ideas-title'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: _textColor,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  child: title,
                 ),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -313,16 +406,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
                   alignment: Alignment.centerRight,
                   child: Padding(
                     padding: const EdgeInsets.only(right: 4),
-                    child: IconButton(
-                      key: const Key('reader-ideas-toggle-media'),
-                      tooltip: _hideImages ? '显示头像和图片' : '隐藏头像和图片',
-                      onPressed: _toggleHideImages,
-                      color: _textColor,
-                      iconSize: 22,
-                      icon: Icon(
-                        _hideImages ? LucideIcons.image_off : LucideIcons.image,
-                      ),
-                    ),
+                    child: media,
                   ),
                 ),
               ],
@@ -408,6 +492,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
                 .paletteOf(context)
                 .paraCommentMentionColor,
             hideImages: _hideImages,
+            docked: widget.onDockClose != null,
             replyLoader: widget.replyLoader,
             pagedReplyLoader: widget.pagedReplyLoader,
           );
@@ -482,11 +567,13 @@ class _CommentRow extends StatefulWidget {
   pagedReplyLoader;
   final bool byBookAuthor;
   final bool hideImages;
+  final bool docked;
 
   const _CommentRow({
     super.key,
     required this.comment,
     required this.byBookAuthor,
+    required this.docked,
     required this.textColor,
     required this.mutedColor,
     required this.mentionColor,
@@ -918,7 +1005,10 @@ class _CommentRowState extends State<_CommentRow>
                 if (bodyVisible && comment.imageUrls.isNotEmpty) ...[
                   if (comment.text.isNotEmpty) const SizedBox(height: 8),
                   if (!widget.hideImages || _revealImages)
-                    CommentImages(imageUrls: comment.imageUrls)
+                    CommentImages(
+                      imageUrls: comment.imageUrls,
+                      docked: widget.docked,
+                    )
                   else
                     _HiddenImagesPlaceholder(
                       key: ValueKey('reader_ideas_hidden_images_${comment.id}'),
@@ -1042,6 +1132,7 @@ class _CommentRowState extends State<_CommentRow>
                     mutedColor: mutedColor,
                     mentionColor: widget.mentionColor,
                     hideImages: widget.hideImages,
+                    docked: widget.docked,
                     revealedReplyKeys: _revealedReplyKeys,
                     onRevealReplyImages: (replyKey) {
                       setState(() => _revealedReplyKeys.add(replyKey));
@@ -1107,6 +1198,7 @@ class _ReplyList extends StatelessWidget {
   final Color mutedColor;
   final Color mentionColor;
   final bool hideImages;
+  final bool docked;
   final Set<String> revealedReplyKeys;
   final ValueChanged<String> onRevealReplyImages;
 
@@ -1119,6 +1211,7 @@ class _ReplyList extends StatelessWidget {
     required this.mutedColor,
     required this.mentionColor,
     required this.hideImages,
+    required this.docked,
     required this.revealedReplyKeys,
     required this.onRevealReplyImages,
   });
@@ -1149,6 +1242,7 @@ class _ReplyList extends StatelessWidget {
                 mutedColor: mutedColor,
                 mentionColor: mentionColor,
                 hideImages: hideImages,
+                docked: docked,
                 imagesRevealed: revealedReplyKeys.contains(replyKey),
                 onRevealImages: () => onRevealReplyImages(replyKey),
               );
@@ -1168,6 +1262,7 @@ class _ReplyTile extends StatelessWidget {
   final Color mutedColor;
   final Color mentionColor;
   final bool hideImages;
+  final bool docked;
   final bool imagesRevealed;
   final VoidCallback onRevealImages;
 
@@ -1179,6 +1274,7 @@ class _ReplyTile extends StatelessWidget {
     required this.mutedColor,
     required this.mentionColor,
     required this.hideImages,
+    required this.docked,
     required this.imagesRevealed,
     required this.onRevealImages,
   });
@@ -1255,7 +1351,7 @@ class _ReplyTile extends StatelessWidget {
               if (reply.imageUrls.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 if (!hideImages || imagesRevealed)
-                  CommentImages(imageUrls: reply.imageUrls)
+                  CommentImages(imageUrls: reply.imageUrls, docked: docked)
                 else
                   _HiddenImagesPlaceholder(
                     key: ValueKey('reader_reply_hidden_images_$replyKey'),

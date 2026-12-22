@@ -4,11 +4,36 @@ part of '../reader_page.dart';
 final Expando<Map<String, BookCommentPage>> _readerParagraphPages =
     Expando<Map<String, BookCommentPage>>('readerParagraphPages');
 
+/// Keep a snapshot independent of the bubble switch. Joined scrolling may
+/// advance the active chapter while the user is still reading the discussion.
+class _DesktopComments {
+  _DesktopComments(
+    this.chapter,
+    this.ideas,
+    this.paraIndex,
+    ReaderChapterLayout? source,
+  ) {
+    quote = blockIn(source)?.text.trim();
+  }
+
+  final Chapter chapter;
+  final ChapterIdeas ideas;
+  final int? paraIndex;
+  late final String? quote;
+
+  ReaderContentBlock? blockIn(ReaderChapterLayout? layout) {
+    if (layout == null || paraIndex == null) return null;
+    for (final block in layout.blocks) {
+      if (!block.isImage && block.paraIndex == paraIndex) return block;
+    }
+    return null;
+  }
+}
+
 /// Paragraph ideas (段评) loading and the ideas sheet.
 extension _ReaderPageIdeas on _ReaderPageState {
-  /// The 段评 switch reuses [ReaderPreferences.showParagraphBubbles]. When it is
-  /// off the reader skips everything 段评 feeds: loading, neighbour prefetch,
-  /// the ideas-driven re-measure and the 段评 sheet itself.
+  /// Turning bubbles off stops new comment lookups, but an already docked
+  /// discussion can still be read and closed independently.
   bool get _paragraphCommentsEnabled => _preferences.showParagraphBubbles;
 
   /// Whether this book can load paragraph ideas at all (the same guards as
@@ -92,9 +117,7 @@ extension _ReaderPageIdeas on _ReaderPageState {
     }
   }
 
-  /// Flips the 段评 switch from the toolbar. Turning it off drops the loaded
-  /// ideas (and their cache) so nothing 段评-driven stays on screen; turning it
-  /// back on fetches the current chapter's ideas again.
+  /// This switch controls new bubbles, not an existing desktop discussion.
   void _toggleParagraphComments() {
     _previewPreferences(
       _preferences.copyWith(
@@ -163,20 +186,79 @@ extension _ReaderPageIdeas on _ReaderPageState {
     return false;
   }
 
-  Future<void> _showIdeas({
-    int? focusParaIndex,
-    Chapter? sourceChapter,
-    ChapterIdeas? sourceIdeas,
-    Offset? anchor,
-  }) async {
-    final ideaSnapshot = sourceIdeas ?? _ideas;
-    if (!_paragraphCommentsEnabled || ideaSnapshot.isEmpty) return;
-    // 官方 `above_comment_px`: keep the paragraph under discussion visible above
-    // the list. Only the long-press entry knows where it pressed; the bubble
-    // entry keeps the screenshot-matched resting height.
-    final initialFactor = _ideasPanelFactor(anchor);
-    _setControlsVisible(false);
-    final chapter = sourceChapter ?? _chapters[_index];
+  ReaderTextSelection? get _desktopCommentHighlight {
+    final dock = _desktopComments;
+    if (dock == null ||
+        !_canDockDesktopComments ||
+        _chapters.isEmpty ||
+        dock.chapter.itemId != _chapter.itemId) {
+      return null;
+    }
+    final block = dock.blockIn(_chapterLayout);
+    if (block == null || block.end <= block.start) return null;
+    return ReaderTextSelection(start: block.start, end: block.end);
+  }
+
+  void _closeDesktopComments() {
+    if (_desktopComments == null) return;
+    _setState(() => _desktopComments = null);
+  }
+
+  void _dockComments(Chapter chapter, ChapterIdeas ideas, int? paragraph) {
+    final index = _chapters.indexWhere((item) => item.itemId == chapter.itemId);
+    if (index < 0) return;
+    final layout = index == _index
+        ? _chapterLayout
+        : _joinedKey.currentState?.chapterAt(index)?.layout;
+    _setState(() {
+      _desktopComments = _DesktopComments(chapter, ideas, paragraph, layout);
+    });
+  }
+
+  Future<void> _locateDesktopComment(_DesktopComments dock) async {
+    final index = _chapters.indexWhere(
+      (item) => item.itemId == dock.chapter.itemId,
+    );
+    if (index < 0 || _changingChapter || _loading) return;
+    final generation = ++_readerNavigationGeneration;
+    if (index != _index) {
+      await _jumpToChapter(
+        index,
+        navigationGeneration: generation,
+        isCurrent: () => _desktopComments == dock,
+      );
+      if (!mounted || generation != _readerNavigationGeneration) return;
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!mounted ||
+        generation != _readerNavigationGeneration ||
+        _chapters.isEmpty ||
+        _chapter.itemId != dock.chapter.itemId) {
+      return;
+    }
+    final block = dock.blockIn(_chapterLayout);
+    if (block == null) {
+      _showMessage('未找到原段落');
+      return;
+    }
+    await _landAtOffset(block.start, end: block.end);
+  }
+
+  Widget _buildDesktopComments() {
+    final dock = _desktopComments;
+    if (dock == null) return const SizedBox.shrink();
+    return _readerOverlay(
+      _effectivePreset,
+      _commentsSheet(dock.chapter, dock.ideas, dock.paraIndex, dock: dock),
+    );
+  }
+
+  ReaderIdeasSheet _commentsSheet(
+    Chapter chapter,
+    ChapterIdeas ideaSnapshot,
+    int? focusParaIndex, {
+    _DesktopComments? dock,
+  }) {
     final ideaVersion = chapter.version.isEmpty
         ? ideaSnapshot.itemVersion
         : chapter.version;
@@ -190,6 +272,87 @@ extension _ReaderPageIdeas on _ReaderPageState {
     // here makes reopen instant while pagination still hits the network.
     final paragraphPages = _readerParagraphPages[this] ??=
         <String, BookCommentPage>{};
+    return ReaderIdeasSheet(
+      key: dock == null
+          ? null
+          : ValueKey((chapter.itemId, ideaVersion, focusParaIndex)),
+      onDockClose: dock == null ? null : _closeDesktopComments,
+      quote: dock?.quote,
+      onLocate: dock == null
+          ? null
+          : () => unawaited(_locateDesktopComment(dock)),
+      ideas: ideaSnapshot,
+      preset: _effectivePreset,
+      // Each bubble opens only that paragraph's comments.
+      initialParaIndex: focusParaIndex,
+      hideImages: _preferences.hideParagraphCommentImagesFor(_effectivePreset),
+      onHideImagesChanged: (hide) {
+        _previewPreferences(
+          _preferences.copyWith(
+            paragraphCommentImageMode: hide
+                ? ReaderParagraphCommentImageMode.hide
+                : ReaderParagraphCommentImageMode.show,
+          ),
+        );
+        unawaited(_savePreferences());
+      },
+      loadComments: (paragraph, cursor) async {
+        final firstPage = cursor == null || cursor.isEmpty;
+        final key =
+            '${_shelfEntry.id}\u0000${chapter.itemId}\u0000$ideaVersion'
+            '\u0000${paragraph.paraIndex}\u0000'
+            '${_preferences.paragraphCommentCount}';
+        if (firstPage) {
+          final cached = paragraphPages[key];
+          if (cached != null) return cached;
+        }
+        final resolver = widget.commentResolver;
+        final page = resolver != null
+            ? await resolver(chapter.itemId, paragraph, cursor)
+            : await _defaultComments(
+                chapter,
+                paragraph,
+                ideaSnapshot.itemVersion,
+                cursor,
+              );
+        // Never cache an empty first page: an upstream hiccup must not
+        // masquerade as "this paragraph has no comments" on reopen.
+        if (firstPage && page.comments.isNotEmpty) {
+          paragraphPages[key] = page;
+          while (paragraphPages.length > 48) {
+            paragraphPages.remove(paragraphPages.keys.first);
+          }
+        }
+        return page;
+      },
+      // 回复按需展开（issue #95）。与段评正文同一套「注入即离线」
+      // 约定：调用方自己提供数据时不接网络，也就不给可点的回复入口。
+      pagedReplyLoader: replyLoader,
+      authorId: widget.bookDetail?.author.id ?? '',
+      loadAuthorId: replyLoader == null
+          ? null
+          : () async => (await _loadReaderBookDetail()).author.id,
+    );
+  }
+
+  Future<void> _showIdeas({
+    int? focusParaIndex,
+    Chapter? sourceChapter,
+    ChapterIdeas? sourceIdeas,
+    Offset? anchor,
+  }) async {
+    final ideaSnapshot = sourceIdeas ?? _ideas;
+    if (!_paragraphCommentsEnabled || ideaSnapshot.isEmpty) return;
+    final chapter = sourceChapter ?? _chapters[_index];
+    if (isMediaDesktop && _canDockDesktopComments) {
+      _dockComments(chapter, ideaSnapshot, focusParaIndex);
+      return;
+    }
+    // 官方 `above_comment_px`: keep the paragraph under discussion visible above
+    // the list. Only the long-press entry knows where it pressed; the bubble
+    // entry keeps the screenshot-matched resting height.
+    final initialFactor = _ideasPanelFactor(anchor);
+    _setControlsVisible(false);
     // Keep immersive on while the sheet is open (#57): the sheet pushes a
     // route, which would otherwise release the system bars. The flag is
     // read by [_syncSystemBars] when the route change lands.
@@ -226,61 +389,7 @@ extension _ReaderPageIdeas on _ReaderPageState {
               handleColor: _effectivePreset.isDark
                   ? _effectivePreset.mutedTextColor.withValues(alpha: 0.5)
                   : Colors.black.withValues(alpha: 0.18),
-              child: ReaderIdeasSheet(
-                ideas: ideaSnapshot,
-                preset: _effectivePreset,
-                // Each bubble opens only that paragraph's comments.
-                initialParaIndex: focusParaIndex,
-                hideImages: _preferences.hideParagraphCommentImagesFor(
-                  _effectivePreset,
-                ),
-                onHideImagesChanged: (hide) {
-                  _previewPreferences(
-                    _preferences.copyWith(
-                      paragraphCommentImageMode: hide
-                          ? ReaderParagraphCommentImageMode.hide
-                          : ReaderParagraphCommentImageMode.show,
-                    ),
-                  );
-                  unawaited(_savePreferences());
-                },
-                loadComments: (paragraph, cursor) async {
-                  final firstPage = cursor == null || cursor.isEmpty;
-                  final key =
-                      '${_shelfEntry.id}\u0000${chapter.itemId}\u0000$ideaVersion'
-                      '\u0000${paragraph.paraIndex}\u0000'
-                      '${_preferences.paragraphCommentCount}';
-                  if (firstPage) {
-                    final cached = paragraphPages[key];
-                    if (cached != null) return cached;
-                  }
-                  final resolver = widget.commentResolver;
-                  final page = resolver != null
-                      ? await resolver(chapter.itemId, paragraph, cursor)
-                      : await _defaultComments(
-                          chapter,
-                          paragraph,
-                          ideaSnapshot.itemVersion,
-                          cursor,
-                        );
-                  // Never cache an empty first page: an upstream hiccup must not
-                  // masquerade as "this paragraph has no comments" on reopen.
-                  if (firstPage && page.comments.isNotEmpty) {
-                    paragraphPages[key] = page;
-                    while (paragraphPages.length > 48) {
-                      paragraphPages.remove(paragraphPages.keys.first);
-                    }
-                  }
-                  return page;
-                },
-                // 回复按需展开（issue #95）。与段评正文同一套「注入即离线」
-                // 约定：调用方自己提供数据时不接网络，也就不给可点的回复入口。
-                pagedReplyLoader: replyLoader,
-                authorId: widget.bookDetail?.author.id ?? '',
-                loadAuthorId: replyLoader == null
-                    ? null
-                    : () async => (await _loadReaderBookDetail()).author.id,
-              ),
+              child: _commentsSheet(chapter, ideaSnapshot, focusParaIndex),
             ),
           );
         },

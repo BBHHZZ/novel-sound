@@ -140,6 +140,11 @@ mixin _ReaderPageFields on State<ReaderPage> {
   ReaderTextSelection? _searchHighlight;
   int _searchNavigationGeneration = 0;
   final Object _desktopShellOwner = Object();
+  final _desktopHover = ValueNotifier<bool>(false);
+  _DesktopComments? _desktopComments;
+  bool _canDockDesktopComments = false;
+  bool _desktopDirectoryDocked = false;
+  bool _canDockDesktopDirectory = false;
   final FocusNode _desktopFocusNode = FocusNode(debugLabel: 'reader-desktop');
   bool _desktopCanToggleSidebar = false;
   bool _desktopCanToggleFullscreen = false;

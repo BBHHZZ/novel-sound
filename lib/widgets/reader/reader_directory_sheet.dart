@@ -1679,7 +1679,7 @@ class _ReaderDirectorySheetState extends State<ReaderDirectorySheet>
                 alignment: Alignment.centerLeft,
                 margin: EdgeInsets.only(left: left, right: 20),
                 padding: const EdgeInsets.only(right: 8),
-                decoration: current
+                decoration: current || widget.embedded
                     ? null
                     : BoxDecoration(
                         border: Border(
@@ -1691,7 +1691,7 @@ class _ReaderDirectorySheetState extends State<ReaderDirectorySheet>
                       ),
                 child: Row(
                   children: [
-                    if (current) ...[
+                    if (current && !widget.embedded) ...[
                       Container(
                         width: 6,
                         height: 6,
