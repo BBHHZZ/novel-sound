@@ -4,6 +4,8 @@ part of '../reader_page.dart';
 final Expando<Map<String, BookCommentPage>> _readerParagraphPages =
     Expando<Map<String, BookCommentPage>>('readerParagraphPages');
 
+enum _DockLoad { waiting, empty, failed }
+
 /// Keep a snapshot independent of the bubble switch. Joined scrolling may
 /// advance the active chapter while the user is still reading the discussion.
 class _DesktopComments {
@@ -11,14 +13,16 @@ class _DesktopComments {
     this.chapter,
     this.ideas,
     this.paraIndex,
-    ReaderChapterLayout? source,
-  ) {
+    ReaderChapterLayout? source, {
+    this.status,
+  }) {
     quote = blockIn(source)?.text.trim();
   }
 
   final Chapter chapter;
   final ChapterIdeas ideas;
   final int? paraIndex;
+  final _DockLoad? status;
   late final String? quote;
 
   ReaderContentBlock? blockIn(ReaderChapterLayout? layout) {
@@ -77,10 +81,13 @@ extension _ReaderPageIdeas on _ReaderPageState {
     }
     // Only the production path asks the server for the switch; an injected
     // loader is authoritative and must not pay an extra round trip.
-    if (loader == null && !await _commentsAllowedByServer()) return;
-    if (!mounted || generation != _loadGeneration) return;
+    ChapterIdeas? result;
+    var failed = false;
     try {
+      if (loader == null && !await _commentsAllowedByServer()) return;
+      if (!mounted || generation != _loadGeneration) return;
       final ideas = await (loader ?? _defaultIdeas)(chapter.itemId);
+      result = ideas;
       if (!mounted || generation != _loadGeneration) return;
       if (!_paragraphCommentsEnabled) return;
       if (chapter.itemId != _chapters[_index].itemId) return;
@@ -112,8 +119,17 @@ extension _ReaderPageIdeas on _ReaderPageState {
         unawaited(_refreshCachedChapter(chapter));
       }
     } catch (_) {
-      // Keep the section hidden rather than surfacing a failure. Catches Error
-      // as well as Exception: ideas are decoration, not a page-level failure.
+      failed = true;
+    } finally {
+      if (mounted &&
+          generation == _loadGeneration &&
+          _desktopComments?.status != null &&
+          chapter.itemId == _chapter.itemId &&
+          _paragraphCommentsEnabled) {
+        _setState(
+          () => _resolveDesktopDiscussion(result ?? _ideas, failed: failed),
+        );
+      }
     }
   }
 
@@ -244,9 +260,129 @@ extension _ReaderPageIdeas on _ReaderPageState {
     await _landAtOffset(block.start, end: block.end);
   }
 
+  // Only an open, pinned rail follows the reader. A closed rail stays closed
+  // even when a lookup that began in the previous chapter finishes late.
+  void _followDesktopChapter({ChapterIdeas? joinedIdeas}) {
+    final dock = _desktopComments;
+    if (dock == null) return;
+    if (!_menuSettings.flag(_ReaderDesktop._pinComments)) {
+      if (joinedIdeas == null) _desktopComments = null;
+      return;
+    }
+    if (dock.chapter.itemId == _chapter.itemId &&
+        dock.chapter.version == _chapter.version &&
+        dock.status == null) {
+      return;
+    }
+    _desktopComments = _DesktopComments(
+      _chapter,
+      ChapterIdeas.empty,
+      null,
+      null,
+      status: _DockLoad.waiting,
+    );
+    if (joinedIdeas != null) _resolveDesktopDiscussion(joinedIdeas);
+  }
+
+  void _resolveDesktopDiscussion(ChapterIdeas ideas, {bool failed = false}) {
+    final dock = _desktopComments;
+    if (dock?.status == null || dock!.chapter.itemId != _chapter.itemId) return;
+    // Follow the chapter's own end bucket, never an ordinal from the old text.
+    final paragraph = ideas.withIdeas.lastOrNull;
+    _desktopComments = _DesktopComments(
+      _chapter,
+      ideas,
+      paragraph?.paraIndex,
+      _chapterLayout,
+      status: paragraph != null
+          ? null
+          : failed
+          ? _DockLoad.failed
+          : _DockLoad.empty,
+    );
+  }
+
+  Widget _desktopDiscussionStatus(_DesktopComments dock) {
+    final colors = _desktopChromePalette();
+    final disabled = !_paragraphCommentsEnabled;
+    final retry =
+        !disabled && dock.status == _DockLoad.failed && _error == null;
+    final message = _error != null
+        ? '正文加载失败'
+        : disabled
+        ? '段评已关闭'
+        : switch (dock.status) {
+            _DockLoad.failed => '评论加载失败',
+            _DockLoad.empty => '本章暂无评论',
+            _ => '正在加载评论…',
+          };
+    return Material(
+      color: colors.barBackground,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    dock.chapter.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: colors.ink),
+                  ),
+                ),
+                _desktopPin(directory: false),
+                IconButton(
+                  key: const Key('reader-ideas-close'),
+                  tooltip: '收起评论',
+                  onPressed: _closeDesktopComments,
+                  color: colors.ink,
+                  icon: const Icon(LucideIcons.x, size: 18),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(message, style: TextStyle(color: colors.muted)),
+                  if (retry || disabled && _error == null)
+                    TextButton(
+                      onPressed: () {
+                        _setState(() => _followDesktopChapter());
+                        if (disabled) {
+                          _toggleParagraphComments();
+                        } else {
+                          unawaited(_loadIdeas(_chapter, _loadGeneration));
+                        }
+                      },
+                      child: Text(disabled ? '开启段评' : '重试'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  ReaderIdeasMemory _discussionMemory((String, String, int?, int) key) {
+    final memory = _desktopCommentMemory.remove(key) ?? ReaderIdeasMemory();
+    _desktopCommentMemory[key] = memory;
+    if (_desktopCommentMemory.length > 12) {
+      _desktopCommentMemory.remove(_desktopCommentMemory.keys.first);
+    }
+    return memory;
+  }
+
   Widget _buildDesktopComments() {
     final dock = _desktopComments;
     if (dock == null) return const SizedBox.shrink();
+    if (dock.status != null) return _desktopDiscussionStatus(dock);
     return _readerOverlay(
       _effectivePreset,
       _commentsSheet(dock.chapter, dock.ideas, dock.paraIndex, dock: dock),
@@ -272,10 +408,15 @@ extension _ReaderPageIdeas on _ReaderPageState {
     // here makes reopen instant while pagination still hits the network.
     final paragraphPages = _readerParagraphPages[this] ??=
         <String, BookCommentPage>{};
+    final discussion = (
+      chapter.itemId,
+      ideaVersion,
+      focusParaIndex,
+      _preferences.paragraphCommentCount,
+    );
     return ReaderIdeasSheet(
-      key: dock == null
-          ? null
-          : ValueKey((chapter.itemId, ideaVersion, focusParaIndex)),
+      key: dock == null ? null : ValueKey(discussion),
+      memory: dock == null ? null : _discussionMemory(discussion),
       onDockClose: dock == null ? null : _closeDesktopComments,
       dockPin: dock == null ? null : _desktopPin(directory: false),
       quote: dock?.quote,

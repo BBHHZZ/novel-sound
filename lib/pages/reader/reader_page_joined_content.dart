@@ -218,6 +218,7 @@ extension _ReaderJoinedContent on _ReaderPageState {
         _keepChapterEndAnchor = false;
         _chapterLayout = chapter.layout;
         _ideas = chapter.ideas;
+        _followDesktopChapter(joinedIdeas: chapter.ideas);
         _underlines = chapter.underlines;
         _paragraphUnderlineColors = {
           for (final entry in chapter.paragraphUnderlineColors.entries)

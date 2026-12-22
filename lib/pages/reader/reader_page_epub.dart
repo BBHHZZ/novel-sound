@@ -872,6 +872,7 @@ extension _ReaderPageEpub on _ReaderPageState {
     if (index < 0 || section < 0 || section >= _epubDocument!.sections.length) {
       return;
     }
+    final origin = _desktopAnchor();
     if (index != _index) await _jumpToChapter(index);
     await WidgetsBinding.instance.endOfFrame;
     if (!await _awaitEpubReady(chapterId)) return;
@@ -883,6 +884,7 @@ extension _ReaderPageEpub on _ReaderPageState {
         else
           'offset': 0,
       });
+      _recordDesktopJump(origin);
     } on PlatformException catch (error) {
       if (mounted) _showMessage('本书链接定位失败：${error.message}');
     }

@@ -142,6 +142,12 @@ mixin _ReaderPageFields on State<ReaderPage> {
   final Object _desktopShellOwner = Object();
   final _desktopHover = ValueNotifier<bool>(false);
   _DesktopComments? _desktopComments;
+  final _desktopCommentMemory =
+      <(String, String, int?, int), ReaderIdeasMemory>{};
+  final _desktopBack = <_DesktopAnchor>[];
+  final _desktopForward = <_DesktopAnchor>[];
+  Timer? _desktopReturnTimer;
+  bool _desktopRestoring = false;
   bool _canDockDesktopComments = false;
   bool _desktopDirectoryDocked = false;
   bool _canDockDesktopDirectory = false;

@@ -423,6 +423,7 @@ extension _ReaderPageNavigation on _ReaderPageState {
       _showMessage('正文已更新，请重新查找');
       return;
     }
+    final origin = _desktopAnchor();
     final selected = session.matches[session.selectedIndex];
     _chapterFindSession = session;
     _bookFindSession = null;
@@ -436,6 +437,7 @@ extension _ReaderPageNavigation on _ReaderPageState {
       isCurrent: () => _isCurrentSearchNavigation(searchGeneration),
     );
     if (!_isCurrentSearchNavigation(searchGeneration)) return;
+    _recordDesktopJump(origin);
     _setState(
       () => _searchHighlight = ReaderTextSelection(
         start: selected.start,
@@ -696,7 +698,9 @@ extension _ReaderPageNavigation on _ReaderPageState {
         // A failed earlier navigation must not poison the latest request.
       }
       if (!mounted || generation != _readerNavigationGeneration) return;
+      final origin = _desktopAnchor();
       await _navigateBookmark(selectedMark, generation);
+      if (generation == _readerNavigationGeneration) _recordDesktopJump(origin);
     }();
     _bookmarkNavigationTask = task;
     try {

@@ -182,6 +182,7 @@ part 'reader/reader_page_full_search.dart';
 part 'reader/reader_page_progress.dart';
 part 'reader/reader_page_build.dart';
 part 'reader/reader_page_desktop.dart';
+part 'reader/reader_page_desktop_history.dart';
 part 'reader/reader_page_desktop_settings.dart';
 part 'reader/reader_page_content.dart';
 part 'reader/reader_page_joined_content.dart';
@@ -527,6 +528,7 @@ class _ReaderPageState extends State<ReaderPage>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.bookId != widget.bookId) {
       _desktopComments = null;
+      _resetDesktopNavigation();
       _stopAutoTurn();
       _tocWordCounts.clear();
     }
@@ -628,6 +630,7 @@ class _ReaderPageState extends State<ReaderPage>
     _autoReadDisposed = true;
     _autoRead.removeListener(_autoReadChangedListener);
     DramaFeaturePreferences.instance.enabled.removeListener(_onDramaChanged);
+    _desktopReturnTimer?.cancel();
     _desktopHover.dispose();
     if (isMediaDesktop) {
       ShelfStore.instance.listenable.removeListener(_onDesktopShelfChanged);

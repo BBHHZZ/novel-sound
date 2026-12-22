@@ -251,6 +251,18 @@ extension _ReaderPageBuild on _ReaderPageState {
         null) {
       return KeyEventResult.ignored;
     }
+    if (keyboard.isAltPressed &&
+        !keyboard.isControlPressed &&
+        !keyboard.isMetaPressed &&
+        !keyboard.isShiftPressed &&
+        (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.arrowRight)) {
+      return _travelDesktopHistory(
+            forward: key == LogicalKeyboardKey.arrowRight,
+          )
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
     if (isMediaDesktop && key == LogicalKeyboardKey.f11 && noModifiers) {
       unawaited(DesktopPlatform.instance.setFullscreen(!fullscreen));
       return KeyEventResult.handled;
@@ -392,9 +404,26 @@ extension _ReaderPageBuild on _ReaderPageState {
                           fit: StackFit.expand,
                           children: [
                             Listener(
+                              onPointerDown: (event) {
+                                if (event.kind != PointerDeviceKind.mouse) {
+                                  return;
+                                }
+                                if (event.buttons == kBackMouseButton ||
+                                    event.buttons == kForwardMouseButton) {
+                                  _travelDesktopHistory(
+                                    forward:
+                                        event.buttons == kForwardMouseButton,
+                                  );
+                                }
+                              },
                               onPointerSignal: _desktopScroll,
                               child: _buildReaderSurface(context),
                             ),
+                            if (!miniWindow &&
+                                _desktopReturnTimer != null &&
+                                _desktopBack.isNotEmpty &&
+                                !_loading)
+                              _desktopReturnChip(),
                             Positioned.fill(
                               child: IgnorePointer(
                                 child: ValueListenableBuilder<double>(
@@ -436,7 +465,9 @@ extension _ReaderPageBuild on _ReaderPageState {
                           onSelected: (index) {
                             FocusManager.instance.primaryFocus?.unfocus();
                             _desktopFocusNode.requestFocus();
-                            unawaited(_jumpToChapter(index));
+                            unawaited(
+                              _jumpToChapterId(_chapters[index].itemId),
+                            );
                           },
                           content: _desktopTocContent(),
                         ),

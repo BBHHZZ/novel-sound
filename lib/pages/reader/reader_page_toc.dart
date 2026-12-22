@@ -255,6 +255,7 @@ extension _ReaderToc on _ReaderPageState {
         _sourceChapters = res.book.chapters;
         _chapters = ordered;
         _desktopComments = null;
+        _resetDesktopNavigation();
         _index = nextIndex;
         _setControlsVisible(false);
       });
@@ -293,7 +294,9 @@ extension _ReaderToc on _ReaderPageState {
         FocusManager.instance.primaryFocus?.unfocus();
         _desktopFocusNode.requestFocus();
       }
+      final origin = _desktopAnchor();
       await _jumpToChapter(index);
+      if (mounted && _chapter.itemId == id) _recordDesktopJump(origin);
     }
   }
 

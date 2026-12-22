@@ -483,6 +483,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
         // opened again. This keeps the first layout identical to the final one;
         // refetching below may still update them if the data changed.
         _ideas = ideas;
+        if (ideas.isNotEmpty) _resolveDesktopDiscussion(ideas);
         _underlines = underlines?.ids ?? const {};
         _paragraphUnderlineColors = underlines?.paragraphColors ?? const {};
         _rangeUnderlines = underlines?.ranges ?? const [];

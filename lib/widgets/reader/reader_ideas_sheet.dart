@@ -19,6 +19,15 @@ import '../system_insets_scope.dart';
 import 'reader_theme.dart';
 import 'heif_illustration_provider.dart';
 
+/// One discussion in a desktop reader session. The reader owns the cache and
+/// uses the same chapter, version and paragraph key as the docked sheet.
+class ReaderIdeasMemory {
+  BookCommentPage? _page;
+  double _offset = 0;
+  final _threads = <String, ({CommentReplyPage page, bool collapsed})>{};
+  final _expandedText = <String>{};
+}
+
 /// Comments for the paragraph whose bubble was tapped.
 ///
 /// Note: the supplied official screenshot defines the sheet layout — see
@@ -52,6 +61,7 @@ class ReaderIdeasSheet extends StatefulWidget {
 
   /// Without a dock callback the existing modal header and interactions remain.
   final VoidCallback? onDockClose;
+  final ReaderIdeasMemory? memory;
   final Widget? dockPin;
   final String? quote;
   final VoidCallback? onLocate;
@@ -69,6 +79,7 @@ class ReaderIdeasSheet extends StatefulWidget {
     this.hideImages = false,
     this.onHideImagesChanged,
     this.onDockClose,
+    this.memory,
     this.dockPin,
     this.quote,
     this.onLocate,
@@ -95,7 +106,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
   String _moreError = '';
   late String _authorId = _accountId(widget.authorId);
   late bool _hideImages = widget.hideImages;
-  final ScrollController _scroll = ScrollController();
+  late final ScrollController _scroll;
 
   Color get _textColor => widget.preset.isDark
       ? widget.preset.paletteOf(context).textColor
@@ -110,13 +121,19 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
   @override
   void initState() {
     super.initState();
+    final memory = widget.memory;
+    _scroll = ScrollController(
+      initialScrollOffset: memory?._offset ?? 0,
+      keepScrollOffset: memory == null,
+    );
     final paragraphs = widget.ideas.withIdeas;
     if (paragraphs.isEmpty) return;
     _paragraph = paragraphs.firstWhere(
       (paragraph) => paragraph.paraIndex == widget.initialParaIndex,
       orElse: () => paragraphs.first,
     );
-    unawaited(_load());
+    _page = memory?._page;
+    if (_page == null) unawaited(_load());
     final loader = widget.loadAuthorId;
     if (_authorId.isEmpty && loader != null) unawaited(_loadAuthor(loader));
   }
@@ -160,6 +177,11 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
   /// out twenty fresh rows mid-fling shows up as a dropped frame (measured
   /// 28-41ms in the frame-cost test).
   bool _onScrollNotification(ScrollNotification notification) {
+    if (notification.depth == 0) {
+      widget.memory?._offset = notification.metrics.pixels
+          .clamp(0.0, notification.metrics.maxScrollExtent)
+          .toDouble();
+    }
     if (notification is ScrollEndNotification) {
       unawaited(_settleAfterScroll());
     } else if (_moreStatus == _MoreStatus.idle &&
@@ -210,6 +232,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
       if (!mounted) return;
       setState(() {
         _page = page;
+        if (page.comments.isNotEmpty) widget.memory?._page = page;
         _loading = false;
       });
     } catch (error) {
@@ -275,6 +298,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
       hasMore: next.hasMore,
       nextOffset: next.nextOffset,
     );
+    widget.memory?._page = _page;
   }
 
   @override
@@ -484,6 +508,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
           return _CommentRow(
             key: ValueKey((index, comments[index].id)),
             comment: comments[index],
+            memory: widget.memory,
             byBookAuthor:
                 _authorId.isNotEmpty &&
                 _authorId != '0' &&
@@ -562,6 +587,7 @@ enum _MoreStatus { idle, fetching, held, failed }
 /// expanded (issue #95).
 class _CommentRow extends StatefulWidget {
   final BookComment comment;
+  final ReaderIdeasMemory? memory;
   final Color textColor;
   final Color mutedColor;
   final Color mentionColor;
@@ -575,6 +601,7 @@ class _CommentRow extends StatefulWidget {
   const _CommentRow({
     super.key,
     required this.comment,
+    required this.memory,
     required this.byBookAuthor,
     required this.docked,
     required this.textColor,
@@ -654,6 +681,32 @@ class _CommentRowState extends State<_CommentRow>
   bool get _hasReplies => comment.replyCount > 0;
 
   @override
+  void initState() {
+    super.initState();
+    final memory = widget.memory;
+    if (memory == null || comment.id.isEmpty || comment.hiddenByPermission) {
+      return;
+    }
+    // Manual image reveals and permission to read folded content are local
+    // to this opening. A restored thread must respect the current filters.
+    _bodyExpanded = !_folded && memory._expandedText.contains(comment.id);
+    final saved = memory._threads[comment.id];
+    if (saved != null) {
+      _replies = saved.page;
+      _repliesCollapsed = _folded || saved.collapsed;
+    }
+  }
+
+  void _rememberReplies() {
+    final page = _replies;
+    if (page == null) return;
+    widget.memory?._threads[comment.id] = (
+      page: page,
+      collapsed: _repliesCollapsed,
+    );
+  }
+
+  @override
   void didUpdateWidget(_CommentRow oldWidget) {
     super.didUpdateWidget(oldWidget);
     var keepAliveChanged = false;
@@ -696,6 +749,7 @@ class _CommentRowState extends State<_CommentRow>
     if (_replies != null) {
       setState(() {
         _repliesCollapsed = !_repliesCollapsed;
+        _rememberReplies();
       });
       AppLog.d(
         'reader-replies',
@@ -759,6 +813,7 @@ class _CommentRowState extends State<_CommentRow>
             hasMore: page.hasMore,
             cursor: page.cursor,
           );
+          _rememberReplies();
         }
         _loading = false;
       });
@@ -989,6 +1044,13 @@ class _CommentRowState extends State<_CommentRow>
                     onTap: () {
                       setState(() {
                         _bodyExpanded = !_bodyExpanded;
+                        if (!_folded && comment.id.isNotEmpty) {
+                          if (_bodyExpanded) {
+                            widget.memory?._expandedText.add(comment.id);
+                          } else {
+                            widget.memory?._expandedText.remove(comment.id);
+                          }
+                        }
                         if (_folded && !_bodyExpanded) {
                           _revealImages = false;
                           _revealedReplyKeys.clear();
