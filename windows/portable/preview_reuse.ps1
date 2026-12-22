@@ -109,8 +109,17 @@ function Confirm-Pack($Digest) {
 
 function Save-Preview {
     $old = Get-Preview
+    # A missing optional ZIP (including a withdrawal or failed verification)
+    # is never itself a reason to request another signature.
+    $prior = @($old.assets | Where-Object { $_.name -cmatch '^fqapp-windows-v[0-9]+\.[0-9]+\.[0-9]+\.zip$' })
+    if ($prior.Count -ne 1) { return }
+    $previous = Get-Asset $old $prior[0].name 512MB
+    if ($previous.digest -cne "sha256:$normalHash") {
+        Set-Content -LiteralPath (Join-Path $Work 'new-windows.sha256') -Value $normalHash
+        return
+    }
     $asset = Get-Asset $old $zip 512MB
-    if (!$asset -or (Get-Asset $old $normal 512MB).digest -cne "sha256:$normalHash") { return }
+    if (!$asset -or $previous.name -cne $normal) { return }
     Save-Asset $asset
     $inventory = Get-Inventory
     $permit = Get-Asset $old $feed 64KB

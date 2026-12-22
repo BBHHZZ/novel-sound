@@ -1,6 +1,7 @@
 name: Windows portable signing
+run-name: ${{ inputs.preview_normal_sha256 != '' && format('Preview pack v{0} · Windows run {1}', inputs.version, inputs.windows_run_id) || 'Windows portable signing' }}
 
-# Manual, isolated signing for the optional Windows portable ZIP (see
+# Isolated signing for the optional Windows portable ZIP (see
 # windows/portable/README.md). Ordinary build jobs never see the private
 # key: windows.yml only stages an unsigned portable app directory, and
 # this workflow's single job runs in the protected "windows-signing"
@@ -17,8 +18,8 @@ name: Windows portable signing
 # at repository or organization scope, because GitHub Actions falls back
 # to same-name repo/org secrets.
 #
-# Run pack/approve only after release.yml has finished publishing the
-# target release so its asset inventory check is not disrupted.
+# release.yml can request preview pack only. Review is still required.
+# Manual pack/approve should wait until release.yml has finished publishing.
 #
 # pack    - sign the staged portable app directory from a successful
 #           windows.yml push run, verify it against the target release's
@@ -53,6 +54,11 @@ on:
         required: false
         default: ''
         type: string
+      preview_normal_sha256:
+        description: '仅供预览发布任务申请 pack 时绑定普通 ZIP，手动操作留空'
+        required: false
+        default: ''
+        type: string
       zip_sha256:
         description: 'approve 必填：目标便携 ZIP 的小写 SHA-256'
         required: false
@@ -74,8 +80,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: windows-portable-sign-${{ inputs.release_tag }}
-  cancel-in-progress: false
+  # Supersede older automated requests, never a manual pack or approve.
+  group: ${{ inputs.preview_normal_sha256 != '' && 'windows-preview-pack-request' || format('windows-portable-sign-{0}', inputs.release_tag) }}
+  cancel-in-progress: ${{ inputs.preview_normal_sha256 != '' }}
 
 jobs:
   sign:
@@ -92,6 +99,7 @@ jobs:
       RELEASE_TAG: ${{ inputs.release_tag }}
       VERSION: ${{ inputs.version }}
       WINDOWS_RUN_ID: ${{ inputs.windows_run_id }}
+      PREVIEW_NORMAL_SHA256: ${{ inputs.preview_normal_sha256 }}
       ZIP_SHA256: ${{ inputs.zip_sha256 }}
       INVENTORY_ID: ${{ inputs.inventory_id }}
       SOURCES: ${{ inputs.sources }}
@@ -101,6 +109,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          if ($env:PREVIEW_NORMAL_SHA256 -and ($env:MODE -cne 'pack' -or $env:RELEASE_TAG -cne 'preview' -or
+              $env:GITHUB_REF -cne 'refs/heads/master' -or $env:GITHUB_REPOSITORY -cne 'ch6vip/novel-sound' -or
+              $env:PREVIEW_NORMAL_SHA256 -cnotmatch '\A[0-9a-f]{64}\z' -or $env:SOURCES -or $env:INVENTORY_ID -or $env:ZIP_SHA256)) {
+            throw 'An automatic request can only pack an official Windows preview'
+          }
           if ($env:RELEASE_TAG -cne 'preview' -and $env:RELEASE_TAG -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') {
             throw 'release_tag must be preview or v<major>.<minor>.<patch>'
           }
@@ -204,6 +217,10 @@ jobs:
             throw "Target release asset $normalAssetName has no valid sha256 digest"
           }
           $releaseNormalHash = $Matches[1]
+          if ($env:PREVIEW_NORMAL_SHA256) {
+            if ($releaseNormalHash -cne $env:PREVIEW_NORMAL_SHA256) { throw 'Preview has changed since dispatch' }
+            ./windows/portable/preview_pack.ps1 check -ReleaseId $release.id
+          }
 
           gh run download $env:WINDOWS_RUN_ID --name novel-sound-windows-x64-preview --dir normal
           if ($LASTEXITCODE) { throw 'Cannot download the normal Windows artifact' }
@@ -237,14 +254,18 @@ jobs:
           $zip = Join-Path $outDir $assetName
           if (-not (Test-Path $zip)) { throw "Signed portable ZIP missing: $zip" }
 
-          # Re-packing invalidates any earlier approval manifest on this release.
-          $staleManifest = "$assetName.signed"
-          if (@($release.assets | Where-Object { $_.name -ceq $staleManifest }).Count -gt 0) {
-            gh release delete-asset --yes -- $env:RELEASE_TAG $staleManifest
-            if ($LASTEXITCODE) { throw "Cannot remove stale $staleManifest from $env:RELEASE_TAG" }
+          if ($env:PREVIEW_NORMAL_SHA256) {
+            ./windows/portable/preview_pack.ps1 publish -ReleaseId $release.id -Zip $zip
+          } else {
+            # Only an explicit manual re-pack may replace assets or revoke approval.
+            $staleManifest = "$assetName.signed"
+            if (@($release.assets | Where-Object { $_.name -ceq $staleManifest }).Count -gt 0) {
+              gh release delete-asset --yes -- $env:RELEASE_TAG $staleManifest
+              if ($LASTEXITCODE) { throw "Cannot remove stale $staleManifest from $env:RELEASE_TAG" }
+            }
+            gh release upload --clobber -- $env:RELEASE_TAG $zip
+            if ($LASTEXITCODE) { throw 'Release upload failed' }
           }
-          gh release upload --clobber -- $env:RELEASE_TAG $zip
-          if ($LASTEXITCODE) { throw 'Release upload failed' }
           "zip_path=$zip" >> $env:GITHUB_OUTPUT
           @(
             '### Windows portable ZIP packed (manual install only)'

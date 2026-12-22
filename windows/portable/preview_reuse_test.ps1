@@ -83,6 +83,10 @@ function Test-Refresh($Case, $Expected, [switch]$Manual) {
         'different commit' { $env:WINDOWS_SHA = '3'*40 }
         'formal' { $env:RELEASE_TAG = 'v1.0.207' }
         'wrong normal' { $primary.digest = 'sha256:' + 'a'*64 }
+        'new version' { $primary.name = 'fqapp-windows-v1.0.206.zip'; $primary.digest = 'sha256:' + 'c'*64 }
+        'no normal' { $mock.release.assets = @($portable,$approval) }
+        'ambiguous normal' { $mock.release.assets += $primary }
+        'withdrawn zip' { $mock.release.assets = @($primary) }
         'wrong feed' { $mock.release.assets[2] = New-Asset 3 $feedName "$Work/release3/$feedName" }
         'orphan feed' { $mock.release.assets = @($primary,$approval) }
         'bad signature' {
@@ -124,6 +128,11 @@ function Test-Refresh($Case, $Expected, [switch]$Manual) {
     if ($Expected -eq 'both') { $wanted = "$archiveName,$feedName" }
     if ($Expected -eq 'manual' -or $Case -in 'release replaced','zip replaced') { $wanted = $archiveName }
     if (($mock.uploads -join ',') -cne $wanted) { throw "Unexpected assets for $Case" }
+    $changed = Test-Path "$dir/new-windows.sha256"
+    if ($changed -ne ($Case -in 'wrong normal','new version') -or
+        ($changed -and (Get-Content "$dir/new-windows.sha256") -cne (Get-Digest "$Work/base2.zip"))) {
+        throw "Wrong pack request decision for $Case"
+    }
     if ($mock.history -ne [int]$Manual.IsPresent) { throw "Unexpected historical lookup for $Case" }
     Write-Host "PASS preview reuse: $Case"
 }
@@ -148,6 +157,10 @@ try {
     Test-Refresh 'formal' 'Invalid preview target'
     Test-Refresh 'different commit' 'Wrong slot build'
     Test-Refresh 'wrong normal' 'none'
+    Test-Refresh 'new version' 'none'
+    Test-Refresh 'no normal' 'none'
+    Test-Refresh 'ambiguous normal' 'none'
+    Test-Refresh 'withdrawn zip' 'none'
     Test-Refresh 'wrong feed' 'Wrong feed build'
     Test-Refresh 'orphan feed' 'none'
     Test-Refresh 'bad signature' 'Bad feed signature'
