@@ -233,6 +233,9 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
   Future<void>? _applyVolume(double volume) =>
       widget.onVolumeSelected?.call(volume) ?? c.player?.setVolume(volume);
 
+  String get _volumeTooltip =>
+      isWindowsDesktop ? '静音 · Ctrl+Shift+D 采集音频诊断' : '静音';
+
   Future<void> _full() =>
       DesktopPlatform.instance.setFullscreen(!DesktopPlatform.fullscreen.value);
 
@@ -262,7 +265,24 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
         !keyboard.isAltPressed &&
         !keyboard.isMetaPressed &&
         !keyboard.isShiftPressed;
-    if (key == LogicalKeyboardKey.space && noModifiers) {
+    if (isWindowsDesktop &&
+        key == LogicalKeyboardKey.keyD &&
+        keyboard.isControlPressed &&
+        keyboard.isShiftPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isMetaPressed &&
+        _ready) {
+      DesktopPlatform.instance.diagnoseWindowsAudio(
+        c.player?.playerId,
+        _volume,
+      );
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('正在采集音频诊断，可在运行日志中搜索 windows-audio'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } else if (key == LogicalKeyboardKey.space && noModifiers) {
       unawaited(_toggle());
     } else if (key == LogicalKeyboardKey.arrowLeft && noModifiers) {
       unawaited(
@@ -782,7 +802,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                 ),
                               ),
                             IconButton(
-                              tooltip: '静音',
+                              tooltip: _volumeTooltip,
                               visualDensity: VisualDensity.compact,
                               constraints: const BoxConstraints.tightFor(
                                 width: 34,
@@ -1329,7 +1349,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                     ] else
                                       const Spacer(),
                                     _MiniIconButton(
-                                      tooltip: '静音',
+                                      tooltip: _volumeTooltip,
                                       icon: _volume == 0
                                           ? Icons.volume_off
                                           : Icons.volume_up,
@@ -1692,7 +1712,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                           ),
                                         ),
                                       IconButton(
-                                        tooltip: '静音',
+                                        tooltip: _volumeTooltip,
                                         onPressed: () {
                                           // 解除静音回到记住的档位，不跳到系统满音量。
                                           setState(
