@@ -289,17 +289,27 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
 
   Widget _volumeButton(double size) => ValueListenableBuilder<double>(
     valueListenable: _volume,
-    builder: (_, value, _) => DesktopVolumeControl(
-      size: size,
-      value: value,
-      unmute: PlayerPanelPreferences.takeUnmuteLevel,
-      onChanged: _changeVolume,
-      onOpenChanged: (open) {
-        if (!mounted) return;
-        _volumeOpen = open;
-        _show();
-      },
-    ),
+    builder: (_, value, _) {
+      final control = DesktopVolumeControl(
+        size: size,
+        value: value,
+        unmute: PlayerPanelPreferences.takeUnmuteLevel,
+        onChanged: _changeVolume,
+        onOpenChanged: (open) {
+          if (!mounted) return;
+          _volumeOpen = open;
+          _show();
+        },
+      );
+      if (!isWindowsDesktop) return control;
+      return Tooltip(
+        message: 'Ctrl+Shift+D 采集音频诊断',
+        // Leave touch long-press to the volume popup. Hover still shows the hint.
+        triggerMode: TooltipTriggerMode.manual,
+        preferBelow: true,
+        child: control,
+      );
+    },
   );
 
   Future<void> _full() =>
@@ -350,7 +360,24 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
       });
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.space && noModifiers) {
+    if (isWindowsDesktop &&
+        key == LogicalKeyboardKey.keyD &&
+        keyboard.isControlPressed &&
+        keyboard.isShiftPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isMetaPressed &&
+        _ready) {
+      DesktopPlatform.instance.diagnoseWindowsAudio(
+        c.player?.playerId,
+        _volume.value,
+      );
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('正在采集音频诊断，可在运行日志中搜索 windows-audio'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } else if (key == LogicalKeyboardKey.space && noModifiers) {
       unawaited(_toggle());
     } else if (key == LogicalKeyboardKey.arrowLeft && noModifiers) {
       unawaited(
