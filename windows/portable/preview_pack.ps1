@@ -1,7 +1,7 @@
 # The release job may request pack, never approve. Signing and publishing
 # require a successful environment review in windows-portable-sign.yml.
 param(
-    [Parameter(Mandatory)][ValidateSet('request','check','publish')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('request','preflight','check','publish')][string]$Phase,
     [long]$ReleaseId,
     [string]$Zip,
     [string]$ZipSHA256
@@ -13,9 +13,14 @@ $version = $env:VERSION
 $hash = $env:PREVIEW_NORMAL_SHA256
 if ($env:GITHUB_REPOSITORY -cne $repo -or $env:GITHUB_REF -cne 'refs/heads/master' -or
     $runId -notmatch '\A[1-9][0-9]*\z' -or $hash -cnotmatch '\A[0-9a-f]{64}\z' -or
-    $env:WINDOWS_SHA -cnotmatch '\A[0-9a-f]{40}\z' -or
+    ($Phase -ne 'preflight' -and $env:WINDOWS_SHA -cnotmatch '\A[0-9a-f]{40}\z') -or
     $version -cnotmatch '\A(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}\z') {
     throw 'Invalid Windows preview request'
+}
+
+if ($Phase -eq 'preflight' -and ($env:MODE -cne 'pack' -or $env:RELEASE_TAG -cne 'preview' -or
+    $env:SOURCES -or $env:INVENTORY_ID -or $env:ZIP_SHA256)) {
+    throw 'An automatic request can only pack a preview'
 }
 
 function Get-Metadata($Endpoint) {
@@ -37,14 +42,19 @@ $portable = "fqapp-windows-portable-v$version.zip"
 if ($current.draft -or !$current.prerelease -or $current.tag_name -cne 'preview' -or
     $normal.Count -ne 1 -or $normal[0].state -cne 'uploaded' -or $normal[0].digest -cne "sha256:$hash" -or
     ($current.assets | Where-Object { $_.name -like 'fqapp-windows-portable-*' })) {
+    if ($Phase -eq 'preflight') {
+        Write-Host 'Skipping review: preview has changed or already has portable assets.'
+        return
+    }
     throw 'Preview has changed or already has portable assets'
 }
 
-if ($Phase -eq 'request') {
+if ($Phase -in 'request','preflight') {
     $run = Get-Metadata "actions/runs/$runId"
     if ($run.path -cne '.github/workflows/windows.yml' -or $run.conclusion -cne 'success' -or
         $run.event -cne 'push' -or $run.head_repository.full_name -cne $repo -or
-        $run.head_branch -cne 'master' -or $run.head_sha -cne $env:WINDOWS_SHA) {
+        $run.head_branch -cne 'master' -or $run.head_sha -cnotmatch '\A[0-9a-f]{40}\z' -or
+        ($Phase -eq 'request' -and $run.head_sha -cne $env:WINDOWS_SHA)) {
         throw 'Not the selected master Windows build'
     }
     $list = Get-Metadata "actions/runs/$runId/artifacts?per_page=100"
@@ -52,6 +62,10 @@ if ($Phase -eq 'request') {
         if (@($list.artifacts | Where-Object { $_.name -ceq $name -and !$_.expired }).Count -ne 1) {
             throw "Missing Windows build artifact: $name"
         }
+    }
+    if ($Phase -eq 'preflight') {
+        'ready=true' >> $env:GITHUB_OUTPUT
+        return
     }
     $fields = @('mode=pack','release_tag=preview',"version=$version",
                 "windows_run_id=$runId","preview_normal_sha256=$hash")
