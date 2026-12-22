@@ -15,6 +15,54 @@ extension _ReaderDesktop on _ReaderPageState {
     if (mounted && _routeCurrent) _setState(() {});
   }
 
+  static const _pinDirectory = 'desktopDirectoryPinned';
+  static const _pinComments = 'desktopCommentsPinned';
+
+  Widget _desktopPin({required bool directory}) {
+    final key = directory ? _pinDirectory : _pinComments;
+    final name = directory ? '目录' : '评论';
+    final pinned = _menuSettings.flag(key);
+    final colors = _desktopChromePalette();
+    return IconButton(
+      key: ValueKey(
+        directory ? 'desktop-directory-pin' : 'desktop-comments-pin',
+      ),
+      tooltip: pinned ? '取消固定$name' : '固定$name',
+      isSelected: pinned,
+      style: IconButton.styleFrom(
+        foregroundColor: pinned ? colors.accent : colors.muted,
+        backgroundColor: pinned ? colors.hoverBackground : null,
+        minimumSize: const Size.square(36),
+        fixedSize: const Size.square(36),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: EdgeInsets.zero,
+      ),
+      icon: const Icon(LucideIcons.pin, size: 17),
+      selectedIcon: const Icon(LucideIcons.pin_off, size: 17),
+      onPressed: () =>
+          _changeMenuSettings(_menuSettings.update({key: !pinned})),
+    );
+  }
+
+  // Run only after the body wins the tap. Child links, bubbles, selections
+  // and scroll gestures keep their own actions. Consume only an actual close.
+  bool _dismissDesktopPanels() {
+    if (!isMediaDesktop) return false;
+    final directory =
+        _desktopDirectoryDocked && !_menuSettings.flag(_pinDirectory);
+    final comments =
+        _canDockDesktopComments &&
+        _desktopComments != null &&
+        !_menuSettings.flag(_pinComments);
+    if (!directory && !comments) return false;
+    if (_progressReady && !_loading) {
+      _captureScrollProgress(updateTextOffset: true);
+    }
+    if (comments) _closeDesktopComments();
+    if (directory) _setDesktopSidebarOpen(false);
+    return true;
+  }
+
   void _desktopToggleDirectory() {
     if (!mounted || !_routeCurrent) return;
     if (_canDockDesktopDirectory) {

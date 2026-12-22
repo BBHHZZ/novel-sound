@@ -181,6 +181,7 @@ extension _ReaderToc on _ReaderPageState {
     aiController: AiReadingController.instance,
     preset: _effectivePreset,
     embedded: embedded,
+    dockPin: embedded ? _desktopPin(directory: true) : null,
     reverseToc: ReaderChapterOrder.instance.isReversed(widget.bookId),
     onReverseToc: (value) =>
         ReaderChapterOrder.instance.setReversed(widget.bookId, value),

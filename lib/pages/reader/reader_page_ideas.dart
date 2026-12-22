@@ -277,6 +277,7 @@ extension _ReaderPageIdeas on _ReaderPageState {
           ? null
           : ValueKey((chapter.itemId, ideaVersion, focusParaIndex)),
       onDockClose: dock == null ? null : _closeDesktopComments,
+      dockPin: dock == null ? null : _desktopPin(directory: false),
       quote: dock?.quote,
       onLocate: dock == null
           ? null

@@ -771,6 +771,7 @@ extension _ReaderPageEpub on _ReaderPageState {
           return;
         }
         _clearLocationHighlight();
+        if (_dismissDesktopPanels()) return;
         if (_controlsVisible) {
           _toggleControls();
           return;

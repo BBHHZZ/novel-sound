@@ -45,6 +45,7 @@ class ReaderDirectorySheet extends StatefulWidget {
     required this.aiController,
     this.preset = ReaderThemePreset.light,
     this.embedded = false,
+    this.dockPin,
     this.currentProgress = 0,
     this.menuSettings,
     this.title = '',
@@ -74,6 +75,7 @@ class ReaderDirectorySheet extends StatefulWidget {
   final AiReadingController aiController;
   final ReaderThemePreset preset;
   final bool embedded;
+  final Widget? dockPin;
   final double currentProgress;
   final ReaderMenuSettings? menuSettings;
   final String title;
@@ -1051,6 +1053,7 @@ class _ReaderDirectorySheetState extends State<ReaderDirectorySheet>
                     ),
                   ),
           ),
+          ?widget.dockPin,
           IconButton(
             tooltip: _searchOpen ? '关闭搜索' : '搜索',
             onPressed: _toggleSearch,

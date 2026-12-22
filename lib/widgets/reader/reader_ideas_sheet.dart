@@ -52,6 +52,7 @@ class ReaderIdeasSheet extends StatefulWidget {
 
   /// Without a dock callback the existing modal header and interactions remain.
   final VoidCallback? onDockClose;
+  final Widget? dockPin;
   final String? quote;
   final VoidCallback? onLocate;
 
@@ -68,6 +69,7 @@ class ReaderIdeasSheet extends StatefulWidget {
     this.hideImages = false,
     this.onHideImagesChanged,
     this.onDockClose,
+    this.dockPin,
     this.quote,
     this.onLocate,
   });
@@ -313,6 +315,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
                 children: [
                   const SizedBox(width: 16),
                   Expanded(child: title),
+                  ?widget.dockPin,
                   media,
                   IconButton(
                     key: const Key('reader-ideas-close'),

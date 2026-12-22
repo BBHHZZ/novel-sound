@@ -36,6 +36,37 @@ void main() {
     PaintingBinding.instance.imageCache.clearLiveImages();
   });
 
+  testWidgets('desktop illustration opens without dismissing the directory', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() async {
+      debugDefaultTargetPlatformOverride = null;
+      await tester.binding.setSurfaceSize(null);
+    });
+    await tester.binding.setSurfaceSize(const Size(1380, 840));
+    _setReaderPrefs({
+      'reader_page_mode': 'paged',
+      'reader_column_mode': 'single',
+      'reader_desktop_sidebar_open': true,
+    });
+    await pumpReaderWidget(tester, _app(provider: _providerFor(portrait)));
+    await pumpReaderAndSettle(tester);
+    await _showImage(tester);
+    final sidebar = find.byKey(const Key('reader-desktop-chapter-sidebar'));
+    expect(sidebar, findsOneWidget);
+    await tester.tap(find.byType(ReaderIllustration).hitTestable().first);
+    await pumpReaderAndSettle(tester);
+    final viewer = find.byKey(const Key('reader-illustration-viewer'));
+    expect(viewer, findsOneWidget);
+    await tester.tap(find.byTooltip('关闭插图'));
+    await pumpReaderAndSettle(tester);
+    expect(viewer, findsNothing);
+    expect(sidebar, findsOneWidget);
+    expect(find.byKey(const Key('desktop-reader-dock')), findsNothing);
+    await _leave(tester);
+  });
+
   testWidgets('「上一章」固定落在章首，「下一章」也落章首（issue #110）', (tester) async {
     await _size(tester);
     final store = MemoryReaderStore();

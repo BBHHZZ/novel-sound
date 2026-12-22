@@ -23,6 +23,7 @@ extension _ReaderPageContent on _ReaderPageState {
       return GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTapUp: (details) {
+          if (_dismissDesktopPanels()) return;
           if (!_preferences.pageTurnStyle.usesPageShader || _controlsVisible) {
             _toggleControls();
           } else {
@@ -60,7 +61,9 @@ extension _ReaderPageContent on _ReaderPageState {
     if (_loading || _error != null) {
       return GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onTap: _toggleControls,
+        onTap: () {
+          if (!_dismissDesktopPanels()) _toggleControls();
+        },
         child: _loading
             ? Center(
                 child: CircularProgressIndicator(
@@ -156,6 +159,7 @@ extension _ReaderPageContent on _ReaderPageState {
                 return;
               }
               _syncKeepLight();
+              if (_dismissDesktopPanels()) return;
               final position = details.localPosition;
               final center =
                   position.dx >= constraints.maxWidth / 3 &&
