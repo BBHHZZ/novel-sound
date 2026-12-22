@@ -151,12 +151,77 @@ extension _ReaderDesktop on _ReaderPageState {
       case DesktopReaderAction.proofread:
         await _showAiPanel();
       case DesktopReaderAction.immersive:
-        _setControlsVisible(false);
-        if (_desktopComments != null) _closeDesktopComments();
-        await DesktopPlatform.instance.setFullscreen(
-          !DesktopPlatform.fullscreen.value,
-        );
+        await _enterDesktopImmersion();
     }
+  }
+
+  // Hide the panels in layout only. Their open state, pin choices and the
+  // active discussion still belong to this reader session.
+  Future<void> _enterDesktopImmersion() async {
+    if (_desktopImmersive || DesktopPlatform.isMiniWindow) return;
+    final fullscreen = DesktopPlatform.fullscreen.value;
+    _captureScrollProgress(updateTextOffset: true);
+    _desktopImmersion = (fullscreen: fullscreen, controls: _controlsVisible);
+    DesktopPlatform.fullscreen.addListener(_desktopFullscreenListener);
+    _desktopHover.value = false;
+    _desktopFocusNode.requestFocus();
+    _setControlsVisible(false);
+    if (!fullscreen) await DesktopPlatform.instance.setFullscreen(true);
+  }
+
+  void _syncDesktopImmersion() {
+    if (mounted && !DesktopPlatform.fullscreen.value) {
+      _exitDesktopImmersion(windowExited: true);
+    }
+  }
+
+  void _exitDesktopImmersion({bool windowExited = false}) {
+    final origin = _desktopImmersion;
+    if (origin == null) return;
+    _captureScrollProgress(updateTextOffset: true);
+    _desktopImmersion = null;
+    _desktopExitHint?.cancel();
+    _desktopExitHint = null;
+    DesktopPlatform.fullscreen.removeListener(_desktopFullscreenListener);
+    _desktopHover.value = false;
+    _setControlsVisible(origin.controls);
+    if (_routeCurrent) _desktopFocusNode.requestFocus();
+    if (!windowExited && !origin.fullscreen) {
+      unawaited(DesktopPlatform.instance.setFullscreen(false));
+    }
+  }
+
+  void _showDesktopExitHint() {
+    _desktopExitHint?.cancel();
+    _setState(() {
+      _desktopExitHint = Timer(const Duration(seconds: 3), () {
+        if (mounted) _setState(() => _desktopExitHint = null);
+      });
+    });
+  }
+
+  Widget _desktopExitButton() {
+    final colors = _desktopChromePalette();
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: Material(
+          color: colors.barBackground,
+          shape: StadiumBorder(side: BorderSide(color: colors.border)),
+          child: Tooltip(
+            message: '退出沉浸阅读 (Esc)',
+            child: TextButton.icon(
+              key: const ValueKey('desktop-reader-exit-immersive'),
+              onPressed: _exitDesktopImmersion,
+              style: TextButton.styleFrom(foregroundColor: colors.ink),
+              icon: const Icon(LucideIcons.minimize, size: 16),
+              label: const Text('退出沉浸'),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _desktopDivider(
@@ -214,11 +279,13 @@ extension _ReaderDesktop on _ReaderPageState {
   }
 
   void _desktopMouseMove(PointerHoverEvent event, double height) {
+    if (_desktopImmersive) return;
     _desktopHover.value =
         event.localPosition.dy >= height - (_desktopHover.value ? 58 : 48);
   }
 
   bool get _desktopDockFixed =>
+      !_desktopImmersive &&
       !_menuSettings.flag('desktopAutoHide', true) &&
       !DesktopPlatform.fullscreen.value;
 

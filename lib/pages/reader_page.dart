@@ -302,6 +302,7 @@ class _ReaderPageState extends State<ReaderPage>
   Color get debugEffectiveBackgroundColor => _effectiveBackgroundColor;
 
   bool _autoReadDisposed = false;
+  late final VoidCallback _desktopFullscreenListener = _syncDesktopImmersion;
   late final VoidCallback _autoReadChangedListener = _onAutoReadChanged;
   late final VoidCallback _ruleConfigurationChangedListener =
       _onRuleConfigurationChanged;
@@ -631,6 +632,13 @@ class _ReaderPageState extends State<ReaderPage>
     _autoRead.removeListener(_autoReadChangedListener);
     DramaFeaturePreferences.instance.enabled.removeListener(_onDramaChanged);
     _desktopReturnTimer?.cancel();
+    _desktopExitHint?.cancel();
+    if (_desktopImmersive) {
+      DesktopPlatform.fullscreen.removeListener(_desktopFullscreenListener);
+      if (!_desktopImmersion!.fullscreen) {
+        unawaited(DesktopPlatform.instance.setFullscreen(false));
+      }
+    }
     _desktopHover.dispose();
     if (isMediaDesktop) {
       ShelfStore.instance.listenable.removeListener(_onDesktopShelfChanged);

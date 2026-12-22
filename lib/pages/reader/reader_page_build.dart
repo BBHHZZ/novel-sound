@@ -228,7 +228,7 @@ extension _ReaderPageBuild on _ReaderPageState {
         !keyboard.isAltPressed &&
         !keyboard.isMetaPressed &&
         !keyboard.isShiftPressed) {
-      if (miniWindow) {
+      if (miniWindow || _desktopImmersive) {
         unawaited(_showDirectory());
       } else if (canDockSidebar) {
         _toggleDesktopSidebar();
@@ -250,6 +250,13 @@ extension _ReaderPageBuild on _ReaderPageState {
             ?.findAncestorWidgetOfExactType<EditableText>() !=
         null) {
       return KeyEventResult.ignored;
+    }
+    if (_handleMouseSelectionKey(event)) return KeyEventResult.handled;
+    if (_desktopImmersive &&
+        noModifiers &&
+        (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.f11)) {
+      _exitDesktopImmersion();
+      return KeyEventResult.handled;
     }
     if (keyboard.isAltPressed &&
         !keyboard.isControlPressed &&
@@ -331,7 +338,8 @@ extension _ReaderPageBuild on _ReaderPageState {
         DesktopPlatform.miniWindowMode,
       ]),
       builder: (context, _) {
-        final fullscreen = DesktopPlatform.fullscreen.value;
+        final fullscreen =
+            DesktopPlatform.fullscreen.value || _desktopImmersive;
         final miniWindow =
             DesktopPlatform.miniWindowMode.value ==
             DesktopMiniWindowMode.reader;
@@ -349,7 +357,8 @@ extension _ReaderPageBuild on _ReaderPageState {
               view: view,
               directory:
                   !fullscreen && !miniWindow && _preferences.desktopSidebarOpen,
-              comments: !miniWindow && _desktopComments != null,
+              comments:
+                  !miniWindow && !_desktopImmersive && _desktopComments != null,
               directoryWidth: _menuSettings
                   .integer('desktopDirectoryWidth', 272)
                   .toDouble(),
@@ -361,7 +370,8 @@ extension _ReaderPageBuild on _ReaderPageState {
                   !miniWindow && _paged && columns.resolveColumns(size) > 1,
               protectSpread: columns == ReaderColumnMode.auto,
             );
-            _canDockDesktopComments = !miniWindow && layout.canDockComments;
+            _canDockDesktopComments =
+                !miniWindow && !_desktopImmersive && layout.canDockComments;
             _desktopDirectoryDocked = layout.directoryWidth > 0;
             final canDockSidebar =
                 !fullscreen && !miniWindow && layout.canDockDirectory;
@@ -420,6 +430,7 @@ extension _ReaderPageBuild on _ReaderPageState {
                               child: _buildReaderSurface(context),
                             ),
                             if (!miniWindow &&
+                                !_desktopImmersive &&
                                 _desktopReturnTimer != null &&
                                 _desktopBack.isNotEmpty &&
                                 !_loading)
@@ -526,8 +537,12 @@ extension _ReaderPageBuild on _ReaderPageState {
                         right: 0,
                         height: 52,
                         child: _DesktopRevealBar(
-                          controls: _controlsVisible,
-                          child: titleBar(),
+                          controls: _desktopImmersive
+                              ? _desktopExitHint != null
+                              : _controlsVisible,
+                          child: _desktopImmersive
+                              ? _desktopExitButton()
+                              : titleBar(),
                         ),
                       ),
                   ],
@@ -551,6 +566,7 @@ extension _ReaderPageBuild on _ReaderPageState {
     double? progress,
     bool interactive = true,
   }) {
+    if (_desktopImmersive) return null;
     if (readerHasConfiguredTips(_preferences.style)) {
       return _configuredTips(
         header: true,
@@ -617,6 +633,7 @@ extension _ReaderPageBuild on _ReaderPageState {
     double? progress,
     bool includeKeys = true,
   }) {
+    if (_desktopImmersive) return null;
     if (readerHasConfiguredTips(_preferences.style)) {
       return _configuredTips(
         header: false,
@@ -758,7 +775,9 @@ extension _ReaderPageBuild on _ReaderPageState {
       progress: chrome.progress,
       includeKeys: false,
     );
-    final effectiveFooter = footer ?? playerPlaceholder;
+    final effectiveFooter = _desktopImmersive
+        ? null
+        : footer ?? playerPlaceholder;
     final sheetContent = SafeArea(
       child: Column(
         children: [
@@ -1102,7 +1121,7 @@ extension _ReaderPageBuild on _ReaderPageState {
         : SystemUiOverlayStyle.dark;
     final loadingTurnChrome = _loading ? _chapterTurnRequest?.chrome : null;
     final surface = PopScope<Object?>(
-      canPop: !_controlsVisible && !_autoRead.isActive,
+      canPop: !_desktopImmersive && !_controlsVisible && !_autoRead.isActive,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
           _poppingRoute = true;
@@ -1112,7 +1131,9 @@ extension _ReaderPageBuild on _ReaderPageState {
           _syncSystemBars();
           return;
         }
-        if (_controlsVisible) {
+        if (_desktopImmersive) {
+          _exitDesktopImmersion();
+        } else if (_controlsVisible) {
           _toggleControls();
         } else if (_autoRead.isActive) {
           _stopAutoTurn();
@@ -1170,7 +1191,8 @@ extension _ReaderPageBuild on _ReaderPageState {
                                   _chapterTurnRequest != null,
                               preset: preset,
                               animate: !einkModeNotifier.value,
-                              controlsVisible: _controlsVisible,
+                              controlsVisible:
+                                  _controlsVisible || _desktopImmersive,
                               highlightOnScreen: () => readerNarrationOnScreen(
                                 layout: _chapterLayout,
                                 range: _narrationRange,
@@ -1194,8 +1216,9 @@ extension _ReaderPageBuild on _ReaderPageState {
                               onListenFromPage: () =>
                                   unawaited(_openListening(fromPage: true)),
                               viewportChanges: _scrollController,
-                              footerBuilder:
-                                  readerHasConfiguredTips(_preferences.style)
+                              footerBuilder: _desktopImmersive
+                                  ? (_) => const SizedBox.shrink()
+                                  : readerHasConfiguredTips(_preferences.style)
                                   ? (player) => _buildReaderFooter(
                                       context,
                                       preset,
@@ -1347,6 +1370,7 @@ extension _ReaderPageBuild on _ReaderPageState {
                           Expanded(
                             child:
                                 _controlsVisible &&
+                                    !_desktopImmersive &&
                                     !_settingsPreviewActive &&
                                     !_progressPreviewActive &&
                                     _menuSettings.floatingRailVisible
@@ -1394,7 +1418,9 @@ extension _ReaderPageBuild on _ReaderPageState {
                                   )
                                 : const SizedBox.shrink(),
                           ),
-                          if (desktop) ...[
+                          if (_desktopImmersive)
+                            const SizedBox.shrink()
+                          else if (desktop) ...[
                             if (_controlsVisible &&
                                 !_settingsPreviewActive &&
                                 !_progressPreviewActive)

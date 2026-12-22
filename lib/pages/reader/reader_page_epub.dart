@@ -739,6 +739,7 @@ extension _ReaderPageEpub on _ReaderPageState {
             _selectionOverlayKey.currentContext?.findRenderObject()
                 as RenderBox?;
         _setState(() {
+          _mouseSelection = false;
           final selection = ReaderTextSelection(start: start, end: end);
           _selection = selection.copyWith(
             isWholeParagraph: _isWholeParagraphSelection(selection),

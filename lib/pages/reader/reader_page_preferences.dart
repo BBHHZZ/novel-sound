@@ -495,6 +495,10 @@ extension _ReaderPagePreferences on _ReaderPageState {
   }
 
   void _toggleControls() {
+    if (_desktopImmersive) {
+      _showDesktopExitHint();
+      return;
+    }
     if (_autoRead.isActive && !_controlsVisible) {
       unawaited(_showAutoReadSheet());
       return;
