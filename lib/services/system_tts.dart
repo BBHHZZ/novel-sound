@@ -731,6 +731,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   BackendRequest? _httpRequest;
   int _httpPlayerGeneration = 0;
   Future<void> _notificationQueue = Future<void>.value();
+  Timer? _progressNotification;
+  int? _publishedPercent;
   Future<void> _pumps = Future<void>.value();
   Future<void> _engineQueue = Future<void>.value();
   Future<void>? _closeFuture;
@@ -1681,29 +1683,47 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     if (completed) ListeningSession.instance.markCompleted();
     notifyListeners();
     if (notification) {
-      _notificationQueue = _notificationQueue.then((_) async {
-        if (closed) return;
-        if (!isLinuxDesktop &&
-            !AudioPreferences.instance.backgroundPlayback.value &&
-            (!isIOSPlatform || !_appActive)) {
-          await NativePlayer.stopListenForeground(owner: _mediaOwner);
-        } else {
-          await NativePlayer.startListenForeground(
-            owner: _mediaOwner,
-            linuxTts: true,
-            minimumRate: 0.25,
-            maximumRate: 4,
-            title: book.title,
-            episode: '系统朗读 · ${chapter.title}',
-            chapterId: chapter.itemId,
-            coverUrl: book.coverUrl,
-            playing: wantPlay && !loading && error == null,
-            hasPrev: index > 0,
-            hasNext: index + 1 < _chapters.length,
-          );
-        }
-      });
+      _syncNotification();
+    } else if (isAndroidPlatform && _textPercent != _publishedPercent) {
+      // Range callbacks can arrive on every word. Coalesce them and send the
+      // latest offset unless a pause, chapter or sentence update gets there first.
+      _progressNotification ??= Timer(
+        const Duration(seconds: 5),
+        _syncNotification,
+      );
     }
+  }
+
+  int? get _textPercent =>
+      _text.isEmpty || loading ? null : (progress * 100).floor();
+
+  void _syncNotification() {
+    _progressNotification?.cancel();
+    _progressNotification = null;
+    _publishedPercent = _textPercent;
+    _notificationQueue = _notificationQueue.then((_) async {
+      if (closed) return;
+      if (!isLinuxDesktop &&
+          !AudioPreferences.instance.backgroundPlayback.value &&
+          (!isIOSPlatform || !_appActive)) {
+        await NativePlayer.stopListenForeground(owner: _mediaOwner);
+      } else {
+        await NativePlayer.startListenForeground(
+          owner: _mediaOwner,
+          linuxTts: true,
+          minimumRate: 0.25,
+          maximumRate: 4,
+          title: book.title,
+          episode: '系统朗读 · ${chapter.title}',
+          chapterId: chapter.itemId,
+          textProgressPercent: _textPercent,
+          coverUrl: book.coverUrl,
+          playing: wantPlay && !loading && error == null,
+          hasPrev: index > 0,
+          hasNext: index + 1 < _chapters.length,
+        );
+      }
+    });
   }
 
   void _replacementChanged() {
@@ -1787,6 +1807,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     _sleepDeadline = null;
     _sleepChoice = const SleepTimerChoice.off();
     closed = true;
+    _progressNotification?.cancel();
     _replacementCancellation?.cancel();
     book.replacementStore.changes.removeListener(_replacementChanged);
     ++_generation;
