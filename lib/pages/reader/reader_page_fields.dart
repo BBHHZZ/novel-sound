@@ -65,12 +65,15 @@ mixin _ReaderPageFields on State<ReaderPage> {
       <
         String,
         ({
+          int revision,
           String version,
           Set<int> ids,
           Map<int, int> paragraphColors,
           List<ReaderRangeUnderline> ranges,
         })
       >{};
+  int _underlineLoadGeneration = 0;
+  ReaderUnderlineStore? _listenedUnderlineStore;
 
   /// Decorations that arrived while a chapter-boundary animation was on
   /// screen. Applying them re-measures the whole layout and would swallow the
@@ -87,9 +90,15 @@ mixin _ReaderPageFields on State<ReaderPage> {
   final _preparedLayouts = <String, _PreparedChapterLayout>{};
   _PreparedLayoutJob? _preparedLayoutJob;
 
+  /// Foreground chapter measurement spread over frames after a chapter switch
+  /// or an input change that cannot reuse the previous layout.
+  _PreparedLayoutJob? _foregroundLayoutJob;
+  bool _foregroundLayoutPumpScheduled = false;
+
   /// Chapters still waiting for a sliced pre-build, nearest first.
   final _layoutPrebuildQueue = <Chapter>[];
   bool _prebuildStarting = false;
+  bool _preparedLayoutPumpScheduled = false;
 
   /// Parsed chapter bodies for the current and neighbouring chapters, so the
   /// chapter switch does not parse the same text again.
@@ -368,6 +377,9 @@ mixin _ReaderPageFields on State<ReaderPage> {
 
   ReaderBookmarkStore get _bookmarkStore =>
       widget.bookmarkStore ?? ReaderBookmarkStore.instance;
+
+  ReaderUnderlineStore get _underlineStore =>
+      widget.underlineStore ?? ReaderUnderlineStore.instance;
 
   ReaderStore get _readerStore => widget.readerStore ?? LibraryStore.instance;
 

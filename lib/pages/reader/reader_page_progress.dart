@@ -3,6 +3,12 @@ part of '../reader_page.dart';
 /// Paging layout, scroll/progress persistence, chapter turns and e-ink refresh
 /// bookkeeping.
 extension _ReaderPageProgress on _ReaderPageState {
+  /// True while the layout on screen may still belong to the previous page
+  /// mode or slice job; callers must not write the reading anchor from it.
+  bool get _layoutInTransition =>
+      _foregroundLayoutJob != null ||
+      (_chapterLayout != null && _layoutMode != _effectivePageMode);
+
   ReaderLayoutSpec _readerLayoutSpec(BoxConstraints constraints) =>
       ReaderLayoutSpec(
         viewport: constraints.biggest,
@@ -35,12 +41,22 @@ extension _ReaderPageProgress on _ReaderPageState {
         _layoutDisplayRevision == _aiRevision) {
       return existing;
     }
-    return _prepareLayout(constraints);
+    return _prepareLayout(constraints, allowSliced: false)!;
   }
 
-  ReaderChapterLayout _prepareLayout(BoxConstraints constraints) {
+  bool _layoutRulesMatchStores(ReaderChapterLayout layout) =>
+      layout.highlightRuleRevision ==
+          ReaderHighlightRuleStore.instance.revision &&
+      layout.characterRuleRevision == ReaderCharacterStore.instance.revision;
+
+  ReaderChapterLayout? _prepareLayout(
+    BoxConstraints constraints, {
+    bool allowSliced = true,
+  }) {
     final spec = _readerLayoutSpec(constraints);
     if (_chapterLayout?.spec == spec &&
+        _chapterLayout!.spec.sameVisual(spec) &&
+        _layoutRulesMatchStores(_chapterLayout!) &&
         _layoutMode == _effectivePageMode &&
         _layoutIdeasRevision == _ideasRevision &&
         _layoutUnderlineRevision == _underlineRevision &&
@@ -59,6 +75,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     final bubblesVisible = _preferences.showParagraphBubbles;
     final reusable =
         _chapterLayout?.spec == spec &&
+        _layoutRulesMatchStores(_chapterLayout!) &&
         _layoutIdeasRevision == _ideasRevision &&
         _layoutUnderlineRevision == _underlineRevision &&
         _layoutBubblesVisible == bubblesVisible &&
@@ -69,6 +86,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     if (!_paged &&
         !_needsRestore &&
         previous != null &&
+        _layoutRulesMatchStores(previous) &&
         previous.spec != spec &&
         previous.spec.hasSameLayoutExceptHeight(spec) &&
         _layoutIdeasRevision == _ideasRevision &&
@@ -88,39 +106,41 @@ extension _ReaderPageProgress on _ReaderPageState {
     final layoutChapter = _chapter;
     final layoutIdeas = _ideas;
     var layout = reusable
-        ? _chapterLayout!
-        : _takePreparedLayout(spec, bubblesVisible) ??
-              ReaderChapterLayout(
-                title: _chapter.title,
-                content: _chapterContent,
-                replacement: _replacement,
-                spec: spec,
-                inlineImages: _readerSceneImages(_chapter.itemId),
-                inlineImageHeight: _readerSceneHeight,
-                illustrationScope: _illustrationScopeFor(layoutChapter),
-                paragraphBubbles: bubblesVisible
-                    ? _ideas.bubbleCounts
-                    : const {},
-                paragraphBubbleVariants: bubblesVisible
-                    ? _ideas.bubbleVariants
-                    : const {},
-                underlinedParagraphs: _underlines,
-                paragraphUnderlineColors: {
-                  for (final entry in _paragraphUnderlineColors.entries)
-                    entry.key: Color(entry.value),
-                },
-                defaultParagraphUnderlineColor:
-                    _effectivePreset.selectionUnderlineColor,
-                bubbleBuilder: bubblesVisible
-                    ? (paraIndex, count, variant) => _buildParagraphBubble(
-                        paraIndex,
-                        count,
-                        variant,
-                        sourceChapter: layoutChapter,
-                        sourceIdeas: layoutIdeas,
-                      )
-                    : null,
-              );
+        ? _chapterLayout!.withVisualSpec(spec)
+        : _takePreparedLayout(spec, bubblesVisible);
+    if (layout == null) {
+      if (allowSliced) {
+        layout = _stepForegroundLayout(
+          spec,
+          bubblesVisible,
+          layoutChapter,
+          layoutIdeas,
+        );
+        if (layout == null) return null;
+      } else {
+        final builder = _createChapterLayoutBuilder(
+          chapter: layoutChapter,
+          content: _chapterContent,
+          replacement: _replacement,
+          spec: spec,
+          ideas: layoutIdeas,
+          underlines: _underlines,
+          underlineColors: _paragraphUnderlineColors,
+          bubblesVisible: bubblesVisible,
+          bubbleBuilder: bubblesVisible
+              ? (paraIndex, count, variant) => _buildParagraphBubble(
+                  paraIndex,
+                  count,
+                  variant,
+                  sourceChapter: layoutChapter,
+                  sourceIdeas: layoutIdeas,
+                )
+              : null,
+        );
+        builder.measureAll();
+        layout = builder.result!;
+      }
+    }
     _layoutIdeasRevision = _ideasRevision;
     _layoutUnderlineRevision = _underlineRevision;
     _layoutBubblesVisible = bubblesVisible;
@@ -238,28 +258,57 @@ extension _ReaderPageProgress on _ReaderPageState {
   ReaderChapterLayout? _takePreparedLayout(
     ReaderLayoutSpec spec,
     bool bubblesVisible,
-  ) {
+  ) => _takePreparedLayoutFor(
+    chapter: _chapter,
+    spec: spec,
+    bubblesVisible: bubblesVisible,
+    contentText: _content,
+    replacement: _replacement,
+    ideas: _ideas,
+    underlines: _underlines,
+    paragraphUnderlineColors: _paragraphUnderlineColors,
+  );
+
+  ReaderChapterLayout? _takePreparedLayoutFor({
+    required Chapter chapter,
+    required ReaderLayoutSpec spec,
+    required bool bubblesVisible,
+    required String contentText,
+    required TextReplacementResult? replacement,
+    required ChapterIdeas ideas,
+    required Set<int> underlines,
+    required Map<int, int> paragraphUnderlineColors,
+  }) {
     if (_preparedLayouts.isEmpty) return null;
-    final key = _preparedLayoutKey(_chapter, spec, bubblesVisible);
+    final key = _preparedLayoutKey(chapter, spec, bubblesVisible);
     final prepared = _preparedLayouts.remove(key);
     if (prepared == null) return null;
-    if (prepared.spec != spec ||
-        prepared.contentText != _content ||
-        prepared.replacementSignature != _replacementSignature(_replacement) ||
-        !_sameChapterIdeas(prepared.ideas, _ideas) ||
-        !setEquals(prepared.underlines, _underlines) ||
+    if (prepared.chapterId != chapter.itemId ||
+        prepared.version != chapter.version ||
+        prepared.spec != spec ||
+        prepared.contentText != contentText ||
+        prepared.replacementSignature != _replacementSignature(replacement) ||
+        !_sameChapterIdeas(prepared.ideas, ideas) ||
+        !setEquals(prepared.underlines, underlines) ||
         !mapEquals(
           prepared.paragraphUnderlineColors,
-          _paragraphUnderlineColors,
+          paragraphUnderlineColors,
         )) {
       return null;
     }
-    return prepared.layout;
+    if (prepared.layout.spec != spec ||
+        !_layoutRulesMatchStores(prepared.layout)) {
+      return null;
+    }
+    return prepared.layout.withVisualSpec(spec);
   }
 
   void _onScroll() {
     _saveTimer?.cancel();
-    if (!_progressReady || _paged) return;
+    // While a sliced foreground layout is pending, the old layout can still be
+    // on screen in the new page mode; its scroll offset must not overwrite the
+    // reading position before the fresh layout restores it.
+    if (!_progressReady || _paged || _layoutInTransition) return;
     if (_progressPreviewActive || _settingsPreviewActive) {
       _captureScrollProgress(updateTextOffset: !_settingsPreviewActive);
       return;
@@ -302,6 +351,9 @@ extension _ReaderPageProgress on _ReaderPageState {
 
   void _captureScrollProgress({bool updateTextOffset = false}) {
     if (_nativeEpub) return;
+    // A held layout from another page mode keeps the previous anchor; its
+    // scroll offset belongs to the new mode and must not replace it.
+    if (_layoutInTransition) return;
     final layout = _chapterLayout;
     if (_paged) {
       if (layout != null) {
@@ -329,7 +381,12 @@ extension _ReaderPageProgress on _ReaderPageState {
     }
     // Layout restoration and explicit location jumps also report a page. They
     // already own the exact text anchor; only a real page change replaces it.
-    if (!_progressReady || _changingChapter || page == _pageIndex) return;
+    if (!_progressReady ||
+        _changingChapter ||
+        _layoutInTransition ||
+        page == _pageIndex) {
+      return;
+    }
     if (_autoRead.isActive) _resetAutoRead();
     // Turning the page cancels the selection: the handles belong to the text,
     // the action bar's anchor would be stale. Reselecting is one long press.
@@ -536,10 +593,16 @@ extension _ReaderPageProgress on _ReaderPageState {
         ++_ideasRevision;
       }
       if (pendingUnderlines != null) {
+        final underlinesChanged =
+            !setEquals(_underlines, pendingUnderlines.ids) ||
+            !mapEquals(
+              _paragraphUnderlineColors,
+              pendingUnderlines.paragraphColors,
+            );
         _underlines = pendingUnderlines.ids;
         _paragraphUnderlineColors = pendingUnderlines.paragraphColors;
         _rangeUnderlines = pendingUnderlines.ranges;
-        ++_underlineRevision;
+        if (underlinesChanged) ++_underlineRevision;
       }
     });
   }

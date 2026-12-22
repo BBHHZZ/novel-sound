@@ -1068,7 +1068,16 @@ jobs:
           git push -f origin "refs/tags/$RELEASE_TAG"
           # Recreate the release each refresh so its published date is the
           # refresh time, not the first creation time. The tag is kept.
+          # Optional assets stay outside out/ and the required inventory.
+          reuse=""
           if gh release view "$RELEASE_TAG" --json id >/dev/null 2>&1; then
+            if [ "$GITHUB_REPOSITORY" = ch6vip/novel-sound ]; then
+              if ! reuse=$(mktemp -d) || ! timeout 120s pwsh -NoProfile -File windows/portable/preview_reuse.ps1 \
+                  save "$base_version" "$reuse"; then
+                echo "::warning::Skipping Windows portable preview reuse (verification failed)."
+                reuse=""
+              fi
+            fi
             gh release delete "$RELEASE_TAG" --yes
           fi
           gh release create "$RELEASE_TAG" out/* \
@@ -1105,6 +1114,11 @@ jobs:
             --notes-file notes.md \
             --prerelease
           echo "Preview refreshed at $SHA."
+          if [ -n "$reuse" ] && [ -f "$reuse/verified.json" ]; then
+            timeout 120s pwsh -NoProfile -File windows/portable/preview_reuse.ps1 \
+              restore "$base_version" "$reuse" \
+              || echo "::warning::Optional portable upload incomplete. Check preview before manually packing."
+          fi
 
       - name: Publish the manually selected formal release
         if: github.event_name == 'workflow_dispatch' && inputs.tag != ''

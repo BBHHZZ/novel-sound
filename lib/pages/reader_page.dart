@@ -300,6 +300,8 @@ class _ReaderPageState extends State<ReaderPage>
       _onRuleConfigurationChanged;
   late final VoidCallback _readerAiFeaturesChangedListener =
       _onReaderAiFeaturesChanged;
+  late final VoidCallback _underlineStoreChangedListener =
+      _onUnderlineStoreChanged;
 
   late final ReaderAutoReadEngine _autoRead = ReaderAutoReadEngine(
     vsync: this,
@@ -499,6 +501,10 @@ class _ReaderPageState extends State<ReaderPage>
     einkModeNotifier.addListener(_onEinkModeChanged);
     _scrollController.addListener(_onScroll);
     _bookmarkStore.changes.addListener(_refreshPageBookmarks);
+    _listenedUnderlineStore = _underlineStore;
+    _listenedUnderlineStore!.changes.addListener(
+      _underlineStoreChangedListener,
+    );
     unawaited(_refreshPageBookmarks());
     _preferencesFuture = _loadPreferences();
     if (_sourceChapters.isEmpty) {
@@ -516,6 +522,14 @@ class _ReaderPageState extends State<ReaderPage>
   @override
   void didUpdateWidget(covariant ReaderPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldUnderlineStore =
+        oldWidget.underlineStore ?? ReaderUnderlineStore.instance;
+    final nextUnderlineStore = _underlineStore;
+    if (!identical(oldUnderlineStore, nextUnderlineStore)) {
+      oldUnderlineStore.changes.removeListener(_underlineStoreChangedListener);
+      _listenedUnderlineStore = nextUnderlineStore;
+      nextUnderlineStore.changes.addListener(_underlineStoreChangedListener);
+    }
     if (oldWidget.bookId != widget.bookId) {
       _stopAutoTurn();
       _tocWordCounts.clear();
@@ -627,6 +641,11 @@ class _ReaderPageState extends State<ReaderPage>
     }
     _desktopFocusNode.dispose();
     _bookmarkStore.changes.removeListener(_refreshPageBookmarks);
+    (_listenedUnderlineStore ?? _underlineStore).changes.removeListener(
+      _underlineStoreChangedListener,
+    );
+    _listenedUnderlineStore = null;
+    _underlineLoadGeneration++;
     _pageBookmarksGeneration++;
     _readerToastTimer?.cancel();
     _chrome.dispose();

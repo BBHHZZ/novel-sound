@@ -214,6 +214,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   /// 还没出画面的这一集失败后，还能静默重来几次（见 [_retrySilently]）。
   int _silentRetriesLeft = 0;
+  DecoderRetry? _decoderRetry;
 
   /// 静默重试只在这之前发起：网络整个卡死时，加载封面不能一直挂着，
   /// 到点就把错误和「重试」交给用户。
@@ -315,6 +316,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     }
     _diagnostics = widget.loadDiagnostics ?? PlayerLoadDiagnostics();
     _sources = EpisodeSourceCache(
+      codecFallbackLoader: (episode) async => EpisodeSource.fromResponse(
+        await (widget.contentLoader?.call(episode) ??
+            ApiClient.instance.content(
+              episode.itemId,
+              tab: widget.kind == 'manju' ? '漫剧' : '短剧',
+              mode: 'stream',
+              codecFallback: true,
+              purpose: PlaybackPurpose.foreground,
+            )),
+      ),
       loader: (episode, {required bool prefetch}) async =>
           EpisodeSource.fromResponse(
             await (widget.contentLoader?.call(episode) ??
@@ -618,6 +629,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         // Keep the previous resume record until this episode is visible.
         // Note: .agents/notes/implemented/bug-fix/2026-09-17-reviewed-runtime-boundaries.md
         _hasDisplayed = true;
+        _decoderRetry = null;
         // 首帧只更新续播记录。官方「已看」= `video_progress` SP 有该 vid 的
         // 条目（`com/dragon/read/video/d.java:56-58`），而 SP 只在**暂停/
         // 切集/保存进度**时写入（`video/d.java:122-126` 的调用点）——
@@ -678,6 +690,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     bool refresh = false,
     bool autoplay = true,
     bool silent = false,
+    DecoderRetry? decoderRetry,
     String? avoidVariant,
     _DecoderRecovery? recovery,
   }) async {
@@ -692,6 +705,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       _logDecoderRecovery('cancelled', _decoderRecovery!);
     }
     _decoderRecovery = recovery;
+    _decoderRetry = decoderRetry;
     _restoredPlaybackRate = recovery?.rate;
     if (recovery != null) recovery.generation = generation;
     final episode = widget.eps[index];
@@ -772,6 +786,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
           episode,
           refresh: refresh,
           avoidVariant: avoidVariant,
+          decoderRetry: decoderRetry,
           trace: trace,
         );
       }
@@ -1035,6 +1050,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     if (recovery == null &&
         issue.retryable &&
         _retrySilently(
+          error: error,
           backoff: error is ApiException && (error.statusCode ?? 0) >= 500,
         )) {
       return;
@@ -1108,6 +1124,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     final resumeMs = resume.inMilliseconds;
     final wasPlaying = _playing;
     final episode = widget.eps[_index];
+    _decoderRetry = null;
     QualityMemory.remember(widget.bookId, variant.name);
     // 预热的下一集还是旧档位：作废，快播完时按新档位重新预热。
     _dropWarm();
