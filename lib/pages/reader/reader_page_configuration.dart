@@ -182,7 +182,7 @@ extension _ReaderPageConfiguration on _ReaderPageState {
     if (target != _index) {
       await _jumpToChapter(target, navigationGeneration: generation);
     }
-    await WidgetsBinding.instance.endOfFrame;
+    await _awaitChapterLayoutReady();
     if (_nativeEpub && !await _awaitEpubReady(scene.chapterId)) return;
     if (!mounted || generation != _readerNavigationGeneration) return;
     if (_chapter.itemId != scene.chapterId || _error != null) {
@@ -374,7 +374,12 @@ extension _ReaderPageConfiguration on _ReaderPageState {
   void _onRuleConfigurationChanged() {
     if (!mounted || !_preferencesReady) return;
     _captureScrollProgress(updateTextOffset: true);
-    _setState(() => _chapterLayout = null);
+    _setState(() {
+      _chapterLayout = null;
+      _foregroundLayoutJob = null;
+      _preparedLayoutJob = null;
+      _layoutPrebuildQueue.clear();
+    });
   }
 
   void _syncKeepLight() {

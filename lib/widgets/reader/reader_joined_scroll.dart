@@ -240,6 +240,17 @@ class ReaderJoinedScrollState extends State<ReaderJoinedScroll> {
         );
       }
     } else {
+      // Paint-only changes (theme, text/title colours) keep the measured
+      // geometry. Restyle the cached neighbours so they match the new palette
+      // without discarding them or re-reading their text.
+      for (final entry in _chapters.entries.toList(growable: false)) {
+        if (entry.key == widget.index) continue;
+        final layout = entry.value.layout;
+        if (layout.spec != spec || layout.spec.sameVisual(spec)) continue;
+        _chapters[entry.key] = entry.value.withLayout(
+          layout.withVisualSpec(spec),
+        );
+      }
       // Keep outgoing bubbles and measurements: changing the active chapter
       // or applying an AI result to only that chapter must not change the
       // geometry of neighbors already on screen.
@@ -306,6 +317,11 @@ class ReaderJoinedScrollState extends State<ReaderJoinedScroll> {
           return;
         }
         if (index == widget.index) continue;
+        final currentSpec = widget.chapter.layout.spec;
+        if (fresh.layout.spec == currentSpec &&
+            !fresh.layout.spec.sameVisual(currentSpec)) {
+          fresh = fresh.withLayout(fresh.layout.withVisualSpec(currentSpec));
+        }
         if (fresh.displayRevision == old.displayRevision &&
             fresh.sceneRevision == old.sceneRevision) {
           continue;
@@ -444,8 +460,15 @@ class ReaderJoinedScrollState extends State<ReaderJoinedScroll> {
     final spec = widget.chapter.layout.spec;
     setState(() => _pending.add(index));
     try {
-      final chapter = await widget.loader(index, spec);
+      var chapter = await widget.loader(index, spec);
       if (!mounted || generation != _generation) return;
+      final currentSpec = widget.chapter.layout.spec;
+      if (chapter.layout.spec == currentSpec &&
+          !chapter.layout.spec.sameVisual(currentSpec)) {
+        chapter = chapter.withLayout(
+          chapter.layout.withVisualSpec(currentSpec),
+        );
+      }
       final before = position;
       final oldStart = before?.start ?? 0;
       setState(() {

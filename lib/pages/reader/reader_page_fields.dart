@@ -82,6 +82,11 @@ mixin _ReaderPageFields on State<ReaderPage> {
   final _preparedLayouts = <String, _PreparedChapterLayout>{};
   _PreparedLayoutJob? _preparedLayoutJob;
 
+  /// Foreground chapter measurement spread over frames after a chapter switch
+  /// or an input change that cannot reuse the previous layout.
+  _PreparedLayoutJob? _foregroundLayoutJob;
+  bool _foregroundLayoutPumpScheduled = false;
+
   /// Chapters still waiting for a sliced pre-build, nearest first.
   final _layoutPrebuildQueue = <Chapter>[];
   bool _prebuildStarting = false;

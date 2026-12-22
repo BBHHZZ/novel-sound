@@ -727,7 +727,7 @@ extension _ReaderPageNavigation on _ReaderPageState {
     }
     // Chapter loading completes before the layout's restore callback. Wait for
     // that actual frame, otherwise its restore would overwrite the bookmark.
-    await WidgetsBinding.instance.endOfFrame;
+    await _awaitChapterLayoutReady();
     if (_nativeEpub && !await _awaitEpubReady(mark.chapterId)) return;
     if (!mounted ||
         generation != _readerNavigationGeneration ||
@@ -792,6 +792,28 @@ extension _ReaderPageNavigation on _ReaderPageState {
     }
     _captureScrollProgress(updateTextOffset: true);
     await _persistProgress();
+  }
+
+  /// Waits until the foreground chapter layout is measured (including sliced
+  /// layouts) and its post-frame restore/ready callback has run. Navigation
+  /// callers that land at an offset need the layout, not just the loaded text.
+  Future<void> _awaitChapterLayoutReady() async {
+    if (_nativeEpub) {
+      await WidgetsBinding.instance.endOfFrame;
+      return;
+    }
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (mounted) {
+      if (_error != null) return;
+      if (!_loading &&
+          _progressReady &&
+          _chapterLayout != null &&
+          _foregroundLayoutJob == null) {
+        return;
+      }
+      if (DateTime.now().isAfter(deadline)) return;
+      await WidgetsBinding.instance.endOfFrame;
+    }
   }
 
   Widget _readerOverlay(ReaderThemePreset preset, Widget child) =>

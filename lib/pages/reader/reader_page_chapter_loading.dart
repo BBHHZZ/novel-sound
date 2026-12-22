@@ -413,6 +413,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       _aiRevision = -1;
       _chapterContent = ChapterContent(blocks: const []);
       _chapterLayout = null;
+      _foregroundLayoutJob = null;
       _layoutMode = null;
       _textOffset = 0;
       _pageIndex = 0;
@@ -1304,6 +1305,168 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
     }
   }
 
+  ReaderChapterLayoutBuilder _createChapterLayoutBuilder({
+    required Chapter chapter,
+    required ChapterContent content,
+    required TextReplacementResult? replacement,
+    required ReaderLayoutSpec spec,
+    required ChapterIdeas ideas,
+    required Set<int> underlines,
+    required Map<int, int> underlineColors,
+    required bool bubblesVisible,
+    required Widget Function(
+      int paraIndex,
+      int count,
+      ParagraphBubbleVariant variant,
+    )?
+    bubbleBuilder,
+  }) => ReaderChapterLayoutBuilder(
+    title: chapter.title,
+    content: content,
+    replacement: replacement,
+    spec: spec,
+    inlineImages: _readerSceneImages(chapter.itemId),
+    inlineImageHeight: _readerSceneHeight,
+    illustrationScope: _illustrationScopeFor(chapter),
+    paragraphBubbles: bubblesVisible ? ideas.bubbleCounts : const {},
+    paragraphBubbleVariants: bubblesVisible ? ideas.bubbleVariants : const {},
+    underlinedParagraphs: underlines,
+    paragraphUnderlineColors: {
+      for (final entry in underlineColors.entries)
+        entry.key: Color(entry.value),
+    },
+    defaultParagraphUnderlineColor: _effectivePreset.selectionUnderlineColor,
+    bubbleBuilder: bubbleBuilder,
+  );
+
+  bool _foregroundLayoutJobMatches(
+    _PreparedLayoutJob job,
+    String key,
+    ReaderLayoutSpec spec,
+    bool bubblesVisible,
+    Chapter chapter,
+    ChapterIdeas ideas,
+  ) =>
+      job.key == key &&
+      job.chapterId == chapter.itemId &&
+      job.version == chapter.version &&
+      job.spec == spec &&
+      job.bubblesVisible == bubblesVisible &&
+      job.contentText == _content &&
+      job.replacementSignature == _replacementSignature(_replacement) &&
+      _sameChapterIdeas(job.ideas, ideas) &&
+      setEquals(job.underlines, _underlines) &&
+      mapEquals(job.paragraphUnderlineColors, _paragraphUnderlineColors);
+
+  /// Measures the foreground chapter in small slices instead of blocking one
+  /// build frame with a whole-chapter `measureAll()`. Small chapters still
+  /// finish in the same call; large ones finish from post-frame slices while
+  /// the loading/outgoing surface stays on screen.
+  ReaderChapterLayout? _stepForegroundLayout(
+    ReaderLayoutSpec spec,
+    bool bubblesVisible,
+    Chapter chapter,
+    ChapterIdeas ideas,
+  ) {
+    final key = _preparedLayoutKey(chapter, spec, bubblesVisible);
+    var job = _foregroundLayoutJob;
+    if (job != null &&
+        !_foregroundLayoutJobMatches(
+          job,
+          key,
+          spec,
+          bubblesVisible,
+          chapter,
+          ideas,
+        )) {
+      _foregroundLayoutJob = null;
+      job = null;
+    }
+    if (job == null) {
+      final builder = _createChapterLayoutBuilder(
+        chapter: chapter,
+        content: _chapterContent,
+        replacement: _replacement,
+        spec: spec,
+        ideas: ideas,
+        underlines: _underlines,
+        underlineColors: _paragraphUnderlineColors,
+        bubblesVisible: bubblesVisible,
+        bubbleBuilder: bubblesVisible
+            ? (paraIndex, count, variant) => _buildParagraphBubble(
+                paraIndex,
+                count,
+                variant,
+                sourceChapter: chapter,
+                sourceIdeas: ideas,
+              )
+            : null,
+      );
+      job = _PreparedLayoutJob(
+        key: key,
+        chapterId: chapter.itemId,
+        version: chapter.version,
+        spec: spec,
+        bubblesVisible: bubblesVisible,
+        contentText: _content,
+        replacement: _replacement,
+        replacementSignature: _replacementSignature(_replacement),
+        ideas: ideas,
+        underlines: _underlines,
+        paragraphUnderlineColors: _paragraphUnderlineColors,
+        builder: builder,
+      );
+      _foregroundLayoutJob = job;
+    }
+    final activeJob = job;
+    final watch = Stopwatch()..start();
+    while (!activeJob.builder.isDone && watch.elapsedMilliseconds < 6) {
+      activeJob.builder.step(maxElements: 6);
+    }
+    if (activeJob.builder.isDone) {
+      _foregroundLayoutJob = null;
+      return activeJob.builder.result!.withVisualSpec(spec);
+    }
+    _scheduleForegroundLayoutPump();
+    return null;
+  }
+
+  void _scheduleForegroundLayoutPump() {
+    if (_foregroundLayoutPumpScheduled) return;
+    _foregroundLayoutPumpScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _foregroundLayoutPumpScheduled = false;
+      _pumpForegroundLayout();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _pumpForegroundLayout() {
+    if (!mounted) {
+      _foregroundLayoutJob = null;
+      return;
+    }
+    final job = _foregroundLayoutJob;
+    if (job == null) return;
+    final watch = Stopwatch()..start();
+    while (!job.builder.isDone && watch.elapsedMilliseconds < 5) {
+      job.builder.step(maxElements: 6);
+    }
+    if (!job.builder.isDone) {
+      _scheduleForegroundLayoutPump();
+      return;
+    }
+    _foregroundLayoutJob = null;
+    _preparedLayouts[job.key] = _PreparedChapterLayout.fromJob(
+      job,
+      job.builder.result!.withVisualSpec(job.spec),
+    );
+    while (_preparedLayouts.length > 3) {
+      _preparedLayouts.remove(_preparedLayouts.keys.first);
+    }
+    _setState(() {});
+  }
+
   /// Queues both neighbours of [index] for a sliced layout pre-build.
   /// The next chapter goes first: it is the direction most readers take, and
   /// going back one chapter must hit the cache as well.
@@ -1331,7 +1494,9 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
   }
 
   Future<void> _scheduleLayoutPrebuildAround(int index, int generation) async {
-    if (_nativeEpub) return;
+    // Joined scrolling builds adjacent chapters in its own loader; neighbour
+    // pre-build entries cannot be consumed there.
+    if (_nativeEpub || _joined) return;
     // The spec of the chapter that just finished loading is usually available
     // already; only wait for a frame when it is not.
     var spec = _chapterLayout?.spec;
@@ -1359,7 +1524,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
   }
 
   Future<void> _startLayoutPrebuild(Chapter chapter) async {
-    if (!mounted || _nativeEpub) return;
+    if (!mounted || _nativeEpub || _joined) return;
     final spec = _chapterLayout?.spec;
     if (spec == null) return;
     final bubblesVisible = _preferences.showParagraphBubbles;
@@ -1399,23 +1564,15 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
     final underlines = cachedUnderlines?.version == chapter.version
         ? cachedUnderlines
         : null;
-    final builder = ReaderChapterLayoutBuilder(
-      title: chapter.title,
+    final builder = _createChapterLayoutBuilder(
+      chapter: chapter,
       content: content,
       replacement: replacement,
       spec: spec,
-      inlineImages: _readerSceneImages(chapter.itemId),
-      inlineImageHeight: _readerSceneHeight,
-      illustrationScope: _illustrationScopeFor(chapter),
-      paragraphBubbles: bubblesVisible ? ideas.bubbleCounts : const {},
-      paragraphBubbleVariants: bubblesVisible ? ideas.bubbleVariants : const {},
-      underlinedParagraphs: underlines?.ids ?? const {},
-      paragraphUnderlineColors: {
-        for (final entry
-            in (underlines?.paragraphColors ?? const <int, int>{}).entries)
-          entry.key: Color(entry.value),
-      },
-      defaultParagraphUnderlineColor: _effectivePreset.selectionUnderlineColor,
+      ideas: ideas,
+      underlines: underlines?.ids ?? const {},
+      underlineColors: underlines?.paragraphColors ?? const {},
+      bubblesVisible: bubblesVisible,
       bubbleBuilder: bubblesVisible
           ? (paraIndex, count, variant) => _buildParagraphBubble(
               paraIndex,
@@ -1447,7 +1604,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
     ReaderLayoutSpec spec,
     bool bubblesVisible,
   ) =>
-      '${chapter.itemId}@${chapter.version}@${spec.hashCode}@$bubblesVisible@$_readerSceneRevision';
+      '${chapter.itemId}@${chapter.version}@${spec.hashCode}@$bubblesVisible@$_readerSceneRevision@${ReaderHighlightRuleStore.instance.revision}@${ReaderCharacterStore.instance.revision}';
 
   void _schedulePreparedLayoutPump({bool requestFrame = true}) {
     if (_preparedLayoutJob == null && _layoutPrebuildQueue.isEmpty) return;
@@ -1460,7 +1617,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
   }
 
   void _pumpPreparedLayout() {
-    if (!mounted || _nativeEpub) {
+    if (!mounted || _nativeEpub || _joined) {
       _preparedLayoutJob = null;
       _layoutPrebuildQueue.clear();
       return;

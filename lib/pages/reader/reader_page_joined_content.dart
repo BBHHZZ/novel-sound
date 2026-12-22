@@ -82,43 +82,51 @@ extension _ReaderJoinedContent on _ReaderPageState {
     final ideas = await ideasFuture;
     final marks = await marksFuture;
     if (!mounted) throw StateError('Reader disposed');
-    final layout = ReaderChapterLayout(
-      title: chapter.title,
-      content: content,
-      replacement: replacement,
-      spec: spec,
-      inlineImages: _readerSceneImages(chapter.itemId),
-      inlineImageHeight: _readerSceneHeight,
-      illustrationScope: _illustrationScopeFor(chapter),
-      paragraphBubbles: _preferences.showParagraphBubbles
-          ? ideas.bubbleCounts
-          : const {},
-      paragraphBubbleVariants: _preferences.showParagraphBubbles
-          ? ideas.bubbleVariants
-          : const {},
-      underlinedParagraphs: marks.ids,
-      paragraphUnderlineColors: {
-        for (final entry in marks.paragraphColors.entries)
-          entry.key: Color(entry.value),
-      },
-      defaultParagraphUnderlineColor: _effectivePreset.selectionUnderlineColor,
-      bubbleBuilder: (paraIndex, count, variant) => ReaderParagraphBubble(
-        count: count,
-        metrics: ReaderBubbleMetrics.forFontSize(
-          spec.textScaler.scale(spec.bodyStyle.fontSize!),
-          variant: variant,
-        ),
-        preset: _effectivePreset,
-        textColor: spec.bodyStyle.color,
-        onTap: () => unawaited(
-          _showIdeas(
-            focusParaIndex: paraIndex,
-            sourceChapter: chapter,
-            sourceIdeas: ideas,
+    final bubblesVisible = _preferences.showParagraphBubbles;
+    final layout =
+        _takePreparedLayoutFor(
+          chapter: chapter,
+          spec: spec,
+          bubblesVisible: bubblesVisible,
+          contentText: loaded.text,
+          replacement: replacement,
+          ideas: ideas,
+          underlines: marks.ids,
+          paragraphUnderlineColors: marks.paragraphColors,
+        ) ??
+        await _measureLayoutInSlices(
+          _createChapterLayoutBuilder(
+            chapter: chapter,
+            content: content,
+            replacement: replacement,
+            spec: spec,
+            ideas: ideas,
+            underlines: marks.ids,
+            underlineColors: marks.paragraphColors,
+            bubblesVisible: bubblesVisible,
+            bubbleBuilder: bubblesVisible
+                ? (paraIndex, count, variant) => ReaderParagraphBubble(
+                    count: count,
+                    metrics: ReaderBubbleMetrics.forFontSize(
+                      spec.textScaler.scale(spec.bodyStyle.fontSize!),
+                      variant: variant,
+                    ),
+                    preset: _effectivePreset,
+                    // Read the live palette: a paint-only restyle rebuilds
+                    // bubbles through this saved builder after colors change.
+                    textColor: _displayPreferences.effectiveTextColor,
+                    onTap: () => unawaited(
+                      _showIdeas(
+                        focusParaIndex: paraIndex,
+                        sourceChapter: chapter,
+                        sourceIdeas: ideas,
+                      ),
+                    ),
+                  )
+                : null,
           ),
-        ),
-      ),
-    );
+        );
+    if (!mounted) throw StateError('Reader disposed');
     return JoinedReaderChapter(
       loaded.text,
       content,
@@ -137,14 +145,44 @@ extension _ReaderJoinedContent on _ReaderPageState {
     );
   }
 
+  Future<ReaderChapterLayout> _measureLayoutInSlices(
+    ReaderChapterLayoutBuilder builder,
+  ) async {
+    final watch = Stopwatch();
+    while (true) {
+      watch.reset();
+      while (!builder.isDone && watch.elapsedMilliseconds < 5) {
+        builder.step(maxElements: 6);
+      }
+      if (builder.isDone) return builder.result!;
+      if (!mounted) throw StateError('Reader disposed');
+      final frame = Completer<void>();
+      WidgetsBinding.instance.scheduleFrameCallback((_) {
+        if (!frame.isCompleted) frame.complete();
+      });
+      WidgetsBinding.instance.scheduleFrame();
+      await frame.future;
+    }
+  }
+
   Future<ChapterIdeas> _joinedIdeas(Chapter chapter) async {
     if (!_paragraphCommentsEnabled) return ChapterIdeas.empty;
     if (widget.localOnly ||
         widget.ideasLoader == null && widget.chapterCache != null) {
       return ChapterIdeas.empty;
     }
+    final cacheKey = '${widget.bookId}\u0000${chapter.itemId}';
+    final cached = _ideasCache[cacheKey];
+    if (cached?.version == chapter.version) return cached!.ideas;
     try {
-      return await (widget.ideasLoader ?? _defaultIdeas)(chapter.itemId);
+      final ideas = await (widget.ideasLoader ?? _defaultIdeas)(chapter.itemId);
+      if (mounted) {
+        _ideasCache[cacheKey] = (version: chapter.version, ideas: ideas);
+        while (_ideasCache.length > 12) {
+          _ideasCache.remove(_ideasCache.keys.first);
+        }
+      }
+      return ideas;
     } catch (_) {
       return ChapterIdeas.empty;
     }
@@ -166,17 +204,35 @@ extension _ReaderJoinedContent on _ReaderPageState {
       );
     }
     final store = widget.underlineStore ?? ReaderUnderlineStore.instance;
+    final cacheKey = '${widget.bookId}\u0000${chapter.itemId}';
+    final cached = _underlineCache[cacheKey];
+    if (cached?.version == chapter.version) {
+      return (
+        ids: cached!.ids,
+        paragraphColors: cached.paragraphColors,
+        ranges: cached.ranges,
+      );
+    }
     try {
       final saved = await store.load(widget.bookId, chapter.itemId);
       final ranges = await store.loadRanges(widget.bookId, chapter.itemId);
-      return (
-        ids: {for (final mark in saved.values) mark.id},
-        paragraphColors: {
-          for (final mark in saved.values)
-            if (mark.color != null) mark.id: mark.color!,
-        },
-        ranges: ranges,
-      );
+      final ids = {for (final mark in saved.values) mark.id};
+      final paragraphColors = {
+        for (final mark in saved.values)
+          if (mark.color != null) mark.id: mark.color!,
+      };
+      if (mounted) {
+        _underlineCache[cacheKey] = (
+          version: chapter.version,
+          ids: ids,
+          paragraphColors: paragraphColors,
+          ranges: ranges,
+        );
+        while (_underlineCache.length > 12) {
+          _underlineCache.remove(_underlineCache.keys.first);
+        }
+      }
+      return (ids: ids, paragraphColors: paragraphColors, ranges: ranges);
     } catch (_) {
       return (
         ids: <int>{},
@@ -188,6 +244,7 @@ extension _ReaderJoinedContent on _ReaderPageState {
 
   void _onJoinedPosition(JoinedReaderPosition position, {int? sourceOffset}) {
     if (!mounted || !_joined || !_progressReady || _changingChapter) return;
+    if (_layoutInTransition) return;
     final changed = position.index != _index;
     if (position.index != _index) {
       _resetAutoRead();

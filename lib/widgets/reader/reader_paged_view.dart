@@ -1998,13 +1998,16 @@ class ReaderPagedViewState extends State<ReaderPagedView>
   Widget _buildCurlOverlay() {
     final turn = _curlTurn;
     if (turn == null) return const SizedBox.shrink();
+    // Build each page once per turn; animation ticks only move the fold.
+    final outgoing = _pageWidget(turn.fromIndex);
+    final incoming = _pageWidget(turn.toIndex);
     if (_effectiveTurnStyle.usesPageShader) {
       final ready = _rippleReady;
       return ReaderPageRipple(
         style: _effectiveTurnStyle,
         key: ObjectKey(turn),
-        outgoing: _pageWidget(turn.fromIndex),
-        incoming: _pageWidget(turn.toIndex),
+        outgoing: outgoing,
+        incoming: incoming,
         progress: _curlAnimation,
         forward: turn.direction >= 0,
         originY: _rippleOriginY,
@@ -2014,11 +2017,13 @@ class ReaderPagedViewState extends State<ReaderPagedView>
         },
       );
     }
+    final outgoingSheet = RepaintBoundary(child: outgoing);
+    final incomingSheet = RepaintBoundary(child: incoming);
     return AnimatedBuilder(
       animation: _curlAnimation,
       builder: (context, _) => ReaderPageCurl(
-        outgoing: _pageWidget(turn.fromIndex),
-        incoming: _pageWidget(turn.toIndex),
+        outgoing: outgoingSheet,
+        incoming: incomingSheet,
         progress: _curlAnimation.value,
         forward: turn.direction >= 0,
         backgroundColor: widget.backgroundColor,
