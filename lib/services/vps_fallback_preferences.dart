@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,7 +39,7 @@ class VpsFallbackConfig {
 
   static const String defaultServerUrl = String.fromEnvironment(
     'FQAPP_VPS_DEFAULT_URL',
-    defaultValue: 'https://api.novelsound.example',
+    defaultValue: 'https://api.tttq.de',
   );
 
   static const String _builtInHmacSecret = String.fromEnvironment(
@@ -115,7 +116,7 @@ class VpsFallbackConfig {
     if (RegExp(r'\s').hasMatch(input)) return '地址不能包含空白字符';
     final uri = Uri.tryParse(input);
     if (uri == null || !uri.hasScheme || !uri.hasAuthority) {
-      return '请输入有效的 URL 地址，如 https://api.novelsound.example';
+      return '请输入有效的 URL 地址，如 https://api.tttq.de';
     }
     if (uri.userInfo.isNotEmpty || uri.authority.contains('@')) {
       return '地址不能包含账号或密码';
@@ -231,6 +232,7 @@ class VpsFallbackPreferences {
 
   static const String prefsKey = 'backend_vps_fallback_v1';
   static const String secretKey = 'vps_fallback_hmac_secret_v1';
+  static const String instanceIdKey = 'vps_instance_id_v1';
   static const Duration storageTimeout = Duration(seconds: 2);
 
   final ValueNotifier<VpsFallbackConfig> config = _CoalescedValueNotifier(
@@ -239,6 +241,7 @@ class VpsFallbackPreferences {
   final ValueNotifier<String> customSecret = _CoalescedValueNotifier('');
 
   SecureKeyStorage? _secretStorage;
+  String _instanceId = '';
   bool _storageInjected = false;
   bool _loaded = false;
   bool _secretLoaded = false;
@@ -251,6 +254,54 @@ class VpsFallbackPreferences {
   /// [SecureKeyStorage], so cold start skips unnecessary keystore channel I/O
   /// (and its timeout timer) when no custom secret exists.
   bool get hasCustomSecretHint => _hasCustomSecretHint;
+
+  /// Persistent per-install instance ID sent as `X-FQ-Instance` on every VPS
+  /// request and bound into the HMAC canonical string, so the server can
+  /// isolate upstream device identity/session and rate-limit per install.
+  ///
+  /// 32 lowercase hex characters from [Random.secure], persisted under
+  /// [instanceIdKey]. Loaded (or generated and persisted) by [loadFrom] and
+  /// [save]; if read before either ran, a value is generated in memory and
+  /// adopted/persisted by the next load or save instead of being replaced.
+  String get instanceId {
+    if (!_isValidInstanceId(_instanceId)) {
+      _instanceId = _generateInstanceId();
+    }
+    return _instanceId;
+  }
+
+  static bool _isValidInstanceId(String? value) =>
+      value != null && RegExp(r'^[0-9a-f]{32}$').hasMatch(value);
+
+  static String _generateInstanceId() {
+    final random = Random.secure();
+    final buffer = StringBuffer();
+    for (var i = 0; i < 16; i++) {
+      buffer.write(random.nextInt(256).toRadixString(16).padLeft(2, '0'));
+    }
+    return buffer.toString();
+  }
+
+  /// Adopts the persisted instance ID from [sp], or generates one when none
+  /// (or an invalid one) is stored. Returns the ID and whether [sp] still
+  /// needs it written back.
+  ({String id, bool needsPersist}) _adoptOrGenerateInstanceId(
+    SharedPreferences sp,
+  ) {
+    if (_isValidInstanceId(_instanceId)) {
+      return (
+        id: _instanceId,
+        needsPersist: sp.getString(instanceIdKey) != _instanceId,
+      );
+    }
+    final stored = sp.getString(instanceIdKey);
+    if (_isValidInstanceId(stored)) {
+      _instanceId = stored!;
+      return (id: _instanceId, needsPersist: false);
+    }
+    _instanceId = _generateInstanceId();
+    return (id: _instanceId, needsPersist: true);
+  }
 
   /// Effective HMAC secret for the current configuration.
   String get effectiveSecret =>
@@ -295,6 +346,12 @@ class VpsFallbackPreferences {
   /// Synchronous hydration during app startup from an already-open
   /// [SharedPreferences] handle.
   void loadFrom(SharedPreferences sp) {
+    final instance = _adoptOrGenerateInstanceId(sp);
+    if (instance.needsPersist) {
+      unawaited(
+        sp.setString(instanceIdKey, instance.id).catchError((_) => false),
+      );
+    }
     final raw = sp.getString(prefsKey);
     if (raw == null || raw.isEmpty) {
       config.value = const VpsFallbackConfig();
@@ -408,6 +465,13 @@ class VpsFallbackPreferences {
     if (!wrote) {
       throw StateError('VPS 后端配置保存失败，请重试');
     }
+    // Best effort: the config above is already persisted, so a failed
+    // instance-ID write must not fail the save; the in-memory ID is kept
+    // and retried on the next load/save.
+    final instance = _adoptOrGenerateInstanceId(sp);
+    if (instance.needsPersist) {
+      await sp.setString(instanceIdKey, instance.id);
+    }
 
     // Both stores succeeded: stage both values before notifying listeners so
     // no observer can see a mismatched URL and HMAC secret.
@@ -429,6 +493,7 @@ class VpsFallbackPreferences {
   @visibleForTesting
   void resetForTest({SecureKeyStorage? secretStorage}) {
     _secretStorage = secretStorage;
+    _instanceId = '';
     _storageInjected = secretStorage != null;
     _loaded = false;
     _secretLoaded = false;

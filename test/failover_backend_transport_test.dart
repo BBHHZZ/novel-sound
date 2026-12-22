@@ -646,12 +646,16 @@ void main() {
               request.headers[VpsHmacSigner.timestampHeader]!,
             );
             final nonce = request.headers[VpsHmacSigner.nonceHeader]!;
+            final instance = request.headers[VpsHmacSigner.instanceHeader]!;
+            expect(instance, matches(RegExp(r'^[0-9a-f]{32}$')));
+            expect(instance, VpsFallbackPreferences.instance.instanceId);
             final expectedHeaders = VpsHmacSigner.signHeaders(
               method: request.method,
               rawPath: request.url.path,
               rawQuery: request.url.query,
               body: request.bodyBytes,
               secret: vpsSecret,
+              instance: instance,
               timestampSec: ts,
               nonce: nonce,
             );
@@ -698,13 +702,16 @@ void main() {
           ),
         );
 
+        final instanceId = VpsFallbackPreferences.instance.instanceId;
         final expectedBase = VpsHmacSigner.signedResourceBase(
           vpsUrl,
           vpsSecret,
+          instance: instanceId,
           now: now,
         );
         expect(expectedBase.endsWith('/'), isTrue);
         expect(expectedBase, startsWith('$vpsUrl/_signed/'));
+        expect(expectedBase, contains('/$instanceId/'));
 
         final api = ApiClient(transport: failover);
 
@@ -1054,6 +1061,33 @@ void main() {
         final probe = await transport.probeHealth();
         expect(probe.healthzOk, isTrue);
         expect(seen.every((r) => r.followRedirects == false), isTrue);
+        // Every VPS request (business, /healthz, signed /health) carries
+        // the persistent per-install instance ID.
+        final instanceId = VpsFallbackPreferences.instance.instanceId;
+        expect(instanceId, matches(RegExp(r'^[0-9a-f]{32}$')));
+        expect(
+          seen.every(
+            (r) => r.headers[VpsHmacSigner.instanceHeader] == instanceId,
+          ),
+          isTrue,
+        );
+        final healthReq = seen.lastWhere((r) => r.url.path == '/health');
+        final expectedHealth = VpsHmacSigner.signHeaders(
+          method: 'GET',
+          rawPath: '/health',
+          rawQuery: '',
+          body: Uint8List(0),
+          secret: vpsSecret,
+          instance: instanceId,
+          timestampSec: int.parse(
+            healthReq.headers[VpsHmacSigner.timestampHeader]!,
+          ),
+          nonce: healthReq.headers[VpsHmacSigner.nonceHeader]!,
+        );
+        expect(
+          healthReq.headers[VpsHmacSigner.signatureHeader],
+          expectedHealth[VpsHmacSigner.signatureHeader],
+        );
       },
     );
   });

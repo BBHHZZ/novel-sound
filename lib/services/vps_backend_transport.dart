@@ -116,12 +116,14 @@ class VpsBackendTransport implements BackendTransport {
     final rawBody = body ?? Uint8List(0);
     final now = _clock();
     final upperMethod = method.trim().toUpperCase();
+    final instance = _preferences.instanceId;
     final signedHeaders = VpsHmacSigner.signHeaders(
       method: upperMethod,
       rawPath: rawPath,
       rawQuery: rawQuery,
       body: rawBody,
       secret: secret,
+      instance: instance,
       timestampSec: now.millisecondsSinceEpoch ~/ 1000,
     );
 
@@ -156,6 +158,7 @@ class VpsBackendTransport implements BackendTransport {
       final resourceBase = VpsHmacSigner.signedResourceBase(
         serverUrl,
         secret,
+        instance: instance,
         now: now,
       );
       return BackendResponse(
@@ -203,6 +206,7 @@ class VpsBackendTransport implements BackendTransport {
     try {
       healthzResp = await _getNoRedirect(
         Uri.parse('$serverUrl/healthz'),
+        headers: {VpsHmacSigner.instanceHeader: _preferences.instanceId},
         timeout: timeout,
       );
     } catch (error) {
@@ -253,6 +257,7 @@ class VpsBackendTransport implements BackendTransport {
       rawQuery: '',
       body: Uint8List(0),
       secret: secret,
+      instance: _preferences.instanceId,
       timestampSec: nowSec,
     );
     final healthWatch = Stopwatch()..start();

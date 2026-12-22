@@ -88,12 +88,31 @@ void main() {
   group('Origin-bound built-in HMAC secret protection', () {
     const builtIn = 'built-in-default-secret-value';
 
+    test('default server URL is https://api.tttq.de', () {
+      expect(VpsFallbackConfig.defaultServerUrl, 'https://api.tttq.de');
+      expect(const VpsFallbackConfig().serverUrl, 'https://api.tttq.de');
+      // Built-in secret binds to the new default origin only.
+      const defaultCfg = VpsFallbackConfig(serverUrl: 'https://api.tttq.de');
+      const customCfg = VpsFallbackConfig(
+        serverUrl: 'https://custom.example.com',
+      );
+      expect(
+        defaultCfg.effectiveSecret('', builtInSecretOverride: builtIn),
+        builtIn,
+      );
+      expect(
+        customCfg.effectiveSecret('', builtInSecretOverride: builtIn),
+        isEmpty,
+      );
+    });
+
     test(
       'never leaks built-in secret to a custom host when customSecret empty',
       () {
         for (final customHost in [
           'https://custom.example.com',
-          'https://api.novelsound.example:8443',
+          'https://api.tttq.de:8443',
+          'https://api.tttq.de.evil.example.com',
           'http://127.0.0.1:18922',
           'http://localhost:8080',
         ]) {
@@ -459,5 +478,60 @@ void main() {
         expect(await prefs.loadSecret(), 'persisted-secret');
       },
     );
+  });
+
+  group('Persistent per-install instance ID', () {
+    test('loadFrom generates 32 lowercase hex, persists it, and reuses it '
+        'across restarts', () async {
+      final prefs = VpsFallbackPreferences.instance;
+      SharedPreferences.setMockInitialValues({});
+      var sp = await SharedPreferences.getInstance();
+      prefs.loadFrom(sp);
+      final generated = prefs.instanceId;
+      expect(generated, matches(RegExp(r'^[0-9a-f]{32}$')));
+      // loadFrom persists fire-and-forget; flush microtasks.
+      await Future<void>.delayed(Duration.zero);
+      expect(sp.getString(VpsFallbackPreferences.instanceIdKey), generated);
+
+      // Simulate cold restart against the same backing store.
+      prefs.resetForTest(secretStorage: secureStorage);
+      sp = await SharedPreferences.getInstance();
+      prefs.loadFrom(sp);
+      expect(prefs.instanceId, generated);
+    });
+
+    test('adopts valid persisted ID, regenerates invalid one', () async {
+      const seeded = '0123456789abcdef0123456789abcdef';
+      final prefs = VpsFallbackPreferences.instance;
+      SharedPreferences.setMockInitialValues({
+        VpsFallbackPreferences.instanceIdKey: seeded,
+      });
+      var sp = await SharedPreferences.getInstance();
+      prefs.loadFrom(sp);
+      expect(prefs.instanceId, seeded);
+
+      prefs.resetForTest(secretStorage: secureStorage);
+      SharedPreferences.setMockInitialValues({
+        VpsFallbackPreferences.instanceIdKey: 'NOT-A-VALID-ID',
+      });
+      sp = await SharedPreferences.getInstance();
+      prefs.loadFrom(sp);
+      expect(prefs.instanceId, matches(RegExp(r'^[0-9a-f]{32}$')));
+      expect(prefs.instanceId, isNot(seeded));
+    });
+
+    test('save persists the instance ID alongside the config', () async {
+      final prefs = VpsFallbackPreferences.instance;
+      await prefs.save(
+        const VpsFallbackConfig(serverUrl: 'https://vps.example.com'),
+        customSecret: 'some-secret',
+      );
+      final sp = await SharedPreferences.getInstance();
+      expect(
+        sp.getString(VpsFallbackPreferences.instanceIdKey),
+        prefs.instanceId,
+      );
+      expect(prefs.instanceId, matches(RegExp(r'^[0-9a-f]{32}$')));
+    });
   });
 }

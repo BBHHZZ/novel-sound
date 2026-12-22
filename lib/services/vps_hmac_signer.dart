@@ -17,6 +17,7 @@ class VpsHmacSigner {
   static const String timestampHeader = 'X-FQ-Timestamp';
   static const String nonceHeader = 'X-FQ-Nonce';
   static const String signatureHeader = 'X-FQ-Signature';
+  static const String instanceHeader = 'X-FQ-Instance';
   static const String serverTimeHeader = 'X-FQ-Server-Time';
 
   static final Random _secureRandom = Random.secure();
@@ -72,7 +73,9 @@ class VpsHmacSigner {
     return Uri.parse('$prefix?$rebuiltQuery$fragment');
   }
 
-  /// Builds the exact newline-joined canonical string signed by HMAC-SHA256.
+  /// Builds the exact newline-joined canonical string signed by HMAC-SHA256:
+  /// `METHOD\nPATH\nQUERY\nTIMESTAMP\nNONCE\nBODY_SHA256\nINSTANCE`, where
+  /// [instance] is the per-install instance ID also sent as [instanceHeader].
   static String buildCanonicalString({
     required String method,
     required String rawPath,
@@ -80,6 +83,7 @@ class VpsHmacSigner {
     required int timestampSec,
     required String nonce,
     required Uint8List body,
+    required String instance,
   }) {
     final upperMethod = method.trim().toUpperCase();
     final normalizedPath = rawPath.isEmpty
@@ -89,7 +93,8 @@ class VpsHmacSigner {
         ? rawQuery.substring(1)
         : rawQuery;
     final bodyHash = sha256Hex(body);
-    return '$upperMethod\n$normalizedPath\n$cleanQuery\n$timestampSec\n$nonce\n$bodyHash';
+    return '$upperMethod\n$normalizedPath\n$cleanQuery\n$timestampSec\n'
+        '$nonce\n$bodyHash\n$instance';
   }
 
   /// Computes lowercase hex HMAC-SHA256 of [message] using UTF-8 [secret].
@@ -98,13 +103,15 @@ class VpsHmacSigner {
     return hmac.convert(utf8.encode(message)).toString();
   }
 
-  /// Produces the three HMAC authentication headers for one wire request.
+  /// Produces the HMAC authentication headers for one wire request,
+  /// including the per-install [instance] ID bound into the signature.
   static Map<String, String> signHeaders({
     required String method,
     required String rawPath,
     required String rawQuery,
     required Uint8List body,
     required String secret,
+    required String instance,
     int? timestampSec,
     String? nonce,
   }) {
@@ -117,16 +124,21 @@ class VpsHmacSigner {
       timestampSec: ts,
       nonce: actualNonce,
       body: body,
+      instance: instance,
     );
     final signature = hmacSha256Hex(secret, canonical);
     return {
       timestampHeader: '$ts',
       nonceHeader: actualNonce,
       signatureHeader: signature,
+      instanceHeader: instance,
     };
   }
 
-  /// Produces the signed `/src/*` capability base URL ending with `/`.
+  /// Produces the signed `/src/*` capability base URL ending with `/`:
+  /// `{serverUrl}/_signed/{exp}/{instance}/{sig}/`, where `sig` is
+  /// HMAC-SHA256 over `SRC-CAP\n{exp}\n{instance}` so media capability URLs
+  /// are bound to the same per-install instance as signed API requests.
   ///
   /// Expiry is quantized to 15-minute buckets (`((nowSec ~/ 900) * 900) + 1800`)
   /// so image/video cache keys stay stable for 15–30 minutes while remaining
@@ -134,12 +146,13 @@ class VpsHmacSigner {
   static String signedResourceBase(
     String serverUrl,
     String secret, {
+    required String instance,
     DateTime? now,
   }) {
     final nowSec = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
     final exp = ((nowSec ~/ 900) * 900) + 1800;
-    final sig = hmacSha256Hex(secret, 'SRC-CAP\n$exp');
+    final sig = hmacSha256Hex(secret, 'SRC-CAP\n$exp\n$instance');
     final normalized = VpsFallbackConfig.normalizeUrl(serverUrl);
-    return '$normalized/_signed/$exp/$sig/';
+    return '$normalized/_signed/$exp/$instance/$sig/';
   }
 }
