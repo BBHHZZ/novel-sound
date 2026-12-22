@@ -58,6 +58,7 @@ import 'services/audio_floating_routes.dart';
 import 'services/drama_cache_preferences.dart';
 import 'services/audio_preferences.dart';
 import 'services/drama_feature_preferences.dart';
+import 'services/drama_orientation.dart';
 import 'services/player_panel_preferences.dart';
 import 'services/player_preferences.dart';
 import 'services/pip_service.dart';
@@ -420,6 +421,7 @@ Future<void> _loadLocalData() async {
   await StartupFailure.run(StartupStage.sharedPreferences, () {
     // Apply the saved visibility before any shell pages mount.
     DramaFeaturePreferences.instance.load(sp);
+    DramaOrientation.load(sp);
     // Load startup default page & auto-resume after drama visibility so hidden
     // entry fallback resolves cleanly on the very first shell frame.
     StartupPreferences.instance.load(sp);
