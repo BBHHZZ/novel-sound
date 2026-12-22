@@ -2,11 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../models/media_item.dart';
 import '../../../services/ai_reading/ai_chapter_snapshot.dart';
+import '../../../services/ai_reading/ai_chapter_source.dart';
 import '../../../services/ai_reading/ai_controller.dart';
 import '../../../services/ai_reading/ai_feedback.dart';
 import '../../../services/ai_reading/ai_trials.dart';
-import '../../../services/chapter_cache_store.dart';
-import '../../../services/chapter_text_formatter.dart';
 import '../../../services/ai_reading/ai_models.dart';
 import '../../../services/ai_reading/ai_settings.dart';
 import '../../../services/ai_reading/ai_store.dart';
@@ -18,10 +17,18 @@ import 'ai_settings_widgets.dart';
 /// Read-only trial history for one book. Running a new trial needs a feedback
 /// case selection and the coordinator, so the action stays disabled here.
 class AiTrialPage extends StatefulWidget {
-  const AiTrialPage({super.key, required this.bookId, required this.title});
+  const AiTrialPage({
+    super.key,
+    required this.bookId,
+    required this.title,
+    this.chapterSource,
+  });
 
   final String bookId;
   final String title;
+
+  /// 章节标题与正文来源；测试可注入本地书存储与假缓存。
+  final AiChapterSource? chapterSource;
 
   @override
   State<AiTrialPage> createState() => _AiTrialPageState();
@@ -38,8 +45,12 @@ class _AiTrialPageState extends State<AiTrialPage> {
   String? _error;
   List<AiFeedbackCase> _trialCases = const [];
   List<AiTrialChapter> _trialChapters = const [];
+  Map<String, String> _chapterTitles = const {};
   List<AiPromptCandidate> _candidates = const [];
   String? _selectedCandidateId;
+
+  AiChapterSource get _source =>
+      widget.chapterSource ?? AiChapterSource.instance;
 
   @override
   void initState() {
@@ -136,10 +147,13 @@ class _AiTrialPageState extends State<AiTrialPage> {
           for (final item in aggregate.cases)
             if (item.isActive) item,
       ];
-      final cache = ChapterCacheStore.instance;
-      final book =
-          await cache.cachedBook(widget.bookId) ??
-          await cache.savedCatalogue(widget.bookId);
+      final book = await _source.catalogForBook(widget.bookId);
+      final titles = <String, String>{};
+      if (book != null) {
+        for (final chapter in book.chapters) {
+          titles[chapter.itemId] = chapter.title;
+        }
+      }
       final chapters = <AiTrialChapter>[];
       final seen = <String>{};
       if (book != null) {
@@ -153,17 +167,20 @@ class _AiTrialPageState extends State<AiTrialPage> {
             }
           }
           if (chapter == null) continue;
-          final text = await cache.read(
-            bookId: widget.bookId,
-            chapterId: chapter.itemId,
+          final content = await _source.chapterContentForBook(
+            widget.bookId,
+            chapter.itemId,
           );
-          if (text == null) continue;
-          final content = ChapterContent.fromCacheText(text);
-          final snapshot = AiChapterSnapshotBuilder.fromContent(
-            content,
-            chapter.title,
-          );
-          if (snapshot.canonicalHash != feedback.canonicalHash) continue;
+          if (content == null) continue;
+          try {
+            final snapshot = AiChapterSnapshotBuilder.fromContent(
+              content,
+              chapter.title,
+            );
+            if (snapshot.canonicalHash != feedback.canonicalHash) continue;
+          } catch (_) {
+            continue;
+          }
           chapters.add(
             AiTrialChapter(
               chapterId: chapter.itemId,
@@ -177,6 +194,7 @@ class _AiTrialPageState extends State<AiTrialPage> {
       setState(() {
         _trialCases = cases;
         _trialChapters = chapters;
+        _chapterTitles = titles;
         _candidates = candidates;
         if (_selectedCandidateId != null &&
             !candidates.any((c) => c.candidateId == _selectedCandidateId)) {
@@ -574,6 +592,8 @@ class _AiTrialPageState extends State<AiTrialPage> {
   }
 
   String _chapterLabel(String chapterId) {
+    final title = _chapterTitles[chapterId]?.trim();
+    if (title != null && title.isNotEmpty) return title;
     for (final chapter in _trialChapters) {
       if (chapter.chapterId == chapterId) return chapter.title;
     }

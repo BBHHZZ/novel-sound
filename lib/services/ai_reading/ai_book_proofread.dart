@@ -7,6 +7,7 @@ import '../api_client.dart';
 import '../chapter_cache_store.dart';
 import '../chapter_text_formatter.dart';
 import '../reader_chapter_order.dart';
+import '../reader_style_store.dart';
 import 'ai_chapter_snapshot.dart';
 import 'ai_comment_hints.dart';
 import 'ai_controller.dart';
@@ -222,6 +223,7 @@ class AiBookProofread extends ChangeNotifier {
     required List<Chapter> chapters,
     required this.loader,
     this.cache,
+    this.chapterContentEditLoader,
     AiProofreadRequester? requester,
     AiProofreadCommentLoader? commentLoader,
     AiProofreadCanceller? canceller,
@@ -420,6 +422,15 @@ class AiBookProofread extends ChangeNotifier {
     }
   }
 
+  /// 丢弃某本书的共享校对结果；章节正文或目录变化后使用。
+  static void resetForBook(String bookId) {
+    final existing = _byBook.remove(bookId);
+    _lastAccess.remove(bookId);
+    if (existing == null) return;
+    if (existing.isActive) existing.stop();
+    existing.dispose();
+  }
+
   final String bookId;
   // Notification intents carry only the opaque lease ID. Reopen with the
   // original book metadata and let the page apply the current reader order.
@@ -435,6 +446,9 @@ class AiBookProofread extends ChangeNotifier {
   /// 缓存未命中时取正文。
   Future<String> Function(Chapter chapter) loader;
   ChapterCache? cache;
+
+  /// 阅读器手动段落编辑读取入口；null 时查 [ReaderStyleStore]。
+  final Future<String?> Function(String chapterId)? chapterContentEditLoader;
 
   final AiProofreadRequester _requester;
   final AiProofreadCommentLoader _commentLoader;
@@ -991,9 +1005,11 @@ class AiBookProofread extends ChangeNotifier {
       }
       final ChapterContent content;
       try {
+        // 非结构化正文（本地导入 TXT/EPUB 等）按阅读器的纯文本路径解析，
+        // 保证与阅读器生成同一份 canonicalHash，已有正式缓存可直接命中。
         content = ChapterContent.isStructuredCache(text)
             ? ChapterContent.fromCacheText(text)
-            : parseChapterContent(text);
+            : ChapterContent.fromPlainText(text, illustrationsChecked: true);
       } catch (_) {
         return _EntryProofread(
           AiProofreadEntry(
@@ -1264,7 +1280,23 @@ class AiBookProofread extends ChangeNotifier {
     }
   }
 
+  Future<String?> _loadManualEdit(String chapterId) async {
+    final resolver = chapterContentEditLoader;
+    if (resolver != null) return resolver(chapterId);
+    try {
+      final styles = ReaderStyleStore.instance;
+      await styles.load();
+      return styles.chapterContentEdit(bookId, chapterId);
+    } catch (_) {
+      // 排版/编辑配置读取失败不能让整本校对失败，回退到缓存或 loader。
+      return null;
+    }
+  }
+
   Future<String> _loadText(Chapter chapter) async {
+    // 与阅读器优先级一致：手动编辑 > 章节缓存 > 现场读取正文。
+    final edited = await _loadManualEdit(chapter.itemId);
+    if (edited != null) return edited;
     final cached = await cache?.read(bookId: bookId, chapterId: chapter.itemId);
     if (cached != null && cached.isNotEmpty) return cached;
     return loader(chapter);

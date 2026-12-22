@@ -9,6 +9,7 @@ import '../../../services/ai_reading/ai_controller.dart';
 import '../../../services/ai_reading/ai_request_foreground.dart';
 import '../../../services/api_client.dart';
 import '../../../services/chapter_cache_store.dart';
+import '../../../services/imported_book_store.dart';
 import '../../../services/library_store.dart';
 import '../../../services/reader_chapter_order.dart';
 import '../../../services/reader_history.dart';
@@ -21,6 +22,22 @@ import 'ai_settings_page.dart';
 enum _EntryFilter { all, failed, skipped, passed }
 
 enum _BudgetPauseAction { openBudget, stop, currentChapter, wholeBatch }
+
+/// 全本校对加载单章正文：本地导入书读私有章节文件，其余书走远端图文接口。
+///
+/// 本地书号（`local_*`）不属于远端内容源，不能拿章节 id 去请求章节接口。
+Future<String> loadAiBookProofreadChapterText(
+  String bookId,
+  Chapter chapter, {
+  ImportedBookStore? importedBookStore,
+}) async {
+  if (ImportedBookStore.isLocalBookId(bookId)) {
+    final store = importedBookStore ?? ImportedBookStore.instance;
+    return store.chapterText(bookId, chapter.itemId);
+  }
+  final content = await ApiClient.instance.chapterContent(chapter.itemId);
+  return content.toCacheText();
+}
 
 /// 全本校对：从第一章（或当前章节）逐章跑 AI 校对，报告通过 / 失败 / 跳过。
 ///
@@ -43,6 +60,7 @@ class AiBookProofreadPage extends StatefulWidget {
     this.aiReadyOverride,
     this.priorLoader,
     this.loadChapters,
+    this.importedBookStore,
     this.budgetSettingsBuilder,
     this.readerBuilder,
   });
@@ -61,6 +79,9 @@ class AiBookProofreadPage extends StatefulWidget {
   final bool? aiReadyOverride;
   final Future<AiProofreadPriorHistory> Function(String bookId)? priorLoader;
   final Future<List<List<Chapter>>> Function(String bookId)? loadChapters;
+
+  /// 本地导入书读取目录、正文与打开阅读器时使用的存储；测试可注入临时目录。
+  final ImportedBookStore? importedBookStore;
 
   /// 预算暂停弹窗「调整预算」打开的页面；测试可替换为轻量页面。
   final Widget Function()? budgetSettingsBuilder;
@@ -90,6 +111,11 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   _EntryFilter _filter = _EntryFilter.all;
   final Map<String, int> _chapterOrder = <String, int>{};
   ScaffoldMessengerState? _messenger;
+
+  ImportedBookStore get _importedBooks =>
+      widget.importedBookStore ?? ImportedBookStore.instance;
+
+  bool get _isLocalBook => ImportedBookStore.isLocalBookId(widget.bookId);
 
   @override
   void initState() {
@@ -241,15 +267,31 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
         return;
       }
       if (_sourceChapters.isEmpty) {
+        final local = _isLocalBook;
         try {
-          final chapters = await _loadDirectory();
-          if (!mounted) return;
-          _sourceChapters = chapters;
+          if (local && widget.loadChapters == null) {
+            // 本地导入书的目录只在私有清单里，远端目录接口不认识 local_ 书号。
+            final book = await _importedBooks.book(widget.bookId);
+            if (book == null) {
+              if (mounted) {
+                setState(() {
+                  _loading = false;
+                  _loadError = '本地书籍不存在或已损坏，请重新导入后重试';
+                });
+              }
+              return;
+            }
+            _sourceChapters = List<Chapter>.of(book.chapters);
+          } else {
+            final chapters = await _loadDirectory();
+            if (!mounted) return;
+            _sourceChapters = chapters;
+          }
         } catch (_) {
           if (mounted) {
             setState(() {
               _loading = false;
-              _loadError = '目录读取失败，请联网后重试';
+              _loadError = local ? '本地目录读取失败，请确认文件完整后重试' : '目录读取失败，请联网后重试';
             });
           }
           return;
@@ -368,9 +410,17 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
       bookId: widget.bookId,
       bookTitle: widget.title,
       chapters: _sourceChapters,
+      // 书旗走独立加载器；本地导入书读私有章节文件；其余走注入/默认图文接口。
       loader:
           _shuqiLoader ??
           (chapter) async {
+            if (ImportedBookStore.isLocalBookId(widget.bookId)) {
+              return loadAiBookProofreadChapterText(
+                widget.bookId,
+                chapter,
+                importedBookStore: widget.importedBookStore,
+              );
+            }
             final content = await api.chapterContent(chapter.itemId);
             return content.toCacheText();
           },
@@ -980,10 +1030,12 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
     }
     if (action == 'read' && mounted && chapterIndex != null) {
       final shuqi = _shuqiLoader;
-      final startIndex = shuqi == null
-          ? chapterIndex
-          : _sourceChapters.indexWhere((c) => c.itemId == entry.chapterId);
-      if (startIndex < 0) return;
+      final local = _isLocalBook;
+      // ReaderPage 会再次应用 ReaderChapterOrder，这里要传源顺序目录与索引。
+      final sourceIndex = _sourceChapters.indexWhere(
+        (chapter) => chapter.itemId == entry.chapterId,
+      );
+      if (sourceIndex < 0) return;
       final cover = shuqi == null || widget.readerBuilder != null
           ? ''
           : await _shuqiCover();
@@ -997,11 +1049,18 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
             shelfItem: shuqi == null
                 ? null
                 : widget.shelfItem?.copyWith(cover: cover),
-            chapters: shuqi == null ? _chapters : _sourceChapters,
-            startIndex: startIndex,
-            localOnly: shuqi != null,
+            chapters: _sourceChapters,
+            startIndex: sourceIndex,
+            localOnly: shuqi != null || local,
             canRefreshChapter: shuqi == null ? null : true,
-            chapterLoader: shuqi,
+            chapterLoader:
+                shuqi ??
+                (local
+                    ? (chapter) => _importedBooks.chapterText(
+                        widget.bookId,
+                        chapter.itemId,
+                      )
+                    : null),
             chapterCache: shuqi == null ? null : widget.cache,
           );
       unawaited(

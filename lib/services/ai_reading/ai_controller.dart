@@ -594,6 +594,48 @@ class AiReadingController extends ChangeNotifier {
     return _store.chapterStatuses(bookId);
   }
 
+  /// 清理某本书的全部章节校对状态（持久化状态 + 进程内状态）。
+  ///
+  /// 本地 TXT 重切目录会复用 `bookId:chapter:i`；旧状态不清理会让全本校对
+  /// 按 chapterId 恢复“已校过（缓存）/失败”并跳过新正文。[notify] 默认广播；
+  /// 重切流程传 false，避免阅读器在旧正文尚未替换时响应通知并把旧状态写回。
+  Future<void> clearBookChapterStatuses(
+    String bookId, {
+    bool notify = true,
+  }) async {
+    cancelPrefetch();
+    await _store.init();
+    try {
+      await _store.clearChapterStatuses(bookId);
+    } finally {
+      final prefix = '$bookId\u0000';
+      _status.removeWhere((key, _) => key.startsWith(prefix));
+      _statusRecorded.removeWhere((key) => key.startsWith(prefix));
+      revision++;
+      if (notify) notifyListeners();
+    }
+  }
+
+  /// 清理单章校对状态；阅读器手动编辑正文后调用，避免旧“已校过（缓存）”
+  /// 状态让全本校对跳过编辑后的新正文。
+  Future<void> clearChapterStatus(
+    String bookId,
+    String chapterId, {
+    bool notify = true,
+  }) async {
+    await _store.init();
+    try {
+      await _store.clearChapterStatus(bookId, chapterId);
+    } finally {
+      _status.remove(_chapterKey(bookId, chapterId));
+      _statusRecorded.removeWhere(
+        (key) => key.startsWith('$bookId\u0000$chapterId\u0000'),
+      );
+      revision++;
+      if (notify) notifyListeners();
+    }
+  }
+
   /// Stops the request for one chapter. The in-flight HTTP call is aborted;
   /// the provider may still have received it, so the request ledger keeps the
   /// usage as unknown rather than pretending it never happened.

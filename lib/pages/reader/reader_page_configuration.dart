@@ -931,6 +931,18 @@ extension _ReaderPageConfiguration on _ReaderPageState {
         ifAbsent: () => 1,
       );
       _rememberChapter(chapterId, edited);
+      // 编辑后的正文哈希已变化：丢弃该章旧校对状态与共享校对结果，
+      // 避免全本校对按 chapterId 恢复“已校过（缓存）”并跳过新正文。
+      try {
+        AiBookProofread.resetForBook(widget.bookId);
+      } catch (_) {}
+      try {
+        await AiReadingController.instance.clearChapterStatus(
+          widget.bookId,
+          chapterId,
+          notify: false,
+        );
+      } catch (_) {}
       if (!mounted || _chapter.itemId != chapterId) return;
       await AudioPlaybackScope.stopSystemTtsForBook(context, widget.bookId);
       if (!mounted || _chapter.itemId != chapterId) return;
