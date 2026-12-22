@@ -403,9 +403,8 @@ extension _ReaderPageProgress on _ReaderPageState {
     }
     if (_progressPreviewActive || _settingsPreviewActive) return;
     _keepChapterEndAnchor = false;
-    // PageView reports the new page around the animation midpoint. Do not
-    // start Hive writes, sync capture and AI prefetch in the remaining frames.
-    // Consecutive turns coalesce; chapter changes and dispose still save directly.
+    // Coalesce progress writes and AI prefetch during consecutive turns.
+    // Chapter changes and disposal still save directly.
     _saveTimer?.cancel();
     void save() {
       if (!mounted) return;
@@ -533,7 +532,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     if (!_progressReady || _changingChapter || _loading) return;
     if (direction < 0) {
       if (_index == 0) {
-        _showMessage('已是第一页');
+        _showMessage('已是第一页', pageBoundary: true);
       } else {
         await _prev(startAtEnd: true, fromGesture: _autoReadResumeAfterGesture);
       }
@@ -573,9 +572,8 @@ extension _ReaderPageProgress on _ReaderPageState {
         pageCount: _readerPageCount,
         progress: _chapterProgress(),
       ),
-      queuedDirections: _preferences.pageTurnStyle.usesPageShader
-          ? _pagedKey.currentState?.pendingTurnDirections ?? <int>[]
-          : <int>[],
+      queuedDirections:
+          _pagedKey.currentState?.pendingTurnDirections ?? <int>[],
     );
   }
 
@@ -875,7 +873,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     if (_changingChapter) return;
     if (_index >= _chapters.length - 1) {
       if (automatic) {
-        _showMessage('已是最后一章');
+        _showMessage('已是最后一章', pageBoundary: true);
       } else {
         unawaited(_maybeOfferBookEndRecommendation());
       }
@@ -967,7 +965,18 @@ extension _ReaderPageProgress on _ReaderPageState {
     }
   }
 
-  Future<void> _turnPage(int direction, {bool automatic = false}) async {
+  Future<void> _turnPage(
+    int direction, {
+    bool automatic = false,
+    bool fromKey = false,
+  }) async {
+    if (fromKey &&
+        _paged &&
+        (_changingChapter ||
+            _loading ||
+            (_pagedKey.currentState?.isTurning ?? false))) {
+      return;
+    }
     if (!automatic) {
       _pauseAutoReadForGesture();
       if (_autoRead.isActive) _resetAutoRead();
@@ -987,7 +996,8 @@ extension _ReaderPageProgress on _ReaderPageState {
         if (!automatic &&
             _paged &&
             !einkModeNotifier.value &&
-            _preferences.pageTurnStyle.usesPageShader) {
+            _preferences.pageTurnStyle != ReaderPageTurnStyle.none &&
+            !_preferences.instantSwipeTurn) {
           if (turn != null && turn.queuedDirections.length < 3) {
             turn.queuedDirections.add(direction.sign);
           } else if (turn == null &&
@@ -1029,7 +1039,11 @@ extension _ReaderPageProgress on _ReaderPageState {
         return;
       }
       if (_paged) {
-        await _pagedKey.currentState?.turnPage(direction, animate: !automatic);
+        await _pagedKey.currentState?.turnPage(
+          direction,
+          animate: !automatic,
+          fromKey: fromKey,
+        );
         return;
       }
       // 滚动模式的离散翻页（音量键/点按边缘/自动翻页）记一次，连续拖拽不计入。

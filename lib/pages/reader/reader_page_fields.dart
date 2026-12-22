@@ -326,6 +326,7 @@ mixin _ReaderPageFields on State<ReaderPage> {
   bool _readerToastImmediateDismiss = false;
   Timer? _readerToastTimer;
   bool? _readerNoticeClassic;
+  bool _pageBoundaryNotice = false;
   final _pagedKey = GlobalKey<ReaderPagedViewState>();
   final _playerPillHostKey = GlobalKey<ReaderPlayerPillHostState>();
   final _fullPageTurnController = ReaderFullPageTurnController();
