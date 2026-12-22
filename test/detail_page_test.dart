@@ -37,7 +37,7 @@ void main() {
     });
   });
 
-  for (final action in ['directory', 'resume']) {
+  for (final action in ['directory', 'resume', 'recent']) {
     testWidgets('Windows gapped video $action keeps ordinal 99 and entry ID', (
       tester,
     ) async {
@@ -59,7 +59,7 @@ void main() {
       expect(entries[16]['number'], 18);
       final episodes = parseDirectory(raw).expand((volume) => volume).toList();
       final store = ControlledReaderStore(
-        entry: action == 'resume'
+        entry: action != 'directory'
             ? {
                 'id': '7711747072818416665',
                 'kind': 'manju',
@@ -85,6 +85,7 @@ void main() {
               kind: 'manju',
             ),
             readerStore: store,
+            resumePlayback: action == 'recent',
             detailLoader: (id, {String tab = '小说'}) async => {},
             directoryLoader: (id, {String tab = '小说'}) async => [episodes],
             extrasLoader: (_) async => const DetailExtras(),
@@ -93,7 +94,7 @@ void main() {
         ),
       );
       await pumpReaderAndSettle(tester);
-      final context = tester.element(find.byType(DetailPage));
+      final context = tester.element(find.byType(MaterialApp));
       if (action == 'directory') {
         await tester.tap(find.text('目录'));
         await pumpReaderAndSettle(tester);
@@ -110,6 +111,9 @@ void main() {
             (widget) => widget is Text && widget.data == '第99集',
           ),
         );
+      } else if (action == 'recent') {
+        expect(find.byType(DetailPage), findsNothing);
+        expect(find.byType(PlayerPage), findsOneWidget);
       } else {
         expect(find.text('继续观看 · 第99集'), findsOneWidget);
         await tester.tap(find.byKey(const Key('detail_read_button_desktop')));
@@ -157,7 +161,7 @@ void main() {
         players.single.calls,
         contains('create:https://example.invalid/entry-98.mp4'),
       );
-      if (action == 'resume') {
+      if (action != 'directory') {
         expect(players.single.createdStartMs, contains(37000));
       } else {
         await tester.tap(find.byTooltip('上一集'));

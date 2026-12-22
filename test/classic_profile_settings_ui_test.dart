@@ -313,7 +313,20 @@ void main() {
         expect(find.text('今日阅读'), findsOneWidget);
         expect(find.text('阅读热力图'), findsOneWidget);
         expect(find.text('读得最多'), findsOneWidget);
-        expect(find.text('原有阅读记录'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('mine-recent')),
+            matching: find.text('原有阅读记录'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(ClassicMineTopBooks),
+            matching: find.text('原有阅读记录'),
+          ),
+          findsOneWidget,
+        );
         expect(
           tester
               .widget<Text>(find.byKey(const ValueKey('mine-today-minutes')))
@@ -328,6 +341,8 @@ void main() {
           findsOneWidget,
         );
         final cell = find.byKey(const ValueKey('reading-heatmap-cell-0'));
+        await tester.ensureVisible(cell);
+        await tester.pumpAndSettle();
         await tester.tap(cell);
         await tester.pumpAndSettle();
         expect(
@@ -346,7 +361,20 @@ void main() {
         style.value = AppThemeStyle.classic;
         await tester.pumpAndSettle();
         expect(tester.state(find.byType(MinePage)), same(state));
-        expect(find.text('原有阅读记录'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('mine-recent')),
+            matching: find.text('原有阅读记录'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(ClassicMineTopBooks),
+            matching: find.text('原有阅读记录'),
+          ),
+          findsOneWidget,
+        );
         await tester.tap(find.byTooltip('应用设置'));
         await tester.pumpAndSettle();
         expect(find.byType(SettingsPage), findsOneWidget);

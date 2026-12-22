@@ -7,14 +7,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../l10n/app_localizations.dart';
-import '../models/media_item.dart';
 import '../models/reading_stats.dart';
 import '../services/app_style_tokens.dart';
 import '../services/book_open_preferences.dart';
 import '../services/desktop_platform.dart';
 import '../services/drama_feature_preferences.dart';
 import '../services/library_store.dart';
-import '../services/media_history_store.dart';
+import '../widgets/mine/mine_recent_activity.dart';
 import '../widgets/desktop_shell_scope.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/home/home_shelf.dart';
@@ -39,11 +38,13 @@ class MinePage extends StatefulWidget {
 }
 
 class _MinePageState extends State<MinePage> {
+  List<Map<String, dynamic>> _history = const [];
   ReadingStats _stats = ReadingStats.empty;
   Listenable? _historyChanges;
   Listenable? _readTimeChanges;
   Timer? _reloadTimer;
   bool _visible = false;
+  bool _showStats = false;
   bool _storeDirty = true;
 
   @override
@@ -58,16 +59,17 @@ class _MinePageState extends State<MinePage> {
     final store = LibraryStore.instance;
     if (_historyChanges != null || !store.isInitialized) return;
     _historyChanges = store.historyListenable..addListener(_scheduleReload);
-    _readTimeChanges = store.readTimeListenable..addListener(_scheduleReload);
+    _readTimeChanges = store.readTimeListenable..addListener(_timeChanged);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _bindStore();
-    final visible =
-        TickerMode.valuesOf(context).enabled &&
-        AppStyleTokens.of(context).isClassic;
+    final showStats = AppStyleTokens.of(context).isClassic;
+    if (_showStats != showStats) _storeDirty = true;
+    _showStats = showStats;
+    final visible = TickerMode.valuesOf(context).enabled;
     final becameVisible = visible && !_visible;
     _visible = visible;
     if (!visible) {
@@ -75,6 +77,10 @@ class _MinePageState extends State<MinePage> {
     } else if (becameVisible || _storeDirty) {
       _reload();
     }
+  }
+
+  void _timeChanged() {
+    if (_showStats) _scheduleReload();
   }
 
   void _scheduleReload() {
@@ -93,13 +99,16 @@ class _MinePageState extends State<MinePage> {
     // 否则经典「我的」会一直停在空统计。
     if (!store.isInitialized) return;
     _storeDirty = false;
-    setState(
-      () => _stats = ReadingStats.from(
-        history: store.historySnapshot(),
-        readTime: store.readTimeSnapshot(),
-        readTimeKinds: store.readTimeKindSnapshot(),
-      ),
-    );
+    setState(() {
+      _history = store.historySnapshot();
+      if (_showStats) {
+        _stats = ReadingStats.from(
+          history: _history,
+          readTime: store.readTimeSnapshot(),
+          readTimeKinds: store.readTimeKindSnapshot(),
+        );
+      }
+    });
   }
 
   @override
@@ -107,7 +116,7 @@ class _MinePageState extends State<MinePage> {
     DramaFeaturePreferences.instance.enabled.removeListener(_onDramaChanged);
     _reloadTimer?.cancel();
     _historyChanges?.removeListener(_scheduleReload);
-    _readTimeChanges?.removeListener(_scheduleReload);
+    _readTimeChanges?.removeListener(_timeChanged);
     super.dispose();
   }
 
@@ -115,18 +124,7 @@ class _MinePageState extends State<MinePage> {
   // 同构；两处抽取见后续 issue。
   void _openEntry(Map<String, dynamic> entry) => openBookDetail(
     context,
-    MediaItem(
-      id: historyContentId(entry),
-      title: '${entry['title'] ?? ''}',
-      cover: '${entry['cover'] ?? ''}',
-      author: '${entry['author'] ?? ''}',
-      badge: '',
-      ep: '',
-      kind: '${entry['kind'] ?? 'book'}',
-      source: historySource(entry),
-      seriesId: entry['seriesId']?.toString(),
-      episodeId: entry['episodeId']?.toString(),
-    ),
+    mineHistoryItem(entry),
     entry: BookOpenEntry.shelf,
   );
 
@@ -135,6 +133,7 @@ class _MinePageState extends State<MinePage> {
     final style = AppStyleTokens.of(context);
     final inDesktopFrame =
         isWindowsDesktop && DesktopShellScope.hasFrameOf(context);
+    final recent = MineRecentActivity(history: _history);
     if (style.isMinimal) {
       final today = DateUtils.dateOnly(DateTime.now());
       final rank = _stats.rank
@@ -145,6 +144,7 @@ class _MinePageState extends State<MinePage> {
           )
           .toList();
       return MinimalMinePage(
+        recent: recent,
         stats: _stats,
         today: today,
         rank: rank,
@@ -251,6 +251,7 @@ class _MinePageState extends State<MinePage> {
                                           stats: _stats,
                                           today: today,
                                         ),
+                                        recent,
                                         ClassicMineHeatmap(
                                           stats: _stats,
                                           today: today,
@@ -293,6 +294,7 @@ class _MinePageState extends State<MinePage> {
                           children: [
                             desktopTopBar,
                             ClassicMineSummary(stats: _stats, today: today),
+                            recent,
                             ClassicMineHeatmap(stats: _stats, today: today),
                             ClassicMineTopBooks(rank: rank, onOpen: _openEntry),
                             const ClassicMineEntries(),
@@ -341,6 +343,7 @@ class _MinePageState extends State<MinePage> {
                 padding: EdgeInsets.only(bottom: homeBottomClearance(context)),
                 children: [
                   ClassicMineSummary(stats: _stats, today: today),
+                  recent,
                   if (phone) const ClassicMinePrimaryTools(),
                   ClassicMineHeatmap(stats: _stats, today: today),
                   ClassicMineTopBooks(
@@ -403,6 +406,7 @@ class _MinePageState extends State<MinePage> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   const _LocalIdentityPanel(),
+                                  recent,
                                   SizedBox(height: style.sectionGap),
                                   statsEntry,
                                 ],
@@ -435,6 +439,7 @@ class _MinePageState extends State<MinePage> {
                     const SizedBox(height: 16),
                   ],
                   const _LocalIdentityPanel(),
+                  recent,
                   SizedBox(height: style.sectionGap),
                   statsEntry,
                   SizedBox(height: style.entryGap),
@@ -478,6 +483,7 @@ class _MinePageState extends State<MinePage> {
             ).copyWith(bottom: DockLayout.scrollPaddingOf(context)),
             children: [
               const _LocalIdentityPanel(),
+              recent,
               SizedBox(height: style.sectionGap),
               FeatureEntry(
                 key: const ValueKey('mine-statistics'),
