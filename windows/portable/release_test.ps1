@@ -87,6 +87,7 @@ class Reader {
         $source = $target
     }
     & "$PSScriptRoot/preview_reuse_test.ps1" -Work $work -PublicKey $key.ToXmlString($false)
+    & "$PSScriptRoot/preview_pack_test.ps1" -Work $work
     # Skip first-run discovery in the production launcher, even on a developer's PC.
     [IO.Directory]::CreateDirectory("$work\release1\unpacked\profile") | Out-Null
     python "$PSScriptRoot\release_test.py" $work
