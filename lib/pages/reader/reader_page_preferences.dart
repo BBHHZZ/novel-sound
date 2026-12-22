@@ -771,7 +771,10 @@ extension _ReaderPagePreferences on _ReaderPageState {
         return;
       }
       _settingsPreviewSourceOffset = null;
-      _captureScrollProgress(updateTextOffset: true);
+      // A cached layout may already be installed while the scroll controller
+      // still holds pixels from the previous font size. Keep the text anchor
+      // from the preview and let the pending restore save it after the jump.
+      if (!_progressReady || _layoutInTransition) return;
       unawaited(_persistProgress());
     });
     WidgetsBinding.instance.ensureVisualUpdate();
