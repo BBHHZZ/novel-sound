@@ -337,6 +337,18 @@ class _ListenModePageState extends State<ListenModePage>
     await _load(target, autoplay: true);
   }
 
+  Future<void> _applyListeningVolume() async {
+    final player = _player;
+    await DesktopListeningVolume.apply(player);
+    if (isLinuxDesktop &&
+        mounted &&
+        !_popped &&
+        player != null &&
+        identical(player, _player)) {
+      await _startForeground();
+    }
+  }
+
   Future<void> _startForeground({bool seeked = false}) {
     if (!isLinuxDesktop &&
         !AudioPreferences.instance.backgroundPlayback.value) {
@@ -347,6 +359,7 @@ class _ListenModePageState extends State<ListenModePage>
       owner: _mediaOwner,
       seeked: seeked,
       linuxPlayerId: player?.playerId,
+      linuxVolumeFallback: DesktopListeningVolume.level.value,
       minimumRate: 0.75,
       maximumRate: 2,
       title: widget.seriesTitle,
@@ -425,7 +438,7 @@ class _ListenModePageState extends State<ListenModePage>
             if (isMediaDesktop)
               DesktopListeningVolumeButton(
                 color: colors.foreground,
-                apply: () => DesktopListeningVolume.apply(_player),
+                apply: _applyListeningVolume,
               ),
           ],
           leading: IconButton(

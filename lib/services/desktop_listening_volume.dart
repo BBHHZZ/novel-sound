@@ -47,7 +47,13 @@ abstract final class DesktopListeningVolume {
   static Future<void> apply(NativePlayer? player) async {
     if (player == null || !player.isCreated) return;
     try {
-      await player.setVolume(_level.value);
+      // During episode changes the new player is not exposed to the UI yet.
+      // An older pending write must settle at the latest level before play.
+      double sent;
+      do {
+        sent = _level.value;
+        await player.setVolume(sent);
+      } while (player.isCreated && sent != _level.value);
     } catch (_) {
       // Playback can move to the next chapter while the command is pending.
     }

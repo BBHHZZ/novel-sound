@@ -85,6 +85,139 @@ void main() {
     return mouse;
   }
 
+  testWidgets('macOS low setting survives controls auto-hide', (tester) async {
+    final player = await mount(tester, short: true);
+    final mouse = await hover(tester);
+    final rect = tester.getRect(slider);
+    await tester.tapAt(Offset(rect.center.dx, rect.bottom - 17));
+    await tester.pumpAndSettle();
+    expect(player.calls.last, 'volume:0.03');
+    await mouse.moveTo(const Offset(320, 320));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(button, findsNothing);
+    await mouse.moveTo(const Offset(330, 320));
+    await tester.pumpAndSettle();
+    await mouse.moveTo(tester.getCenter(button));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).value, .03);
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: tester.getCenter(button),
+        scrollDelta: const Offset(0, 10),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(player.calls.last, 'volume:0.0');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('macOS arrows after controls hide', (tester) async {
+    final player = await mount(tester, short: true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(button, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(player.calls.last, 'volume:0.9');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  for (final overSlider in [false, true]) {
+    testWidgets('wheel events accumulate before rebuild (slider=$overSlider)', (
+      tester,
+    ) async {
+      final player = await mount(tester);
+      if (overSlider) {
+        final mouse = await hover(tester);
+        await mouse.moveTo(tester.getCenter(slider));
+      }
+      final pos = tester.getCenter(overSlider ? slider : button);
+      for (var i = 0; i < 3; i++) {
+        await tester.sendEventToBinding(
+          PointerScrollEvent(position: pos, scrollDelta: const Offset(0, 20)),
+        );
+      }
+      await tester.pump();
+      expect(player.calls.last, 'volume:0.85');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
+
+  testWidgets('arrow keys accumulate before rebuild', (tester) async {
+    final player = await mount(tester);
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    }
+    await tester.pump();
+    expect(player.calls.last, 'volume:0.85');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  for (final mode in ['clear screen', 'mini window']) {
+    testWidgets('fullscreen auto-hide recovers after $mode removes the popup', (
+      tester,
+    ) async {
+      await mount(tester, full: true, short: true);
+      final mouse = await hover(tester);
+      await mouse.moveTo(tester.getCenter(slider));
+      await tester.pumpAndSettle();
+      if (mode == 'clear screen') {
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.pumpAndSettle();
+        expect(button, findsNothing);
+        await mouse.moveTo(const Offset(80, 180));
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      } else {
+        DesktopPlatform.miniWindowMode.value = DesktopMiniWindowMode.player;
+        await tester.pumpAndSettle();
+        expect(popup, findsNothing);
+        await mouse.moveTo(const Offset(80, 180));
+        DesktopPlatform.miniWindowMode.value = DesktopMiniWindowMode.none;
+      }
+      await tester.pumpAndSettle();
+      await mouse.moveTo(const Offset(100, 190));
+      expect(button.hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(button.hitTestable(), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
+
+  testWidgets('Keyboard tab focus goes to button and Enter toggles mute', (
+    tester,
+  ) async {
+    final player = await mount(tester, full: true, short: true);
+    for (int i = 0; i < 20; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final target = Focus.of(tester.element(button));
+      if (target.hasFocus) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(player.calls.last, 'volume:0.0');
+        return;
+      }
+    }
+    fail('Volume button unreachable by Tab');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('touch long press opens a usable slider without muting', (
+    tester,
+  ) async {
+    final player = await mount(tester, size: const Size(1200, 720));
+    await tester.longPress(button);
+    await tester.pumpAndSettle();
+    expect(slider.hitTestable(), findsOneWidget);
+    expect(player.calls, isNot(contains('volume:0.0')));
+    await tester.tap(slider);
+    await tester.pump();
+    expect(player.calls.last, 'volume:0.5');
+    await tester.tapAt(const Offset(40, 120));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(slider, findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   for (final mode in [
     'normal',
     'short',

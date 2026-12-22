@@ -32,47 +32,7 @@ class DesktopVolumeControl extends StatefulWidget {
   static double step(double from, bool up) =>
       ((from * 100).round() + (up ? 5 : -5)).clamp(0, 100) / 100;
 
-  @override
-  State<DesktopVolumeControl> createState() => _DesktopVolumeControlState();
-}
-
-class _DesktopVolumeControlState extends State<DesktopVolumeControl> {
-  final _popup = OverlayPortalController();
-  Timer? _close;
-  bool _hovered = false;
-  bool _dragging = false;
-
-  @override
-  void dispose() {
-    _close?.cancel();
-    if (_popup.isShowing) {
-      final notify = widget.onOpenChanged;
-      WidgetsBinding.instance.addPostFrameCallback((_) => notify?.call(false));
-    }
-    super.dispose();
-  }
-
-  void _open() {
-    _close?.cancel();
-    if (_popup.isShowing) return;
-    _popup.show();
-    widget.onOpenChanged?.call(true);
-  }
-
-  void _scheduleClose() {
-    _close?.cancel();
-    if (_hovered || _dragging) return;
-    _close = Timer(const Duration(milliseconds: 260), () {
-      _popup.hide();
-      widget.onOpenChanged?.call(false);
-    });
-  }
-
-  void _step(bool up) {
-    widget.onChanged(DesktopVolumeControl.step(widget.value, up));
-  }
-
-  KeyEventResult _key(FocusNode node, KeyEvent event) {
+  static KeyEventResult handleArrow(KeyEvent event, ValueChanged<bool> step) {
     final keyboard = HardwareKeyboard.instance;
     if (event is KeyUpEvent ||
         keyboard.isControlPressed ||
@@ -86,30 +46,99 @@ class _DesktopVolumeControlState extends State<DesktopVolumeControl> {
         key != LogicalKeyboardKey.arrowDown) {
       return KeyEventResult.ignored;
     }
-    _step(key == LogicalKeyboardKey.arrowUp);
+    step(key == LogicalKeyboardKey.arrowUp);
     return KeyEventResult.handled;
   }
 
-  Widget _region(Widget child) => MouseRegion(
-    onEnter: (_) {
-      _hovered = true;
-      _open();
-    },
-    onExit: (_) {
-      _hovered = false;
-      _scheduleClose();
-    },
-    child: Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerSignal: (event) {
-        if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
-        // Claim just the wheel events on the speaker or slider, never the
-        // surrounding episode pager or chapter list.
-        GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-          _step(event.scrollDelta.dy < 0);
-        });
+  @override
+  State<DesktopVolumeControl> createState() => _DesktopVolumeControlState();
+}
+
+class _DesktopVolumeControlState extends State<DesktopVolumeControl> {
+  final _popup = OverlayPortalController();
+  Timer? _close;
+  bool _hovered = false;
+  bool _dragging = false;
+  // OverlayPortal detaches its controller before this State is disposed.
+  bool _shown = false;
+  // Wheel/key events can arrive faster than the parent rebuilds.
+  late double _input = widget.value;
+
+  @override
+  void didUpdateWidget(DesktopVolumeControl oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _input = widget.value;
+  }
+
+  void _change(double value) {
+    _input = value;
+    widget.onChanged(value);
+  }
+
+  @override
+  void dispose() {
+    _close?.cancel();
+    if (_shown) {
+      final notify = widget.onOpenChanged;
+      WidgetsBinding.instance.addPostFrameCallback((_) => notify?.call(false));
+    }
+    super.dispose();
+  }
+
+  void _open() {
+    _close?.cancel();
+    if (_shown) return;
+    _shown = true;
+    _popup.show();
+    widget.onOpenChanged?.call(true);
+  }
+
+  void _scheduleClose() {
+    _close?.cancel();
+    if (_hovered || _dragging) return;
+    _close = Timer(const Duration(milliseconds: 260), _hide);
+  }
+
+  void _hide() {
+    if (!_shown) return;
+    _close?.cancel();
+    _shown = false;
+    _popup.hide();
+    widget.onOpenChanged?.call(false);
+  }
+
+  void _step(bool up) {
+    _change(DesktopVolumeControl.step(_input, up));
+  }
+
+  Widget _region(Widget child, {bool anchor = false}) => TapRegion(
+    groupId: _popup,
+    onTapOutside: anchor
+        ? (_) {
+            if (!_dragging) _hide();
+          }
+        : null,
+    child: MouseRegion(
+      onEnter: (_) {
+        _hovered = true;
+        _open();
       },
-      child: child,
+      onExit: (_) {
+        _hovered = false;
+        _scheduleClose();
+      },
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerSignal: (event) {
+          if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+          // Claim just the wheel events on the speaker or slider, never the
+          // surrounding episode pager or chapter list.
+          GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+            _step(event.scrollDelta.dy < 0);
+          });
+        },
+        child: child,
+      ),
     ),
   );
 
@@ -187,7 +216,7 @@ class _DesktopVolumeControlState extends State<DesktopVolumeControl> {
                           _close?.cancel();
                         },
                         onChanged: (value) =>
-                            widget.onChanged((value * 100).round() / 100),
+                            _change((value * 100).round() / 100),
                         onChangeEnd: (_) {
                           _dragging = false;
                           _scheduleClose();
@@ -212,13 +241,14 @@ class _DesktopVolumeControlState extends State<DesktopVolumeControl> {
       overlayChildBuilder: _panel,
       child: _region(
         Focus(
-          autofocus: widget.autofocus,
-          onKeyEvent: _key,
+          skipTraversal: true,
+          onKeyEvent: (_, event) =>
+              DesktopVolumeControl.handleArrow(event, _step),
           child: SizedBox.square(
             dimension: widget.size,
             child: Semantics(
               label: muted ? '取消静音' : '静音',
-              hint: '滚轮或上下键调节音量',
+              hint: '长按打开音量条，滚轮或上下键调节音量',
               value: '${(widget.value * 100).round()}%',
               increasedValue:
                   '${(DesktopVolumeControl.step(widget.value, true) * 100).round()}%',
@@ -231,7 +261,9 @@ class _DesktopVolumeControlState extends State<DesktopVolumeControl> {
                 padding: EdgeInsets.zero,
                 iconSize: widget.size <= 34 ? 18 : 21,
                 color: widget.color,
-                onPressed: () => widget.onChanged(muted ? widget.unmute() : 0),
+                autofocus: widget.autofocus,
+                onLongPress: _open,
+                onPressed: () => _change(_input == 0 ? widget.unmute() : 0),
                 icon: Icon(
                   muted
                       ? Icons.volume_off
@@ -243,12 +275,13 @@ class _DesktopVolumeControlState extends State<DesktopVolumeControl> {
             ),
           ),
         ),
+        anchor: true,
       ),
     );
   }
 }
 
-/// Inline feed and the shared macOS/Linux player have no Windows transport.
+/// Inline feed volume, independent of the full player transport.
 class DesktopVideoVolumeButton extends StatefulWidget {
   const DesktopVideoVolumeButton({
     super.key,
@@ -267,13 +300,15 @@ class DesktopVideoVolumeButton extends StatefulWidget {
 }
 
 class _DesktopVideoVolumeButtonState extends State<DesktopVideoVolumeButton> {
-  late double _value = widget.muted ? 0 : PlayerPanelPreferences.volumeLevel;
+  late double _value = widget.muted
+      ? 0
+      : PlayerPanelPreferences.sessionVolumeLevel;
 
   @override
   void didUpdateWidget(DesktopVideoVolumeButton oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.muted != oldWidget.muted && widget.muted != (_value == 0)) {
-      _value = widget.muted ? 0 : PlayerPanelPreferences.volumeLevel;
+      _value = widget.muted ? 0 : PlayerPanelPreferences.sessionVolumeLevel;
     }
   }
 

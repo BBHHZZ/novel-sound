@@ -399,6 +399,53 @@ void main() {
             calls.lastWhere((c) => c.method == 'setVolume').arguments['volume'],
             .21,
           );
+          final oldId = calls
+              .lastWhere((c) => c.method == 'speak')
+              .arguments['id'];
+          final beforeMute = calls.length;
+          DesktopListeningVolume.select(.6);
+          final dragging = playback.applyListeningVolume();
+          DesktopListeningVolume.select(0);
+          await playback.applyListeningVolume();
+          await dragging;
+          final restarted = calls.skip(beforeMute);
+          expect(
+            restarted.map((c) => c.method),
+            containsAllInOrder(['stop', 'setVolume', 'speak']),
+          );
+          expect(
+            restarted
+                .firstWhere((c) => c.method == 'setVolume')
+                .arguments['volume'],
+            0,
+          );
+          final current = restarted.singleWhere((c) => c.method == 'speak');
+          expect(current.arguments['id'], isNot(oldId));
+          expect(
+            restarted
+                .lastWhere((c) => c.method == 'setVolume')
+                .arguments['volume'],
+            0,
+          );
+          await emitTtsEvent({'type': 'done', 'id': oldId});
+          expect(playback.completed, isFalse);
+          expect(restarted.where((c) => c.method == 'speak'), hasLength(1));
+          await emitTtsEvent({'type': 'done', 'id': current.arguments['id']});
+          await until(
+            () => restarted.where((c) => c.method == 'speak').length == 2,
+          );
+          expect(
+            restarted.lastWhere((c) => c.method == 'speak').arguments['text'],
+            '第二句。',
+          );
+          await playback.pause();
+          final paused = calls.length;
+          DesktopListeningVolume.select(.4);
+          await playback.applyListeningVolume();
+          expect(
+            calls.skip(paused).map((c) => c.method),
+            isNot(contains('speak')),
+          );
         }
       },
     );

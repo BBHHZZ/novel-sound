@@ -968,7 +968,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     try {
       await player.setVolume(
         recovery?.volume ??
-            (_defaultMute ? 0 : PlayerPanelPreferences.volumeLevel),
+            (_defaultMute ? 0 : PlayerPanelPreferences.sessionVolumeLevel),
       );
     } catch (_) {
       if (recovery != null) rethrow;

@@ -454,6 +454,50 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
+  testWidgets(
+    'macOS feed keeps explicit mute while the first player is being created',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      PlayerPanelPreferences.resetVolumeForTesting();
+      addTearDown(() {
+        PlayerPanelPreferences.resetVolumeForTesting();
+        PlayerPanelPreferences.setDefaultMute(false);
+      });
+      await tester.binding.setSurfaceSize(const Size(960, 620));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final start = Completer<void>();
+      final seams = _Seams(failContent: false, createGate: start);
+      await tester.pumpWidget(
+        _scope(
+          perTab: 4,
+          child: MaterialApp(
+            home: seams.page(
+              directoryLoader: (id, tab) async => [
+                [Chapter(itemId: '$id-1', title: '第1集', volumeName: '剧集')],
+              ],
+            ),
+          ),
+        ),
+      );
+      await _flush(tester);
+      final player = seams.players.single;
+      final button = find.byKey(const ValueKey('desktop-volume-button'));
+      expect(button.hitTestable(), findsOneWidget);
+      expect(player.isCreated, isFalse);
+      await tester.tap(button);
+      await _flush(tester);
+      expect(PlayerPanelPreferences.defaultMute, true);
+      start.complete();
+      await tester.pumpAndSettle();
+      expect(player.calls, containsAllInOrder(['volume:0.0', 'play']));
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _flush(tester);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   // P1-15：feed 的 inactive（通知栏/控制中心）继续播，hidden 暂停，
   // resumed 恢复。参考 audio_page_test 的 lifecycle 循环写法。
   testWidgets('feed keeps playing through inactive, pauses on hidden', (

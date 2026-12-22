@@ -116,20 +116,23 @@ extension _VideoPlayerChromeBars on _VideoPlayerChromeState {
                     ),
             ),
             if (isMediaDesktop)
-              DesktopVideoVolumeButton(
-                muted: widget.defaultMute,
-                onChanged:
-                    widget.onPlaybackVolumeChanged ??
-                    (value) async => widget.player?.setVolume(value),
-                onOpenChanged: (open) {
-                  if (!mounted) return;
-                  _desktopVolumeOpen = open;
-                  if (open) {
-                    _hideTimer?.cancel();
-                  } else {
-                    _scheduleHide();
-                  }
-                },
+              ValueListenableBuilder<double>(
+                valueListenable: _desktopVolume,
+                builder: (_, value, _) => DesktopVolumeControl(
+                  color: Colors.white,
+                  value: value,
+                  unmute: PlayerPanelPreferences.takeUnmuteLevel,
+                  onChanged: _changeDesktopVolume,
+                  onOpenChanged: (open) {
+                    if (!mounted) return;
+                    _desktopVolumeOpen = open;
+                    if (open) {
+                      _hideTimer?.cancel();
+                    } else {
+                      _scheduleHide();
+                    }
+                  },
+                ),
               ),
             if (widget.showPictureInPictureButton) ...[
               IconButton(

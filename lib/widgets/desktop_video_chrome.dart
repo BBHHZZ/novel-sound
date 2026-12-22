@@ -90,7 +90,9 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
         if (mounted) setState(() => _rate = value);
       }),
     );
-    _volume.value = c.defaultMute ? 0 : PlayerPanelPreferences.volumeLevel;
+    _volume.value = c.defaultMute
+        ? 0
+        : PlayerPanelPreferences.sessionVolumeLevel;
     DesktopPlatform.fullscreen.addListener(_fullscreenChanged);
     if (_windowsHongguo && DesktopPlatform.fullscreen.value) _scheduleHide();
     DesktopPlatform.miniWindowMode.addListener(_syncCleanScreenShell);
@@ -111,7 +113,9 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     if ((oldWidget.configuration.defaultMute != c.defaultMute &&
             c.defaultMute != (_volume.value == 0)) ||
         oldWidget.configuration.player != c.player) {
-      _volume.value = c.defaultMute ? 0 : PlayerPanelPreferences.volumeLevel;
+      _volume.value = c.defaultMute
+          ? 0
+          : PlayerPanelPreferences.sessionVolumeLevel;
     }
     if (oldWidget.configuration.seriesId != c.seriesId) {
       _drawerTab = 0;

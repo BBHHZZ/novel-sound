@@ -74,6 +74,12 @@ void main() {
       expect(players.last.calls, containsAllInOrder(['volume:0.0', 'play']));
       await session.toggleMute();
       expect(players.last.calls.last, 'volume:0.42');
+      await session.setVolume(.03);
+      await session.activate(_series('a'), startEpisodeIndex: 0);
+      expect(players.last.calls, containsAllInOrder(['volume:0.03', 'play']));
+      await session.toggleMute();
+      await session.toggleMute();
+      expect(players.last.calls.last, 'volume:0.03');
     },
   );
 

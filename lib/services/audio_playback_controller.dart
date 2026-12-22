@@ -777,6 +777,7 @@ class _AudioPlaybackController extends ChangeNotifier
         owner: _mediaOwner,
         seeked: seeked,
         linuxPlayerId: player?.playerId,
+        linuxVolumeFallback: DesktopListeningVolume.level.value,
         title: _title,
         episode: _chapters[_index].title,
         chapterId: _chapters[_index].itemId,
@@ -1987,12 +1988,16 @@ class _AudioPlaybackController extends ChangeNotifier
 
   // A voice change can play its candidate before it replaces the old player.
   Future<void> _applyListeningVolume() async {
+    final player = _player;
     final candidate = _stagedSelection?.player;
     await Future.wait([
-      DesktopListeningVolume.apply(_player),
+      DesktopListeningVolume.apply(player),
       if (candidate != null && candidate != _player)
         DesktopListeningVolume.apply(candidate),
     ]);
+    if (isLinuxDesktop && player != null && identical(player, _player)) {
+      _syncForeground();
+    }
   }
 
   Future<void> _play(NativePlayer player, int generation) async {

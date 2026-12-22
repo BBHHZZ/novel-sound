@@ -23,6 +23,34 @@ void main() {
     AudioPreferences.instance.resetForTest();
   });
 
+  testWidgets('Linux republishes MPRIS volume on local mute', (tester) async {
+    DesktopListeningVolume.resetForTest();
+    addTearDown(DesktopListeningVolume.resetForTest);
+    final player = _LinuxAudioPlayer();
+    final session = _Session(factory: () => player);
+    final advertised = <double>[];
+    const channel = MethodChannel('fqapp/native_player');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getPlaybackSettings') {
+        expect(call.arguments['id'], player.playerId);
+        return {'volume': player.level, 'rate': 1.0};
+      }
+      if (call.method == 'startListenForeground') {
+        advertised.add(call.arguments['volume'] as double);
+      }
+      return null;
+    });
+    await _mount(tester, session, size: const Size(1100, 800));
+    expect(advertised.last, 1.0);
+    await tester.tap(find.byKey(const ValueKey('desktop-volume-button')));
+    await _flush(tester);
+    expect(player.level, 0.0);
+    expect(advertised.last, 0.0);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets(
     'desktop listening keeps a separate volume through mute, chapter handoff and reopening',
     (tester) async {
@@ -1305,6 +1333,19 @@ class _AudioPlayer extends ControlledNativePlayer {
   Future<int> create(String cdnUrl, String keyHex, {int? startMs}) {
     keys.add(keyHex);
     return super.create(cdnUrl, keyHex, startMs: startMs);
+  }
+}
+
+class _LinuxAudioPlayer extends _AudioPlayer {
+  double level = 1;
+
+  @override
+  int get playerId => 42;
+
+  @override
+  Future<void> setVolume(double volume) async {
+    await super.setVolume(volume);
+    level = volume;
   }
 }
 
