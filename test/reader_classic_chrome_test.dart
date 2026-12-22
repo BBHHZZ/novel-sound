@@ -886,6 +886,27 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('首页边界提示在下次有效翻页开始时立即消失', (tester) async {
+    final store = AppThemeStyleStore();
+    addTearDown(store.dispose);
+    await store.select(AppThemeStyle.classic);
+    await _mountReader(tester, store);
+    final pager = tester.state<ReaderPagedViewState>(
+      find.byType(ReaderPagedView),
+    );
+    await pager.turnPage(-1);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(find.text('已是第一页'), findsOneWidget);
+    final turn = pager.turnPage(1);
+    await tester.pump();
+    expect(find.text('已是第一页'), findsNothing);
+    await pumpReaderAndSettle(tester);
+    await turn;
+    expect(pager.currentPage, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('重复短提示重置自动消失时间且不排队', (tester) async {
     final previous = SharePlusLite.handler;
     addTearDown(() => SharePlusLite.handler = previous);

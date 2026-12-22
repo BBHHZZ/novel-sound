@@ -305,21 +305,21 @@ extension _ReaderPageBuild on _ReaderPageState {
       if (_selection != null) _closeSelectionBar(clearSelection: true);
       if (_controlsVisible) _setControlsVisible(false);
       _takeOverListening();
-      unawaited(_turnPage(keyboard.isShiftPressed ? -1 : 1));
+      unawaited(_turnPage(keyboard.isShiftPressed ? -1 : 1, fromKey: true));
       return KeyEventResult.handled;
     }
     if ((key == LogicalKeyboardKey.arrowRight ||
             key == LogicalKeyboardKey.pageDown) &&
         noModifiers) {
       _takeOverListening();
-      unawaited(_turnPage(1));
+      unawaited(_turnPage(1, fromKey: true));
       return KeyEventResult.handled;
     }
     if ((key == LogicalKeyboardKey.arrowLeft ||
             key == LogicalKeyboardKey.pageUp) &&
         noModifiers) {
       _takeOverListening();
-      unawaited(_turnPage(-1));
+      unawaited(_turnPage(-1, fromKey: true));
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -826,6 +826,9 @@ extension _ReaderPageBuild on _ReaderPageState {
     ReaderThemePreset preset,
   ) {
     if (!_paged || _nativeEpub) return const SizedBox.shrink();
+    final preserveBackdrop =
+        _contentBackgroundColor.a < 1 ||
+        _displayPreferences.effectiveBackgroundColor.a < 1;
     final paperColor = Color.alphaBlend(
       _effectiveBackgroundColor,
       preset.backgroundColor,
@@ -919,9 +922,11 @@ extension _ReaderPageBuild on _ReaderPageState {
               AnimatedBuilder(
                 animation: state.animation,
                 builder: (context, _) => ReaderPageCurl(
+                  preserveBackdrop: preserveBackdrop,
                   outgoing: outgoing,
                   incoming: incoming,
                   progress: state.animation.value,
+                  originY: state.originY,
                   forward: state.forward,
                   backgroundColor: paperColor,
                 ),
@@ -962,41 +967,15 @@ extension _ReaderPageBuild on _ReaderPageState {
                 ? null
                 : RepaintBoundary(child: _buildReadingBackground(context));
             return _wrapFullPageTurnSurface(
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = constraints.maxWidth;
-                  return ValueListenableBuilder<double>(
-                    valueListenable: state.fraction,
-                    builder: (context, fraction, _) {
-                      if (cover) {
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            leftSheet,
-                            Transform.translate(
-                              offset: Offset((1 - fraction) * width, 0),
-                              child: rightSheet,
-                            ),
-                          ],
-                        );
-                      }
-                      return Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Positioned.fill(child: fixedBackground!),
-                          Transform.translate(
-                            offset: Offset(-fraction * width, 0),
-                            child: leftSheet,
-                          ),
-                          Transform.translate(
-                            offset: Offset((1 - fraction) * width, 0),
-                            child: rightSheet,
-                          ),
-                        ],
-                      );
-                    },
-                  );
-                },
+              ValueListenableBuilder<double>(
+                valueListenable: state.fraction,
+                builder: (context, fraction, _) => ReaderHorizontalSheets(
+                  left: leftSheet,
+                  right: rightSheet,
+                  fraction: fraction,
+                  cover: cover,
+                  background: fixedBackground,
+                ),
               ),
             );
 
@@ -1065,9 +1044,11 @@ extension _ReaderPageBuild on _ReaderPageState {
                 AnimatedBuilder(
                   animation: state.animation,
                   builder: (context, _) => ReaderPageCurl(
+                    preserveBackdrop: preserveBackdrop,
                     outgoing: outgoing,
                     incoming: incoming,
                     progress: state.animation.value,
+                    originY: turn.rippleOriginY,
                     forward: state.forward,
                     backgroundColor: paperColor,
                   ),
@@ -1079,43 +1060,17 @@ extension _ReaderPageBuild on _ReaderPageState {
                 ? RepaintBoundary(child: _buildReadingBackground(context))
                 : null;
             return _wrapFullPageTurnSurface(
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = constraints.maxWidth;
-                  return AnimatedBuilder(
-                    animation: state.animation,
-                    builder: (context, _) {
-                      final t = Curves.easeOutCubic.transform(
-                        state.animation.value,
-                      );
-                      final forward = state.forward;
-                      final outgoingShift = cover && forward
-                          ? 0.0
-                          : (forward ? -width * t : width * t);
-                      final incomingShift = cover && !forward
-                          ? 0.0
-                          : (forward ? 1 - t : t - 1) * width;
-                      final outgoingSurface = Transform.translate(
-                        offset: Offset(outgoingShift, 0),
-                        child: outgoing,
-                      );
-                      final incomingSurface = Transform.translate(
-                        offset: Offset(incomingShift, 0),
-                        child: incoming,
-                      );
-                      return Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (fixedBackground != null)
-                            Positioned.fill(child: fixedBackground),
-                          if (cover && !forward) incomingSurface,
-                          outgoingSurface,
-                          if (!cover || forward) incomingSurface,
-                        ],
-                      );
-                    },
-                  );
-                },
+              AnimatedBuilder(
+                animation: state.animation,
+                builder: (context, _) => ReaderHorizontalSheets(
+                  left: state.forward ? outgoing : incoming,
+                  right: state.forward ? incoming : outgoing,
+                  fraction: state.forward
+                      ? state.animation.value
+                      : 1 - state.animation.value,
+                  cover: cover,
+                  background: fixedBackground,
+                ),
               ),
             );
         }
