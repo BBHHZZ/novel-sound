@@ -507,14 +507,13 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   DateTime? _sleepDeadline;
   Timer? _sleepTimer;
   Timer? _sleepTicker;
-  bool _sleepAtChapterEnd = false;
-  int? _sleepMinutesChoice;
+  SleepTimerChoice _sleepChoice = const SleepTimerChoice.off();
 
   double get rate => _rate;
   double get pitch => _pitch;
   String? get voice => _voice;
   String? get engine => _engine;
-  bool get sleepAtChapterEnd => _sleepAtChapterEnd;
+  bool get sleepAtChapterEnd => _sleepChoice.endOfChapter;
   bool get isHttpTts => httpRule != null;
   NativePlayer? get httpPlayer => _httpPlayer;
   Duration? get sleepRemaining {
@@ -524,54 +523,31 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     return diff.isNegative ? Duration.zero : diff;
   }
 
-  bool get hasSleepTimer => _sleepAtChapterEnd || _sleepDeadline != null;
+  bool get hasSleepTimer => !_sleepChoice.isOff;
+  SleepTimerChoice get sleepChoice => _sleepChoice;
 
-  SleepTimerChoice get sleepChoice {
-    if (_sleepAtChapterEnd) return const SleepTimerChoice.endOfChapter();
-    if (_sleepDeadline != null && _sleepMinutesChoice != null) {
-      return SleepTimerChoice.minutes(_sleepMinutesChoice!);
-    }
-    return const SleepTimerChoice.off();
-  }
-
-  /// Configures the system-TTS sleep timer (off / end of chapter / N minutes).
-  /// Isolated from AudioPage's AudioPreferences sleep state.
+  /// System and HTTP TTS share this session-local timer.
   void setSleepTimer(SleepTimerChoice choice) {
     if (closed) return;
     _cancelSleepTimers();
-    if (choice.isOff) {
-      _sleepAtChapterEnd = false;
-      _sleepDeadline = null;
-      _sleepMinutesChoice = null;
-    } else if (choice.endOfChapter) {
-      _sleepAtChapterEnd = true;
-      _sleepDeadline = null;
-      _sleepMinutesChoice = null;
-    } else if (choice.minutes != null && choice.minutes! > 0) {
-      final duration = Duration(minutes: choice.minutes!);
-      _sleepAtChapterEnd = false;
-      _sleepMinutesChoice = choice.minutes;
+    _sleepChoice = choice;
+    _sleepDeadline = null;
+    if (choice.minutes case final minutes?) {
+      final duration = Duration(minutes: minutes);
       _sleepDeadline = DateTime.now().add(duration);
-      _sleepTimer = Timer(duration, () {
+      void expire() {
         if (closed) return;
-        _cancelSleepTimers();
-        _sleepDeadline = null;
-        _sleepMinutesChoice = null;
+        cancelSleepTimer();
         unawaited(pause());
-        notifyListeners();
-      });
+      }
+
+      _sleepTimer = Timer(duration, expire);
       _sleepTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (closed || _sleepDeadline == null) {
-          _cancelSleepTimers();
-          return;
+        if (sleepRemaining == Duration.zero) {
+          expire();
+        } else {
+          notifyListeners();
         }
-        if (DateTime.now().isAfter(_sleepDeadline!)) {
-          _cancelSleepTimers();
-          _sleepDeadline = null;
-          _sleepMinutesChoice = null;
-          unawaited(pause());
-        }
-        notifyListeners();
       });
     }
     notifyListeners();
@@ -1312,11 +1288,14 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _advance(int token) async {
     if (!_current(token)) return;
-    if (_sleepAtChapterEnd) {
-      _sleepAtChapterEnd = false;
-      await pause();
-      notifyListeners();
-      return;
+    if (_sleepChoice.chapters != null) {
+      _sleepChoice = _sleepChoice.afterChapter(
+        isLast: index + 1 >= _chapters.length,
+      );
+      if (_sleepChoice.isOff) {
+        await pause();
+        return;
+      }
     }
     if (index + 1 < _chapters.length) {
       await openChapter(index + 1);
@@ -1807,7 +1786,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     _historyTimer?.cancel();
     _cancelSleepTimers();
     _sleepDeadline = null;
-    _sleepAtChapterEnd = false;
+    _sleepChoice = const SleepTimerChoice.off();
     closed = true;
     _replacementCancellation?.cancel();
     book.replacementStore.changes.removeListener(_replacementChanged);

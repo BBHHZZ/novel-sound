@@ -328,6 +328,143 @@ void main() {
     expect(requests, ['1', '2', '2']);
   });
 
+  Future<void> pickTimer(WidgetTester tester, String label) async {
+    await tester.tap(find.byKey(const Key('audio_sleep')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'two chapters includes the current one and stops before the third',
+    (tester) async {
+      final first = _NativeEndingPlayer();
+      final second = _NativeEndingPlayer();
+      final requests = <String>[];
+      await _mount(
+        tester,
+        player: first,
+        secondPlayer: second,
+        includeThird: true,
+        sourceRequests: requests,
+      );
+      await pickTimer(tester, '听完 2 章');
+      expect(find.text('剩2章'), findsOneWidget);
+      first.endPlayback();
+      await _flush(tester);
+      expect(second.isPlaying, isTrue);
+      expect(find.text('剩余本章'), findsOneWidget);
+      second.endPlayback();
+      await _flush(tester);
+      expect(requests, ['1', '2']);
+      expect(ListeningSession.instance.chapterId, '2');
+      expect(ListeningSession.instance.playing, isFalse);
+      expect(find.text('剩余本章'), findsNothing);
+      expect(find.text('定时'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'manual skip preserves custom chapter count and book end clears it',
+    (tester) async {
+      final first = _NativeEndingPlayer();
+      final second = _NativeEndingPlayer();
+      await _mount(tester, player: first, secondPlayer: second);
+      await pickTimer(tester, '自定义章数');
+      final field = find.byKey(const ValueKey('sleep_custom_value'));
+      await tester.enterText(field, '1000');
+      await tester.pump();
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '确定'))
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(field, '6');
+      await tester.pump();
+      await tester.tap(find.byTooltip('增加一章'));
+      await tester.pump();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(find.text('剩7章'), findsOneWidget);
+      await tester.tap(find.byTooltip('下一章'));
+      await _flush(tester);
+      expect(second.isPlaying, isTrue);
+      expect(find.text('剩7章'), findsOneWidget);
+      second.endPlayback();
+      await _flush(tester);
+      expect(find.text('定时'), findsOneWidget);
+    },
+  );
+
+  testWidgets('multi-chapter timer leaves disabled auto advance off', (
+    tester,
+  ) async {
+    final player = _NativeEndingPlayer();
+    await _mount(tester, player: player, autoAdvance: false);
+    await pickTimer(tester, '听完 3 章');
+    player.endPlayback();
+    await _flush(tester);
+    expect(ListeningSession.instance.chapterId, '1');
+    expect(ListeningSession.instance.playing, isFalse);
+    expect(find.text('剩2章'), findsOneWidget);
+  });
+
+  testWidgets(
+    'custom minutes survive chapter switch and cancelled edit, then expire once',
+    (tester) async {
+      final first = _NativeEndingPlayer();
+      final second = _NativeEndingPlayer();
+      await _mount(tester, player: first, secondPlayer: second);
+      await pickTimer(tester, '自定义时长');
+      final field = find.byKey(const ValueKey('sleep_custom_value'));
+      for (final invalid in ['', '0', '1441']) {
+        await tester.enterText(field, invalid);
+        await tester.pump();
+        expect(find.text('请输入 1–1440 分钟'), findsOneWidget);
+      }
+      await tester.enterText(field, '7');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(minutes: 3));
+      first.endPlayback();
+      await _flush(tester);
+      expect(second.isPlaying, isTrue);
+      await pickTimer(tester, '7 分钟后');
+      expect(tester.widget<TextField>(field).controller!.text, '7');
+      await tester.enterText(field, '45');
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('7 分钟后'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      expect(second.isPlaying, isTrue);
+      await tester.pump(const Duration(minutes: 4));
+      await _flush(tester);
+      expect(second.isPlaying, isFalse);
+      expect(find.text('定时'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'changing to chapters cancels the old countdown and off clears both',
+    (tester) async {
+      final player = _NativeEndingPlayer();
+      await _mount(tester, player: player);
+      await pickTimer(tester, '15 分钟后');
+      await pickTimer(tester, '听完 2 章');
+      await tester.pump(const Duration(minutes: 16));
+      expect(player.isPlaying, isTrue);
+      expect(find.text('剩2章'), findsOneWidget);
+      await pickTimer(tester, '关闭定时');
+      expect(find.text('定时'), findsOneWidget);
+      player.endPlayback();
+      await _flush(tester);
+      expect(ListeningSession.instance.chapterId, '2');
+    },
+  );
+
   for (final choice in ['听完本章', '15 分钟后']) {
     testWidgets('$choice prevents automatic next at the sleep boundary', (
       tester,
@@ -358,6 +495,8 @@ void main() {
 Future<void> _mount(
   WidgetTester tester, {
   required ControlledNativePlayer player,
+  ControlledNativePlayer? secondPlayer,
+  bool includeThird = false,
   int startIndex = 0,
   bool autoAdvance = true,
   double? savedRate,
@@ -380,6 +519,7 @@ Future<void> _mount(
         chapters: [
           Chapter(itemId: '1', title: '第一章', volumeName: ''),
           Chapter(itemId: '2', title: '第二章', volumeName: ''),
+          if (includeThird) Chapter(itemId: '3', title: '第三章', volumeName: ''),
         ],
         startIndex: startIndex,
         initialRate: initialRate,
@@ -392,7 +532,8 @@ Future<void> _mount(
             'rate': ?savedRate,
           },
         ),
-        playerFactory: () => created++ == 0 ? player : ControlledNativePlayer(),
+        playerFactory: () =>
+            created++ == 0 ? player : secondPlayer ?? ControlledNativePlayer(),
         voicesLoader: () async => const [AudioVoice(id: '0', label: '默认音色')],
         sourceLoader: (itemId, {toneId}) {
           sourceRequests?.add(itemId);

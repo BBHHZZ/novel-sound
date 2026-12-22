@@ -248,6 +248,53 @@ void main() {
     },
   );
 
+  test(
+    'TTS counts whole chapters and stops before opening the third chapter',
+    () async {
+      final playback = SystemTtsPlayback(
+        SystemTtsBook(
+          bookId: 'timed-book',
+          title: '定时测试',
+          chapters: [
+            for (var i = 1; i <= 3; i++)
+              Chapter(itemId: 'ch-$i', title: '第$i章', volumeName: ''),
+          ],
+          startIndex: 0,
+          initialContent: ChapterContent.fromCacheText('第一段。'),
+          textLoader: (chapter) async => '下一段。',
+          historyStore: MemoryReaderStore(),
+        ),
+        beforePlay: () async {},
+        onStop: () {},
+      );
+      addTearDown(playback.close);
+      playback.start();
+      playback.setSleepTimer(const SleepTimerChoice.chapters(2));
+      Future<void> finishChapter() async {
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        final pieces = calls.where((c) => c.method == 'speak').toList();
+        expect(pieces, hasLength(2));
+        calls.clear();
+        for (final piece in pieces) {
+          final id = piece.arguments['id'];
+          await emitTtsEvent({'type': 'start', 'id': id});
+          await emitTtsEvent({'type': 'done', 'id': id});
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      await finishChapter();
+      expect(playback.index, 1);
+      expect(playback.wantPlay, isTrue);
+      expect(playback.sleepChoice, const SleepTimerChoice.endOfChapter());
+      await finishChapter();
+      expect(playback.index, 1);
+      expect(playback.wantPlay, isFalse);
+      expect(playback.hasSleepTimer, isFalse);
+      expect(calls.where((c) => c.method == 'speak'), isEmpty);
+    },
+  );
+
   testWidgets(
     'SystemTtsSettingsPage renders voice picker, rate & pitch sliders, and preview button',
     (tester) async {
@@ -342,6 +389,29 @@ void main() {
       await tester.pump();
       expect(playback.sleepAtChapterEnd, isTrue);
       expect(find.text('剩余本章'), findsOneWidget);
+
+      for (final chapters in [true, false]) {
+        final chip = find.byKey(
+          ValueKey(chapters ? 'tts-timer-chapters' : 'tts-timer-minutes'),
+        );
+        await tester.ensureVisible(chip);
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('sleep_custom_value')),
+          '8',
+        );
+        await tester.pump();
+        await tester.tap(find.text('确定'));
+        await tester.pumpAndSettle();
+        expect(
+          playback.sleepChoice,
+          chapters
+              ? const SleepTimerChoice.chapters(8)
+              : const SleepTimerChoice.minutes(8),
+        );
+        if (chapters) expect(find.text('剩余 8 章'), findsOneWidget);
+      }
 
       playback.cancelSleepTimer();
       await tester.pumpWidget(const SizedBox.shrink());
