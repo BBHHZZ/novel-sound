@@ -169,6 +169,29 @@ EpisodeVariant? fallbackVariant(List<EpisodeVariant> variants, String failed) {
   return null;
 }
 
+/// One startup attempt only. The player knows which URL it opened, including
+/// remembered tiers. Never forward that signed URL to the core or another load.
+class DecoderRetry {
+  DecoderRetry(this.error, EpisodeSource? failed, [DecoderRetry? previous])
+    : requestCompatibility = previous == null,
+      _failed = {...?previous?._failed, if (failed != null) failed.url};
+
+  final Object error;
+  final bool requestCompatibility;
+  final Set<String> _failed;
+
+  EpisodeSource select(EpisodeSource source) {
+    if (!_failed.contains(source.url)) return source;
+    // An older core can ignore codec_fallback. A normal refresh on the
+    // second retry can also contain both already attempted streams.
+    for (final tier in source.variants) {
+      if (!_failed.contains(tier.url)) return source.withVariant(tier);
+    }
+    // Preserve the actual failure instead of fabricating a codec verdict.
+    throw error;
+  }
+}
+
 /// Lenient `vertical` decoding for the backend response.
 bool? _verticalOf(dynamic value) {
   if (value is bool) return value;
@@ -233,17 +256,21 @@ class EpisodeSourceCache {
     Chapter chapter, {
     bool refresh = false,
     bool codecFallback = false,
+    DecoderRetry? decoderRetry,
   }) => _request(
     chapter,
-    refresh: refresh || codecFallback,
+    refresh: refresh || codecFallback || decoderRetry != null,
+    decoderRetry: decoderRetry,
     prefetch: false,
-    codecFallback: codecFallback,
+    codecFallback:
+        codecFallback || (decoderRetry?.requestCompatibility ?? false),
   );
 
   EpisodeSourceRequest _request(
     Chapter chapter, {
     bool refresh = false,
     bool codecFallback = false,
+    DecoderRetry? decoderRetry,
     required bool prefetch,
   }) {
     if (_disposed) throw StateError('Episode source cache is disposed');
@@ -272,29 +299,32 @@ class EpisodeSourceCache {
     final entry = _SourceEntry(_now(), prefetch);
     _pending[id] = entry;
     final swap = codecFallback ? _codecFallbackLoader : null;
-    entry.future =
-        Future.sync(
-          () => swap != null
-              ? swap(chapter)
-              : _loader(chapter, prefetch: prefetch),
-        ).then(
-          (source) {
-            if (!_disposed && identical(_pending[id], entry)) {
-              _pending.remove(id);
-              if (_fresh(entry) && (_retained?.contains(id) ?? true)) {
-                _ready[id] = entry;
-                while (_ready.length > capacity) {
-                  _ready.remove(_ready.keys.first);
-                }
-              }
+    final load = Future.sync(
+      () => swap != null ? swap(chapter) : _loader(chapter, prefetch: prefetch),
+    );
+    // Resolve duplicates before publishing the cache entry. A stale prefetch
+    // still cannot overwrite the replacement because identity is checked below.
+    final selected = decoderRetry == null
+        ? load
+        : load.then(decoderRetry.select);
+    entry.future = selected.then(
+      (source) {
+        if (!_disposed && identical(_pending[id], entry)) {
+          _pending.remove(id);
+          if (_fresh(entry) && (_retained?.contains(id) ?? true)) {
+            _ready[id] = entry;
+            while (_ready.length > capacity) {
+              _ready.remove(_ready.keys.first);
             }
-            return source;
-          },
-          onError: (Object error, StackTrace stack) {
-            if (identical(_pending[id], entry)) _pending.remove(id);
-            Error.throwWithStackTrace(error, stack);
-          },
-        );
+          }
+        }
+        return source;
+      },
+      onError: (Object error, StackTrace stack) {
+        if (identical(_pending[id], entry)) _pending.remove(id);
+        Error.throwWithStackTrace(error, stack);
+      },
+    );
     return EpisodeSourceRequest(entry.future, EpisodeSourceOrigin.network);
   }
 
