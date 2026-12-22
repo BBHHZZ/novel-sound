@@ -1000,7 +1000,11 @@ Future<void> _showImage(WidgetTester tester, {int index = 0}) async {
   final pager = _pager(tester);
   final image = pager.layout.blocks.where((b) => b.isImage).elementAt(index);
   final page = pager.layout.pageForOffset(image.start);
-  tester.widget<PageView>(find.byType(PageView)).controller!.jumpToPage(page);
+  final bodyPages = find.descendant(
+    of: find.byType(ReaderPagedView),
+    matching: find.byType(PageView),
+  );
+  tester.widget<PageView>(bodyPages).controller!.jumpToPage(page);
   await pumpReaderAndSettle(tester);
 }
 
