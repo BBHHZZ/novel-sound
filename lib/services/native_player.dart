@@ -285,6 +285,7 @@ class NativePlayer {
   static void claimRemoteOwner(String owner) {
     final handler = _remoteHandlers[owner];
     if (handler == null) return;
+    if (isAndroidPlatform && owner != _remoteOwner) _remoteChapterId = null;
     if (isMediaDesktop) _desktopPlaybackTarget = null;
     _remoteOwner = owner;
     _onRemoteAction = handler.action;
@@ -870,6 +871,7 @@ class NativePlayer {
     required String chapterId,
     String coverUrl = '',
     bool playing = true,
+    bool? playWhenReady,
     bool hasPrev = true,
     bool hasNext = true,
     int positionMs = 0,
@@ -915,6 +917,7 @@ class NativePlayer {
         },
         if (isAndroidPlatform && textProgressPercent != null)
           'textProgressPercent': textProgressPercent,
+        if (isAndroidPlatform) 'playWhenReady': playWhenReady ?? playing,
         if (isLinuxDesktop) ...{
           'transportV2': true,
           'seeked': seeked,

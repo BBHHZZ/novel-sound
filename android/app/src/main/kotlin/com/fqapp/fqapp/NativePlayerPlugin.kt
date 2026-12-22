@@ -566,6 +566,10 @@ class NativePlayerPlugin internal constructor(
                         call.argument<Boolean>("playing") ?: true
                     )
                     putExtra(
+                        ListenKeepAliveService.EXTRA_PLAY_WHEN_READY,
+                        call.argument<Boolean>("playWhenReady") ?: call.argument<Boolean>("playing") ?: true
+                    )
+                    putExtra(
                         ListenKeepAliveService.EXTRA_HAS_PREV,
                         call.argument<Boolean>("hasPrev") ?: true
                     )

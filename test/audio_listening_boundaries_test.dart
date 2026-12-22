@@ -66,6 +66,23 @@ void main() {
       expect(updates.last['positionMs'], 180000);
       expect(updates.last['speed'], 1.5);
       expect(updates.last['playing'], isFalse);
+      // A second media page took the controls and then closed. Resume the
+      // existing book from its own UI, without constructing a new controller.
+      final other = NativePlayer.allocateRemoteOwner();
+      NativePlayer.setRemoteCommandHandler(owner: other);
+      NativePlayer.clearRemoteCommandHandler(owner: other);
+      updates.clear();
+      await tester.tap(find.byKey(const Key('audio_play')));
+      await _flush(tester);
+      expect(player.isPlaying, isTrue);
+      expect(NativePlayer.ownsRemoteOwner(active['owner'] as String), isTrue);
+      expect(updates.last['playing'], isTrue);
+      expect(updates.last['owner'], active['owner']);
+      await PlatformChannels.notify(channel.name, 'onNotificationAction', {
+        'action': 'pause',
+      });
+      await _flush(tester);
+      expect(player.isPlaying, isFalse);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );

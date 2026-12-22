@@ -955,7 +955,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _begin(int token) async {
     await beforePlay();
     if (!_current(token)) return;
-    if (isMediaDesktop) NativePlayer.claimRemoteOwner(_mediaOwner);
+    if (isMediaDesktop || isAndroidPlatform) {
+      NativePlayer.claimRemoteOwner(_mediaOwner);
+    }
     if (isIOSPlatform) {
       NativePlayer.claimRemoteOwner(_mediaOwner);
       if (!await IosAudioSession.prepare(owner: _mediaOwner, mode: 'audio')) {
@@ -1063,10 +1065,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     _cursor = range.end;
     final id = '${identityHashCode(this)}-${++_serial}';
     _queued[id] = range;
-    _show(id, range);
     final request = _httpRequest = BackendRequest();
     loading = true;
-    _publish();
+    _show(id, range);
     try {
       final audio = await _httpSynthesizer.synthesize(
         rule: httpRule!,
@@ -1166,7 +1167,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       await _advance(token);
       return;
     }
-    _publish();
+    // The next sentence publishes the new offset together with its loading state.
+    _publish(notification: !isAndroidPlatform);
     _schedulePump(token);
   }
 
@@ -1271,6 +1273,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Points the reader at [id] and publishes its sentence.
   void _show(String id, ({int start, int end}) range) {
+    // The previous utterance's done event can already have advanced to this id.
+    if (_speakingId == id) return;
     if (_rangeSeen) _rangeCapable = true;
     _rangeSeen = false;
     _speakingId = id;
@@ -1694,8 +1698,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  int? get _textPercent =>
-      _text.isEmpty || loading ? null : (progress * 100).floor();
+  int? get _textPercent => _text.isEmpty ? null : (progress * 100).floor();
 
   void _syncNotification() {
     _progressNotification?.cancel();
@@ -1719,6 +1722,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           textProgressPercent: _textPercent,
           coverUrl: book.coverUrl,
           playing: wantPlay && !loading && error == null,
+          playWhenReady: wantPlay && error == null && !completed,
           hasPrev: index > 0,
           hasNext: index + 1 < _chapters.length,
         );

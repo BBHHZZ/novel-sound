@@ -68,12 +68,20 @@ class ListenKeepAliveService : Service() {
     private var seekSupported = false
     private val canSeek: Boolean
         get() = seekSupported && owner.isNotBlank() && chapterId.isNotBlank() && progress.durationMs > 0
-    private var hasPrev: Boolean = true
-    private var hasNext: Boolean = true
     private var mediaSession: MediaSessionCompat? = null
     private var progress = ListenProgress(0, 0, 1f, false, 0)
     private var textPercent: Int? = null
     private var subtitle = ""
+    private data class NotificationContent(
+        val owner: String,
+        val chapterId: String,
+        val title: String,
+        val subtitle: String,
+        val cover: Bitmap?,
+        val durationMs: Long,
+        val showPause: Boolean
+    )
+    private var published: NotificationContent? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val updateProgress = object : Runnable {
         override fun run() {
@@ -89,7 +97,7 @@ class ListenKeepAliveService : Service() {
 
     private fun scheduleProgress(now: Long) {
         mainHandler.removeCallbacks(updateProgress)
-        if (progress.playing && progress.positionAt(now) < progress.durationMs) {
+        if (progress.advancing && progress.positionAt(now) < progress.durationMs) {
             mainHandler.postDelayed(updateProgress, 10_000L)
         }
     }
@@ -154,8 +162,10 @@ class ListenKeepAliveService : Service() {
         val action = intent?.action
         if (action != null) {
             when (action) {
-                ACTION_PLAY_PAUSE -> {
-                    NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PLAY_PAUSE)
+                ACTION_PLAY, ACTION_PAUSE -> {
+                    NativePlayerPlugin.dispatchNotificationAction(
+                        if (action == ACTION_PLAY) ACTION_NAME_PLAY else ACTION_NAME_PAUSE
+                    )
                     return START_NOT_STICKY
                 }
 
@@ -184,15 +194,14 @@ class ListenKeepAliveService : Service() {
             ?: currentEpisode
         val coverUrl = intent?.getStringExtra(EXTRA_COVER_URL) ?: currentCoverUrl
         val playing = intent?.getBooleanExtra(EXTRA_PLAYING, false) == true
-        val prev = intent?.getBooleanExtra(EXTRA_HAS_PREV, hasPrev) ?: hasPrev
-        val next = intent?.getBooleanExtra(EXTRA_HAS_NEXT, hasNext) ?: hasNext
         val now = SystemClock.elapsedRealtime()
         progress = ListenProgress(
             intent?.getLongExtra(EXTRA_POSITION_MS, 0) ?: 0,
             intent?.getLongExtra(EXTRA_DURATION_MS, 0) ?: 0,
             intent?.getFloatExtra(EXTRA_SPEED, 1f) ?: 1f,
             playing,
-            now
+            now,
+            intent?.getBooleanExtra(EXTRA_PLAY_WHEN_READY, playing) ?: playing
         )
         textPercent = intent?.getIntExtra(EXTRA_TEXT_PERCENT, -1)?.takeIf { it in 0..100 }
 
@@ -202,30 +211,18 @@ class ListenKeepAliveService : Service() {
         chapterId = intent?.getStringExtra(EXTRA_CHAPTER_ID).orEmpty()
         seekSupported = intent?.getBooleanExtra(EXTRA_SEEK_SUPPORTED, false) == true
         currentCoverUrl = coverUrl
-        hasPrev = prev
-        hasNext = next
         subtitle = progressText(now)
         ensureCover(coverUrl)
-        val notification = buildNotification(title, subtitle, playing, hasPrev, hasNext)
-        syncMetadata()
+        // Position corrections still reach the system clock even when none
+        // of the visible notification fields have changed.
+        refreshNotification()
         syncPlaybackState()
         scheduleProgress(now)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
         return START_NOT_STICKY
     }
 
-    private fun buildNotification(title: String, episode: String, playing: Boolean, hasPrev: Boolean, hasNext: Boolean): Notification {
-        val text = episode.ifBlank { getString(R.string.listen_notification_text) }
+    private fun buildNotification(): Notification {
+        val showPause = progress.playWhenReady
 
         val contentPendingIntent = contentIntent()
 
@@ -233,10 +230,10 @@ class ListenKeepAliveService : Service() {
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(currentTitle)
+            .setContentText(subtitle)
             .setContentIntent(contentPendingIntent)
-            .setOngoing(playing)
+            .setOngoing(showPause)
             .setSilent(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
@@ -269,12 +266,14 @@ class ListenKeepAliveService : Service() {
         )
 
         // 播放 / 暂停
-        val playPauseIcon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        val playPauseText = if (playing) getString(R.string.listen_pause) else getString(R.string.listen_play)
+        val playPauseIcon = if (showPause) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        val playPauseText = if (showPause) getString(R.string.listen_pause) else getString(R.string.listen_play)
         val playPauseIntent = PendingIntent.getService(
             this,
             REQUEST_PLAY_PAUSE,
-            Intent(this, ListenKeepAliveService::class.java).apply { action = ACTION_PLAY_PAUSE },
+            Intent(this, ListenKeepAliveService::class.java).apply {
+                action = if (showPause) ACTION_PAUSE else ACTION_PLAY
+            },
             flags
         )
         builder.addAction(
@@ -343,12 +342,27 @@ class ListenKeepAliveService : Service() {
 
     /** 封面和文案刷新不应重置媒体会话的播放时钟。 */
     private fun refreshNotification() {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(
-            NOTIFICATION_ID,
-            buildNotification(currentTitle, subtitle, progress.playing, hasPrev, hasNext)
+        val content = NotificationContent(
+            owner, chapterId, currentTitle, subtitle, coverCache.value,
+            progress.durationMs, progress.playWhenReady
         )
+        if (published == content) return
+        val notification = buildNotification()
         syncMetadata()
+        if (published != null) {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID, notification)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        published = content
     }
 
     /** 下载 + 解码封面。失败一律返回 null，调用方按「没有封面」处理。 */
@@ -400,9 +414,9 @@ class ListenKeepAliveService : Service() {
         mediaSession?.let { return it }
         val session = MediaSessionCompat(this, MEDIA_SESSION_TAG)
         session.setCallback(object : MediaSessionCompat.Callback() {
-            override fun onPlay() = NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PLAY_PAUSE)
+            override fun onPlay() = NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PLAY)
 
-            override fun onPause() = NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PLAY_PAUSE)
+            override fun onPause() = NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PAUSE)
 
             override fun onSkipToPrevious() = NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PREV)
 
@@ -453,18 +467,13 @@ class ListenKeepAliveService : Service() {
             PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
             PlaybackStateCompat.ACTION_STOP
         if (canSeek) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
-        val state = if (progress.playing) {
-            PlaybackStateCompat.STATE_PLAYING
-        } else {
-            PlaybackStateCompat.STATE_PAUSED
-        }
         session.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(actions)
                 .setState(
-                    state,
+                    progress.playbackState,
                     if (textPercent != null) PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN else progress.positionMs,
-                    progress.speed,
+                    if (progress.advancing) progress.speed else 0f,
                     progress.updatedAtMs
                 )
                 .build()
@@ -482,6 +491,7 @@ class ListenKeepAliveService : Service() {
         const val EXTRA_SEEK_SUPPORTED = "seekSupported"
         const val EXTRA_TEXT_PERCENT = "textProgressPercent"
         const val EXTRA_PLAYING = "playing"
+        const val EXTRA_PLAY_WHEN_READY = "playWhenReady"
         const val EXTRA_HAS_PREV = "hasPrev"
         const val EXTRA_HAS_NEXT = "hasNext"
         const val EXTRA_POSITION_MS = "positionMs"
@@ -489,7 +499,8 @@ class ListenKeepAliveService : Service() {
         const val EXTRA_SPEED = "speed"
         const val EXTRA_COVER_URL = "coverUrl"
 
-        const val ACTION_PLAY_PAUSE = "com.fqapp.fqapp.ACTION_PLAY_PAUSE"
+        private const val ACTION_PLAY = "com.fqapp.fqapp.ACTION_PLAY"
+        private const val ACTION_PAUSE = "com.fqapp.fqapp.ACTION_PAUSE"
         const val ACTION_PREV = "com.fqapp.fqapp.ACTION_PREV"
         const val ACTION_NEXT = "com.fqapp.fqapp.ACTION_NEXT"
         const val ACTION_STOP = "com.fqapp.fqapp.ACTION_STOP"
@@ -508,7 +519,8 @@ class ListenKeepAliveService : Service() {
         private const val COVER_TIMEOUT_MS = 8_000
 
         /** Dart 侧 `_handleRemoteAction` 认识的动作名；通知按钮与媒体会话共用一份。 */
-        private const val ACTION_NAME_PLAY_PAUSE = "playPause"
+        private const val ACTION_NAME_PLAY = "play"
+        private const val ACTION_NAME_PAUSE = "pause"
         private const val ACTION_NAME_PREV = "prev"
         private const val ACTION_NAME_NEXT = "next"
         private const val ACTION_NAME_STOP = "stop"

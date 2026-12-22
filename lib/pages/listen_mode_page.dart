@@ -255,7 +255,11 @@ class _ListenModePageState extends State<ListenModePage>
         created = player;
         await player.create(url, keyHex);
         await player.setRate(_rate);
-        if (autoplay) unawaited(player.play());
+        if (!mounted || _popped) return;
+        if (autoplay) {
+          if (isAndroidPlatform) NativePlayer.claimRemoteOwner(_mediaOwner);
+          unawaited(player.play());
+        }
         _completedSub?.cancel();
         _completedSub = player.completedStream.listen((completed) {
           if (completed) _onEpisodeEnded();
@@ -322,6 +326,7 @@ class _ListenModePageState extends State<ListenModePage>
       await player.pause();
       await _startForeground();
     } else {
+      if (isAndroidPlatform) NativePlayer.claimRemoteOwner(_mediaOwner);
       await player.play();
       await _startForeground();
     }
@@ -355,6 +360,8 @@ class _ListenModePageState extends State<ListenModePage>
       playing: isLinuxDesktop || isAndroidPlatform
           ? (player?.playing ?? false) && (player?.playWhenReady ?? false)
           : player?.playWhenReady ?? true,
+      playWhenReady:
+          player != null && player.playWhenReady && !player.completed,
       hasPrev: _index > 0,
       hasNext: _index < widget.episodes.length - 1,
       // 位置 + 倍速交给系统外推；总时长决定媒体卡片两侧的时间。

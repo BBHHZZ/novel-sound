@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.support.v4.media.session.PlaybackStateCompat;
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
 import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.platform.PlatformViewRegistry;
@@ -28,6 +29,18 @@ import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 
 public class NativePlayerPluginTest {
+    @Test
+    public void bufferingOffersPauseWithoutAdvancingTheClock() {
+        ListenProgress stalled = new ListenProgress(15_000, 60_000, 2f, false, 0, true);
+        assertEquals(PlaybackStateCompat.STATE_BUFFERING, stalled.getPlaybackState());
+        assertEquals(true, stalled.getPlayWhenReady());
+        assertEquals(15_000, stalled.positionAt(20_000));
+        ListenProgress paused = new ListenProgress(15_000, 60_000, 2f, true, 0, false);
+        assertEquals(PlaybackStateCompat.STATE_PAUSED, paused.getPlaybackState());
+        assertEquals(false, paused.getPlayWhenReady());
+        assertEquals(15_000, paused.positionAt(20_000));
+    }
+
     @Test
     public void listeningProgressUsesPlaybackSpeedAndStopsAtChapterEnd() {
         ListenProgress playing = new ListenProgress(60_000, 300_000, 2f, true, 1_000);

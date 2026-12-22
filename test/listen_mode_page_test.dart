@@ -176,6 +176,29 @@ void main() {
       expect(secondMetadata['chapterId'], 'ep2');
       expect((calls.last.arguments as Map)['positionMs'], 7000);
       if (isAndroidPlatform) {
+        second.isPlaying = false;
+        second.playingEvents.add(false);
+        await tester.pump();
+        final buffering = calls.last.arguments as Map;
+        expect(buffering['playing'], isFalse);
+        expect(buffering['playWhenReady'], isTrue);
+        Future<void> command(String action) async {
+          await PlatformChannels.notify(
+            'fqapp/native_player',
+            'onNotificationAction',
+            {'action': action},
+          );
+          await tester.pump();
+        }
+
+        await command('play');
+        expect(second.playWhenReady, isTrue);
+        await command('pause');
+        await command('pause');
+        expect(second.playWhenReady, isFalse);
+        expect((calls.last.arguments as Map)['playWhenReady'], isFalse);
+        await command('play');
+        expect(second.playWhenReady, isTrue);
         await PlatformChannels.notify(
           'fqapp/native_player',
           'onNotificationAction',
