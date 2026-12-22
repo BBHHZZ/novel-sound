@@ -52,8 +52,9 @@ class CommentReply {
     if (sameCommentAccount(userId, comment.userId)) return true;
     // Legacy paragraph lists can mask the poster's ID while replies use
     // numeric IDs. Never override two comparable IDs or rely on a name alone.
+    final normalizedId = commentAccountId(userId);
     if (!comment.userId.startsWith('#') ||
-        (int.tryParse(userId) ?? 0) <= 0 ||
+        (int.tryParse(normalizedId) ?? 0) <= 0 ||
         userName.isEmpty ||
         userName != comment.userName) {
       return false;
@@ -63,14 +64,22 @@ class CommentReply {
   }
 
   // Signed CDN URLs vary in host, size suffix and query. Require the same
-  // full resource path with a content key, not a shared placeholder filename.
+  // full resource path with a content key, and reject shared default-avatar
+  // paths (e.g. /img/novel-static/<32hex>, /tos-cn-i-0000/<32hex>).
   static final _avatarKey = RegExp(r'/[a-fA-F0-9]{32}$');
+  static final _sharedAvatarPath = RegExp(
+    r'/(?:novel-static|tos-cn-i-0000|static|default|placeholder)/',
+    caseSensitive: false,
+  );
 
   static String? _avatarAsset(String url) {
     final uri = Uri.tryParse(url);
     if (uri == null || !uri.hasAuthority || uri.scheme != 'https') return null;
-    final path = uri.path.split('~').first;
-    return _avatarKey.hasMatch(path) ? path : null;
+    final path = uri.normalizePath().path.split('~').first;
+    if (!_avatarKey.hasMatch(path) || _sharedAvatarPath.hasMatch(path)) {
+      return null;
+    }
+    return path;
   }
 
   String replyTargetLabel(
@@ -203,9 +212,12 @@ class CommentReplyPage {
     var ambiguous = false;
     for (final reply in replies) {
       if (!reply.isByCommenter(comment)) continue;
-      if (sameCommentAccount(reply.userId, comment.userId)) return reply.userId;
-      if (candidate != null && candidate != reply.userId) ambiguous = true;
-      candidate = reply.userId;
+      final accountId = commentAccountId(reply.userId);
+      if (sameCommentAccount(reply.userId, comment.userId)) return accountId;
+      if (candidate != null && !sameCommentAccount(candidate, accountId)) {
+        ambiguous = true;
+      }
+      candidate = accountId;
     }
     return ambiguous ? null : candidate;
   }

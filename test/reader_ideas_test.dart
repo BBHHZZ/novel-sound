@@ -411,6 +411,51 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('本书作者在自己段评下回复时并排显示本书作者与楼主，且兼容 2_ 前缀', (tester) async {
+      await pumpSheet(
+        tester,
+        authorId: '2_123',
+        load: (_, _) async => const BookCommentPage(
+          comments: [
+            BookComment(
+              id: 'a1',
+              text: '作者段评',
+              userId: '2_123',
+              userName: '写书人',
+              replyCount: 2,
+            ),
+          ],
+        ),
+        replyLoader: (_) async => const CommentReplyPage(
+          replies: [
+            CommentReply(
+              id: 'r1',
+              userId: '123',
+              userName: '写书人',
+              text: '第一条补充',
+            ),
+            CommentReply(
+              id: 'r2',
+              userId: '2_123',
+              userName: '写书人',
+              text: '第二条补充',
+            ),
+          ],
+        ),
+      );
+      expect(find.text('本书作者'), findsOneWidget);
+      expect(find.text('楼主'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('reader_reply_toggle_a1')));
+      await tester.pumpAndSettle();
+      expect(find.text('本书作者'), findsNWidgets(3));
+      expect(find.text('楼主'), findsNWidgets(2));
+      final firstReplyAuthor = tester.getTopLeft(find.text('本书作者').at(1));
+      final firstReplyOwner = tester.getTopLeft(find.text('楼主').first);
+      expect(firstReplyAuthor.dy, closeTo(firstReplyOwner.dy, 1));
+      expect(firstReplyAuthor.dx, lessThan(firstReplyOwner.dx));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('作者标记只跟随本书作者账号', (tester) async {
       await pumpSheet(
         tester,

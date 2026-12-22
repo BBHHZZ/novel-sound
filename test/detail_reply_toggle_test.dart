@@ -94,6 +94,49 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('本书作者在自己书评下回复时并排显示本书作者与楼主，且兼容 2_ 前缀', (tester) async {
+    await pump(
+      tester,
+      DetailCommentTile(
+        bookAuthorId: '2_900',
+        comment: const BookComment(
+          id: 'c1',
+          text: '作者置顶说明',
+          userId: '2_900',
+          userName: '写书人',
+          replyCount: 2,
+        ),
+        replyLoader: (_) async => const CommentReplyPage(
+          replies: [
+            CommentReply(
+              id: 'r1',
+              userName: '写书人',
+              userId: '900',
+              text: '补充第一条',
+            ),
+            CommentReply(
+              id: 'r2',
+              userName: '写书人',
+              userId: '2_900',
+              text: '补充第二条',
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('本书作者'), findsOneWidget);
+    expect(find.text('楼主'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('detail_reply_toggle_c1')));
+    await tester.pumpAndSettle();
+    expect(find.text('本书作者'), findsNWidgets(3));
+    expect(find.text('楼主'), findsNWidgets(2));
+    final firstReplyAuthor = tester.getTopLeft(find.text('本书作者').at(1));
+    final firstReplyOwner = tester.getTopLeft(find.text('楼主').first);
+    expect(firstReplyAuthor.dy, closeTo(firstReplyOwner.dy, 1));
+    expect(firstReplyAuthor.dx, lessThan(firstReplyOwner.dx));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('折叠书评只在显式展开时显示正文及配图', (tester) async {
     final comment = BookCommentPage.fromPayload(const {
       'data': {

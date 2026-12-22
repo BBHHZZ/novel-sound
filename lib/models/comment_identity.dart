@@ -1,5 +1,5 @@
 /// Book details may prefix a novel author's account with its namespace.
-String _accountId(Object? value) {
+String commentAccountId(Object? value) {
   if (value is! String && value is! int) return '';
   final raw = value.toString().trim();
   final id = raw.startsWith('2_') ? raw.substring(2) : raw;
@@ -7,11 +7,11 @@ String _accountId(Object? value) {
 }
 
 String commentUserId(Map base, Map user) {
-  final id = _accountId(base['user_id']);
-  return id.isEmpty ? _accountId(user['user_id']) : id;
+  final id = commentAccountId(base['user_id']);
+  return id.isEmpty ? commentAccountId(user['user_id']) : id;
 }
 
 bool sameCommentAccount(String left, String right) {
-  final id = _accountId(left);
-  return id.isNotEmpty && id == _accountId(right);
+  final id = commentAccountId(left);
+  return id.isNotEmpty && id == commentAccountId(right);
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fqapp/models/book_comment.dart';
+import 'package:fqapp/models/comment_identity.dart';
 import 'package:fqapp/models/comment_reply.dart';
 
 /// Recorded from a live `/api/v1/comments/{id}/replies` response. The body sits
@@ -93,21 +94,54 @@ void main() {
       ]) {
         expect(other.isByCommenter(parent), isFalse);
       }
-      const common = 'https://example.test/default.png';
-      expect(
-        const CommentReply(
+      for (final shared in [
+        'https://example.test/default.png',
+        'https://p3-novel.byteimg.com/img/novel-static/$asset~tplv-1yzifmftcy-expand:200:0:0.png',
+        'https://p3-reading-sign.fqnovelpic.com/novel-static/$asset~tplv-obj.image',
+        'https://p3-novel.byteimg.com/origin/novel-static/$asset',
+        'https://p3-reading-sign.fqnovelpic.com/tos-cn-i-0000/$asset~tplv-s85hriknmn-jpeg-v1:144:0.heic',
+        'https://example.test/static/$asset',
+        'https://example.test/default/$asset',
+        'https://example.test/placeholder/$asset',
+      ]) {
+        final reply = CommentReply(
           userName: '林',
           userId: '456',
-          userAvatar: common,
-        ).isByCommenter(
-          const BookComment(
-            userName: '林',
-            userId: '#_masked',
-            userAvatar: common,
-          ),
-        ),
-        isFalse,
+          userAvatar: shared,
+        );
+        final maskedComment = BookComment(
+          userName: '林',
+          userId: '#_masked',
+          userAvatar: shared,
+        );
+        expect(reply.isByCommenter(maskedComment), isFalse, reason: shared);
+        expect(
+          CommentReplyPage(replies: [reply]).threadOwnerId(maskedComment),
+          isNull,
+          reason: shared,
+        );
+      }
+    });
+
+    test('同一账号混用 2_ 前缀时楼主判定保持一致且不误判冲突', () {
+      final prefixedOwner = CommentReply(
+        userName: owner.userName,
+        userId: '2_123',
+        userAvatar: owner.userAvatar,
       );
+      final maskedOwnerId = CommentReplyPage(
+        replies: [prefixedOwner, owner],
+      ).threadOwnerId(parent);
+      expect(maskedOwnerId, '123');
+      expect(sameCommentAccount(prefixedOwner.userId, maskedOwnerId!), isTrue);
+      expect(sameCommentAccount(owner.userId, maskedOwnerId), isTrue);
+
+      final directOwnerId = CommentReplyPage(
+        replies: [owner, prefixedOwner],
+      ).threadOwnerId(const BookComment(userId: '2_123'));
+      expect(directOwnerId, '123');
+      expect(sameCommentAccount(owner.userId, directOwnerId!), isTrue);
+      expect(sameCommentAccount(prefixedOwner.userId, directOwnerId), isTrue);
     });
 
     test('同一楼层跨页出现同名同头像的多个账号时不猜楼主', () {

@@ -7,6 +7,7 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../../models/book_comment.dart';
 import '../../models/chapter_ideas.dart';
+import '../../models/comment_identity.dart';
 import '../../models/comment_reply.dart';
 import '../../services/api_client.dart';
 import '../../services/app_log.dart';
@@ -1120,7 +1121,9 @@ class _ReplyList extends StatelessWidget {
               return _ReplyTile(
                 reply: reply,
                 bookAuthorId: bookAuthorId,
-                isThreadOwner: reply.userId == ownerId,
+                isThreadOwner:
+                    ownerId != null &&
+                    sameCommentAccount(reply.userId, ownerId),
                 replyKey: replyKey,
                 targetLabel: reply.replyTargetLabel(
                   comment.userName,
