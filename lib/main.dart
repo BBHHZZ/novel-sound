@@ -9,6 +9,7 @@ import 'widgets/desktop_app_frame.dart';
 import 'widgets/desktop_shell_scope.dart';
 import 'services/native_player.dart';
 import 'services/desktop_platform.dart';
+import 'services/desktop_listening_volume.dart';
 import 'services/platform_capabilities.dart';
 import 'services/platform_channel.dart';
 
@@ -355,6 +356,7 @@ Future<void> _loadLocalData() async {
     optional(DecoderPreferenceCache.load),
     // 播放器独立音量同理：起播与解除静音直接读内存里的档位。
     optional(PlayerPanelPreferences.loadVolumeLevel),
+    if (isMediaDesktop) optional(DesktopListeningVolume.load),
     // 书源/插件是启动后同步分发路径的输入（自动打开上次阅读、书架条目
     // 分类），必须等 init 完成再挂载 RootShell，避免首帧按空列表误判。
     optional(PluginManager.instance.init),

@@ -11,6 +11,7 @@ import 'package:fqapp/services/episode_source_cache.dart';
 import 'package:fqapp/services/inline_video_playback.dart';
 import 'package:fqapp/services/native_player.dart';
 import 'package:fqapp/services/quality_memory.dart';
+import 'package:fqapp/services/player_panel_preferences.dart';
 
 import 'support/controlled_player.dart';
 import 'support/fakes.dart';
@@ -34,6 +35,53 @@ void main() {
     QualityMemory.clearForTesting();
   });
   tearDown(QualityMemory.clearForTesting);
+
+  test(
+    'desktop inline volume and mute are applied before the next episode plays',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        PlayerPanelPreferences.setDefaultMute(false);
+        PlayerPanelPreferences.resetVolumeForTesting();
+      });
+      final players = <ControlledNativePlayer>[];
+      final session = InlineVideoPlayback(
+        directoryLoader: (id, tab) async => [
+          [
+            for (var i = 1; i <= 3; i++)
+              Chapter(itemId: '$id-$i', title: '第 $i 集', volumeName: ''),
+          ],
+        ],
+        sources: EpisodeSourceCache(
+          loader: (id, {required bool prefetch}) async =>
+              EpisodeSource('https://example.invalid/$id.mp4'),
+        ),
+        playerFactory: () {
+          final player = ControlledNativePlayer();
+          players.add(player);
+          return player;
+        },
+        historyStore: MemoryReaderStore(),
+      );
+      addTearDown(session.dispose);
+      await session.activate(_series('a'));
+      await session.setVolume(.42);
+      await session.activate(_series('a'), startEpisodeIndex: 1);
+      expect(players.last.calls, containsAllInOrder(['volume:0.42', 'play']));
+      await session.setVolume(0);
+      await session.activate(_series('a'), startEpisodeIndex: 2);
+      expect(players.last.calls, containsAllInOrder(['volume:0.0', 'play']));
+      await session.toggleMute();
+      expect(players.last.calls.last, 'volume:0.42');
+      await session.setVolume(.03);
+      await session.activate(_series('a'), startEpisodeIndex: 0);
+      expect(players.last.calls, containsAllInOrder(['volume:0.03', 'play']));
+      await session.toggleMute();
+      await session.toggleMute();
+      expect(players.last.calls.last, 'volume:0.03');
+    },
+  );
 
   test(
     'Windows mpv decoder failure swaps once before the first frame',
@@ -376,6 +424,7 @@ void main() {
     players.single.emitCompleted();
     players.single.emitCompleted();
     await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(session.autoAdvancing, isTrue);
     expect(players, hasLength(1), reason: '旧解码器还在释放中，新解码器不能开始创建');
     expect(players.single.calls, contains('dispose'));
     expect(
@@ -397,16 +446,26 @@ void main() {
     expect(players[1].calls, contains('play'));
     expect(session.activeEpisodeIndex, 1);
     expect(session.activeVid.value, 'a-2');
+    expect(session.autoAdvancing, isFalse);
 
     // A direct desktop pause clears NativePlayer's play intent while the
     // session's broader playback intent remains true.
-    await players[1].pause();
+    expect(session.playing.value, isTrue);
+    // The intent arrives before the decoder reports that it has stopped.
+    players[1].playbackRequested = false;
+    players[1].playWhenReadyEvents.add(false);
+    expect(players[1].playing, isTrue);
+    expect(session.playing.value, isFalse);
+    players[1].isPlaying = false;
+    players[1].playingEvents.add(false);
+    expect(session.playing.value, isFalse);
     players[1].emitCompleted();
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(players, hasLength(2));
     expect(session.activeEpisodeIndex, 1);
 
     await players[1].play();
+    expect(session.playing.value, isTrue);
     players[1].emitCompleted();
     for (var i = 0; i < 20 && players.length < 3; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -423,6 +482,7 @@ void main() {
     players[2].emitCompleted();
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(players, hasLength(3), reason: 'the last episode must stay stopped');
+    expect(session.autoAdvancing, isFalse);
     expect(session.activeEpisodeIndex, 2);
     expect(session.playing.value, isFalse);
     expect(session.wantsPlay, isTrue, reason: 'EOF must remain replayable');

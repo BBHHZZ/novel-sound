@@ -1,5 +1,7 @@
 import 'dart:async';
 import '../services/desktop_platform.dart';
+import '../services/desktop_listening_volume.dart';
+import '../widgets/audio/desktop_listening_volume_button.dart';
 import '../services/linux_platform.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -105,6 +107,9 @@ class _ListenModePageState extends State<ListenModePage>
         }
         if (!mounted || !identical(player, _player)) {
           throw StateError('Stale player');
+        }
+        if (isMediaDesktop && property == 'Volume') {
+          DesktopListeningVolume.select(value);
         }
         if (property == 'Rate') setState(() => _rate = value);
         return value;
@@ -254,6 +259,10 @@ class _ListenModePageState extends State<ListenModePage>
         created = player;
         await player.create(url, keyHex);
         await player.setRate(_rate);
+        if (isMediaDesktop) {
+          await DesktopListeningVolume.apply(player);
+          if (!mounted || _popped) return;
+        }
         if (autoplay) unawaited(player.play());
         _completedSub?.cancel();
         _completedSub = player.completedStream.listen((completed) {
@@ -328,6 +337,18 @@ class _ListenModePageState extends State<ListenModePage>
     await _load(target, autoplay: true);
   }
 
+  Future<void> _applyListeningVolume() async {
+    final player = _player;
+    await DesktopListeningVolume.apply(player);
+    if (isLinuxDesktop &&
+        mounted &&
+        !_popped &&
+        player != null &&
+        identical(player, _player)) {
+      await _startForeground();
+    }
+  }
+
   Future<void> _startForeground({bool seeked = false}) {
     if (!isLinuxDesktop &&
         !AudioPreferences.instance.backgroundPlayback.value) {
@@ -338,6 +359,7 @@ class _ListenModePageState extends State<ListenModePage>
       owner: _mediaOwner,
       seeked: seeked,
       linuxPlayerId: player?.playerId,
+      linuxVolumeFallback: DesktopListeningVolume.level.value,
       minimumRate: 0.75,
       maximumRate: 2,
       title: widget.seriesTitle,
@@ -412,6 +434,13 @@ class _ListenModePageState extends State<ListenModePage>
           backgroundColor: Colors.transparent,
           foregroundColor: colors.foreground,
           elevation: 0,
+          actions: [
+            if (isMediaDesktop)
+              DesktopListeningVolumeButton(
+                color: colors.foreground,
+                apply: _applyListeningVolume,
+              ),
+          ],
           leading: IconButton(
             key: const ValueKey('listen-page-back'),
             onPressed: _exitWithResult,
