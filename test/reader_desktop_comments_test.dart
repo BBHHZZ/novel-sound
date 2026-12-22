@@ -8,6 +8,7 @@ import 'package:fqapp/models/comment_reply.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/reader_page.dart';
 import 'package:fqapp/services/chapter_text_formatter.dart';
+import 'package:fqapp/services/reader_menu_settings.dart';
 import 'package:fqapp/services/reader_preferences.dart';
 import 'package:fqapp/widgets/comment_images.dart';
 import 'package:fqapp/widgets/reader/reader_ideas_panel.dart';
@@ -42,7 +43,10 @@ void main() {
           await tester.binding.setSurfaceSize(null);
         });
         await tester.binding.setSurfaceSize(const Size(1380, 840));
-        setSingleChapterPrefs({'reader_page_mode': 'paged'});
+        setSingleChapterPrefs({
+          'reader_page_mode': 'paged',
+          ReaderMenuSettings.preferenceKey: '{"desktopDockComments":true}',
+        });
         final lookups = <int>[];
         await pumpReaderWidget(
           tester,

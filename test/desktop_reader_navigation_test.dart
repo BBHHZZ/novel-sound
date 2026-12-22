@@ -12,8 +12,10 @@ import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/reader_page.dart';
 import 'package:fqapp/services/chapter_text_formatter.dart';
 import 'package:fqapp/services/reader_bookmark_store.dart';
+import 'package:fqapp/services/reader_menu_settings.dart';
 import 'package:fqapp/widgets/desktop_shell_scope.dart';
 import 'package:fqapp/widgets/reader/reader_directory_sheet.dart';
+import 'package:fqapp/widgets/reader/reader_ideas_panel.dart';
 import 'package:fqapp/widgets/reader/reader_ideas_sheet.dart';
 import 'package:fqapp/widgets/reader/reader_joined_scroll.dart';
 import 'package:fqapp/widgets/reader/reader_paged_view.dart';
@@ -43,10 +45,12 @@ void main() {
     bool scroll = false,
     bool joined = false,
     bool short = false,
+    bool docked = true,
+    TargetPlatform platform = TargetPlatform.windows,
     Future<ChapterIdeas> Function(String)? loadIdeas,
   }) async {
     DesktopShellState.reset();
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    debugDefaultTargetPlatformOverride = platform;
     addTearDown(() async {
       debugDefaultTargetPlatformOverride = null;
       await t.binding.setSurfaceSize(null);
@@ -56,6 +60,8 @@ void main() {
     setSingleChapterPrefs({
       'reader_page_mode': scroll ? 'scroll' : 'paged',
       'reader_column_mode': 'single',
+      if (docked)
+        ReaderMenuSettings.preferenceKey: '{"desktopDockComments":true}',
       if (joined) 'reader_scroll_chapter_mode': 'joined',
       'reader_desktop_sidebar_open': true,
     });
@@ -139,15 +145,116 @@ void main() {
     await pumpReaderAndSettle(t);
   }
 
+  int chapter(WidgetTester t) =>
+      t.widget<ReaderDirectorySheet>(directory).currentIndex;
+  ReaderPagedView page(WidgetTester t) =>
+      t.widget<ReaderPagedView>(find.byType(ReaderPagedView));
+
   Future<void> pageDown(WidgetTester t) async {
     await t.sendKeyEvent(LogicalKeyboardKey.pageDown);
     await pumpReaderAndSettle(t);
   }
 
-  int chapter(WidgetTester t) =>
-      t.widget<ReaderDirectorySheet>(directory).currentIndex;
-  ReaderPagedView page(WidgetTester t) =>
-      t.widget<ReaderPagedView>(find.byType(ReaderPagedView));
+  for (final platform in [
+    TargetPlatform.windows,
+    TargetPlatform.macOS,
+    TargetPlatform.linux,
+  ]) {
+    testWidgets(
+      '$platform bubbles slide up at bottom center without moving text and remember the list',
+      (t) async {
+        await open(t, docked: false, platform: platform);
+        final before = t.getRect(surface);
+        final panel = key('reader-ideas-panel');
+        final window = t.getRect(find.byType(Overlay).first);
+        await t.tap(find.text('17'), kind: PointerDeviceKind.mouse);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 50));
+        final entering = t.getTopLeft(panel).dy;
+        await pumpReaderAndSettle(t);
+        final rect = t.getRect(panel);
+        expect(entering, greaterThan(rect.top));
+        expect(rect.center.dx, closeTo(window.center.dx, 1));
+        expect(rect.bottom, closeTo(window.bottom, 1));
+        expect(rect.width, closeTo(640, 1));
+        expect(t.getRect(surface), before);
+        expect(pin, findsNothing);
+        expect(find.text('评论a-1-0'), findsOneWidget);
+        double position() => t
+            .state<ScrollableState>(
+              find
+                  .descendant(of: comments, matching: find.byType(Scrollable))
+                  .first,
+            )
+            .position
+            .pixels;
+        await t.drag(
+          find.descendant(of: comments, matching: find.byType(ListView)),
+          const Offset(0, -408),
+        );
+        await pumpReaderAndSettle(t);
+        final saved = position();
+        expect(saved, greaterThan(300));
+        await t.tapAt(const Offset(300, 80));
+        await pumpReaderAndSettle(t);
+        expect(comments, findsNothing);
+        expect(directory, findsOneWidget);
+        expect(t.getRect(surface), before);
+        await tap(t, find.text('17'));
+        expect(position(), closeTo(saved, 1));
+        expect(calls, ['a-1']);
+        await tap(t, key('reader-ideas-close'));
+        await tap(t, find.text('32'));
+        expect(position(), 0);
+        expect(find.text('评论a-2-0'), findsOneWidget);
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await pumpReaderAndSettle(t);
+        expect(comments, findsNothing);
+        expect(t.getRect(surface), before);
+        await pageDown(t);
+        expect(page(t).pageIndex, greaterThan(0));
+      },
+    );
+  }
+
+  testWidgets(
+    'settings can opt into the rail and switch back even with a pinned discussion',
+    (t) async {
+      await open(t, docked: false);
+      await tap(t, key('desktop-directory-pin'));
+      Future<void> choose(String label) async {
+        if (key('desktop-reader-settings').evaluate().isEmpty) {
+          await tap(t, surface);
+        }
+        await tap(t, key('desktop-reader-settings'));
+        await tap(t, find.text('正文处理').first);
+        final option = find.text(label);
+        await t.ensureVisible(option);
+        await pumpReaderAndSettle(t);
+        await tap(t, option);
+        await tap(t, find.byTooltip('关闭阅读设置'));
+      }
+
+      await choose('右侧栏');
+      expect(
+        (await ReaderMenuSettings.load()).flag('desktopDockComments'),
+        isTrue,
+      );
+      await tap(t, find.text('17'));
+      expect(pin, findsOneWidget);
+      expect(find.byType(ReaderIdeasPanel), findsNothing);
+      await tap(t, pin);
+      await choose('底部弹出');
+      expect(comments, findsNothing);
+      final settings = await ReaderMenuSettings.load();
+      expect(settings.flag('desktopDockComments'), isFalse);
+      expect(settings.flag('desktopCommentsPinned'), isTrue);
+      await tap(t, find.text('17'));
+      expect(find.byType(ReaderIdeasPanel), findsOneWidget);
+      expect(pin, findsNothing);
+      await tap(t, key('reader-ideas-close'));
+    },
+  );
 
   testWidgets(
     'directory jump keeps source offsets, ignores page turns and prunes forward history',

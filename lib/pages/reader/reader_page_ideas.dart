@@ -416,7 +416,7 @@ extension _ReaderPageIdeas on _ReaderPageState {
     );
     return ReaderIdeasSheet(
       key: dock == null ? null : ValueKey(discussion),
-      memory: dock == null ? null : _discussionMemory(discussion),
+      memory: isMediaDesktop ? _discussionMemory(discussion) : null,
       onDockClose: dock == null ? null : _closeDesktopComments,
       dockPin: dock == null ? null : _desktopPin(directory: false),
       quote: dock?.quote,
@@ -486,7 +486,9 @@ extension _ReaderPageIdeas on _ReaderPageState {
     final ideaSnapshot = sourceIdeas ?? _ideas;
     if (!_paragraphCommentsEnabled || ideaSnapshot.isEmpty) return;
     final chapter = sourceChapter ?? _chapters[_index];
-    if (isMediaDesktop && _canDockDesktopComments) {
+    if (isMediaDesktop &&
+        _canDockDesktopComments &&
+        _menuSettings.flag('desktopDockComments')) {
       _dockComments(chapter, ideaSnapshot, focusParaIndex);
       return;
     }
@@ -505,6 +507,10 @@ extension _ReaderPageIdeas on _ReaderPageState {
         isScrollControlled: true,
         useSafeArea: true,
         showDragHandle: false,
+        // Match the original bottom sheet even with a wide desktop window.
+        constraints: isMediaDesktop
+            ? const BoxConstraints(maxWidth: 640)
+            : null,
         // 官方 bottombar/t.java 把面板根 View 设为 readerConfig.getBackgroundColor()：
         // 段评面板与阅读页同色，羊皮纸/护眼绿/雾蓝/墨水屏下都成立。
         backgroundColor: _effectivePreset.sheetColor,

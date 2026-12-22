@@ -1245,6 +1245,17 @@ class _DesktopSettingsPanelState extends State<_DesktopSettingsPanel> {
       ),
     ),
     _title('段评与配图', LucideIcons.message_circle),
+    _row(
+      '评论展开方式',
+      _segments(
+        menu.flag('desktopDockComments'),
+        const {false: '底部弹出', true: '右侧栏'},
+        (docked) {
+          if (!docked) reader._closeDesktopComments();
+          _update({'desktopDockComments': docked});
+        },
+      ),
+    ),
     _toggle(
       '正文显示段评气泡',
       prefs.showParagraphBubbles,

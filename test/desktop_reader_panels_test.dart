@@ -38,6 +38,7 @@ void main() {
     setSingleChapterPrefs({
       'reader_page_mode': paged ? 'paged' : 'scroll',
       'reader_column_mode': 'single',
+      ReaderMenuSettings.preferenceKey: '{"desktopDockComments":true}',
       'reader_desktop_sidebar_open': left,
     });
     final body = List.generate(
