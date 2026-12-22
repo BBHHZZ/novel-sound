@@ -563,6 +563,7 @@ class _ReaderPageState extends State<ReaderPage>
     }
     final current = ModalRoute.isCurrentOf(context) ?? true;
     _device.updateOrientationRoute(context, (settings) {
+      if (!mounted) return;
       if (settings != null) setState(() => _menuSettings = settings);
       _syncOrientation();
     });

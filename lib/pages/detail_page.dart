@@ -194,6 +194,7 @@ class _DetailPageState extends State<DetailPage> {
   bool _autoOpened = false;
   bool _confirmingDownload = false;
   ChapterDownload? _download;
+  Timer? _downloadRefresh;
 
   /// 目录联网失败时查到的本地整本缓存；非空即给出「从缓存阅读」入口。
   CachedBook? _cachedBook;
@@ -423,6 +424,7 @@ class _DetailPageState extends State<DetailPage> {
     DramaFeaturePreferences.instance.enabled.removeListener(_onDramaChanged);
     _anchors.detach();
     _scroll.dispose();
+    _downloadRefresh?.cancel();
     final download = _download;
     if (download != null) {
       download.removeListener(_onDownloadChanged);
@@ -2798,6 +2800,8 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   void _attachDownload(ChapterDownload download) {
+    _downloadRefresh?.cancel();
+    _downloadRefresh = null;
     _download?.removeListener(_onDownloadChanged);
     _download = download;
     download.addListener(_onDownloadChanged);
@@ -2809,6 +2813,16 @@ class _DetailPageState extends State<DetailPage> {
     final download = _download;
     if (download == null) return;
     final state = download.value;
+    // Coalesce bursts but never delay a paused, completed or failed state.
+    if (state.running && !state.paused) {
+      _downloadRefresh ??= Timer(const Duration(milliseconds: 120), () {
+        _downloadRefresh = null;
+        if (mounted) setState(() {});
+      });
+      return;
+    }
+    _downloadRefresh?.cancel();
+    _downloadRefresh = null;
     if (!state.running && !state.paused) {
       download.removeListener(_onDownloadChanged);
       _download = null;

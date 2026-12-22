@@ -1084,51 +1084,52 @@ class _RangeChoiceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Opacity(
-      opacity: enabled ? 1 : 0.45,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: enabled ? onTap : null,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: selected ? accentFill.withValues(alpha: 0.1) : palette.soft,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: selected ? accentFill : palette.line,
-              width: selected ? 1.5 : (palette.eink ? 1 : 0.6),
+    Color tone(Color color) =>
+        enabled ? color : color.withValues(alpha: color.a * .45);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: enabled ? onTap : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: tone(
+            selected ? accentFill.withValues(alpha: 0.1) : palette.soft,
+          ),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: tone(selected ? accentFill : palette.line),
+            width: selected ? 1.5 : (palette.eink ? 1 : 0.6),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              selected ? LucideIcons.circle_check : LucideIcons.circle,
+              size: 18,
+              color: tone(selected ? accentFill : palette.muted),
             ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                selected ? LucideIcons.circle_check : LucideIcons.circle,
-                size: 18,
-                color: selected ? accentFill : palette.muted,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: palette.ink,
-                      ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: tone(palette.ink),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: TextStyle(fontSize: 12, color: palette.muted),
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: tone(palette.muted)),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

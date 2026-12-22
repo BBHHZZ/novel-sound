@@ -15,6 +15,17 @@ extension _ReaderPageBuild on _ReaderPageState {
         (_displayPreferences.activeBackgroundType > 0 ||
             _displayPreferences.useCustomImage) &&
         resolvedPath.isNotEmpty;
+    final alpha = _displayPreferences.backgroundImageAlpha;
+    final overlay = _displayPreferences.useCustomImage
+        ? _preferences.customImageOverlayOpacity
+        : 0.0;
+    // When paper and fallback are the same, fade just the image. A package
+    // backdrop or an overlay requires compositing the layers together.
+    final fadeImage =
+        hasImage &&
+        alpha < 1 &&
+        overlay == 0 &&
+        ThemeColors.of(context) == null;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -29,15 +40,14 @@ extension _ReaderPageBuild on _ReaderPageState {
           const ThemeBackdrop(child: SizedBox.expand()),
         if (hasImage)
           Opacity(
-            opacity: _displayPreferences.backgroundImageAlpha,
+            opacity: fadeImage ? 1 : alpha,
             child: ReaderCustomBackground(
               path: resolvedPath,
+              imageAlpha: fadeImage ? alpha : 1,
               isAsset: isBuiltInTexture,
               fallbackColor: _effectivePreset.backgroundColor,
               overlayMode: _preferences.customImageOverlayMode,
-              overlayOpacity: _displayPreferences.useCustomImage
-                  ? _preferences.customImageOverlayOpacity
-                  : 0,
+              overlayOpacity: overlay,
               lightText:
                   _displayPreferences.effectiveTextColor.computeLuminance() >
                   0.4,

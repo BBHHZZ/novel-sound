@@ -65,6 +65,7 @@ import '../widgets/shelf/shelf_group_strip.dart';
 import '../widgets/shelf/shelf_groups_sheet.dart';
 import '../widgets/shelf/shelf_kind_filter.dart';
 import '../widgets/shelf/shelf_performance_scope.dart';
+import '../widgets/wenku/src/performance_preferences.dart';
 import '../widgets/shelf/shelf_search_bar.dart';
 import '../widgets/tab_swipe_area.dart';
 import '../widgets/sliding_tab_indicator.dart';
@@ -392,6 +393,7 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
   final TextEditingController _shelfSearchController = TextEditingController();
   final FocusNode _shelfSearchFocusNode = FocusNode();
   bool _visible = false;
+  bool _routeVisible = true;
   final Map<String, int> _latestChapterCounts = {};
   final _updateChecks = UpdateCheckGate();
 
@@ -493,8 +495,11 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
     }
     // 可见性由壳层的 [shellVisibleTab] 通知，不再读 `TickerMode`：后者会让
     // 整页在每次底部切页时 `didChangeDependencies` → 重建。
+    _routeVisible = ModalRoute.isCurrentOf(context) ?? true;
     final shown = shellVisibleTab.value;
-    _applyVisibility(shown == null || shown == widget.shellIndex);
+    _applyVisibility(
+      _routeVisible && (shown == null || shown == widget.shellIndex),
+    );
     // 字号（textScaler）与方向变了要重新量标签：按钮按实时字号排版，
     // 下划线读的是这份测量缓存，不重量就会一直错位。
     _scheduleClassicMeasure();
@@ -504,7 +509,9 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
   void _onShellVisibility() {
     if (!mounted) return;
     final shown = shellVisibleTab.value;
-    _applyVisibility(shown == null || shown == widget.shellIndex);
+    _applyVisibility(
+      _routeVisible && (shown == null || shown == widget.shellIndex),
+    );
   }
 
   void _applyVisibility(bool visible) {
@@ -1172,7 +1179,9 @@ class _LibraryPageState extends State<LibraryPage>
         isWindowsDesktop && DesktopShellScope.hasFrameOf(context);
     final topInset = featurePadding(context).top;
     final archiveContent = ShelfPerformanceScope(
-      shelf3d: ShelfViewStore.instance.state.shelf3d,
+      shelf3d:
+          ShelfViewStore.instance.state.shelf3d &&
+          PerformanceScope.of(context).shelf3d,
       child: Column(
         children: [
           if (inDesktopFrame)

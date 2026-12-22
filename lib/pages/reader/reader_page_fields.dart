@@ -117,6 +117,8 @@ mixin _ReaderPageFields on State<ReaderPage> {
   ReaderEpubPosition? _epubPosition;
   String? _epubPositionChapterId;
   ReaderChapterLayout? _epubProjectionLayout;
+  final _epubRuleRanges =
+      Expando<({Record key, List<Map<String, dynamic>> ranges})>();
   String _epubWindowShape = '';
   Future<_ReaderEpubPreparedWindow>? _epubWindowFuture;
   _ReaderEpubPreparedWindow? _epubPreparedWindow;

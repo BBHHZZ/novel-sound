@@ -748,6 +748,8 @@ class _ReaderAiFeaturesSheetState extends State<_ReaderAiFeaturesSheet> {
                 onTap: _busy ? null : () => _preview(image),
                 child: Image.file(
                   File(image.path),
+                  cacheHeight: (180 * MediaQuery.devicePixelRatioOf(context))
+                      .ceil(),
                   height: 180,
                   fit: BoxFit.contain,
                   errorBuilder: (_, error, stack) => const SizedBox(

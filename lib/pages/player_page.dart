@@ -383,18 +383,16 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     onLoad: (page) {
       if (!mounted) return;
       final focus = _player?.position.inMilliseconds ?? 0;
-      setState(() {
-        final retention = _danmaku.load(page, focusMs: focus);
-        if (retention.dropped) {
-          _danmakuLoader.noteRetainedRange(
-            minOffsetMs: retention.minOffsetMs,
-            maxOffsetMs: retention.maxOffsetMs,
-            droppedBehind: retention.droppedBehind,
-            droppedAhead: retention.droppedAhead,
-            emptied: retention.emptied,
-          );
-        }
-      });
+      final retention = _danmaku.load(page, focusMs: focus);
+      if (retention.dropped) {
+        _danmakuLoader.noteRetainedRange(
+          minOffsetMs: retention.minOffsetMs,
+          maxOffsetMs: retention.maxOffsetMs,
+          droppedBehind: retention.droppedBehind,
+          droppedAhead: retention.droppedAhead,
+          emptied: retention.emptied,
+        );
+      }
     },
   );
 
@@ -452,6 +450,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _danmakuProgressTimer?.cancel();
     _danmakuFlight?.cancel();
     _danmakuLoader.dispose();
+    _danmaku.dispose();
     _seekHintTimer?.cancel();
     _sources.dispose();
     _loadTrace?.finish('disposed');
@@ -1379,6 +1378,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       ),
       danmaku: PlayerDanmakuChromeBinding(
         entries: _danmaku.entries,
+        changes: _danmaku,
         enabled: _danmakuEnabled,
         onToggle: widget.shortSeries ? _toggleDanmaku : null,
         settings: _danmakuSettings,
@@ -1454,7 +1454,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     try {
       final cached = await store.episode(episode.itemId);
       if (cached == null) return null;
-      final stat = File(cached.filePath).statSync();
+      final stat = await File(cached.filePath).stat();
       if (stat.type != FileSystemEntityType.file || stat.size != cached.bytes) {
         return null;
       }

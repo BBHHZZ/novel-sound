@@ -1443,14 +1443,17 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                         ),
                         if (c.danmakuEnabled && !_clearScreen)
                           IgnorePointer(
-                            child: PlayletDanmakuLayer(
-                              entries: c.danmaku,
-                              position: _position,
-                              playing: c.playing,
-                              enabled: true,
-                              settings: c.danmakuSettings,
-                              rate: _rate,
-                              landscape: true,
+                            child: ListenableBuilder(
+                              listenable: Listenable.merge([c.danmakuChanges]),
+                              builder: (context, _) => PlayletDanmakuLayer(
+                                entries: c.danmaku,
+                                position: _position,
+                                playing: c.playing,
+                                enabled: true,
+                                settings: c.danmakuSettings,
+                                rate: _rate,
+                                landscape: true,
+                              ),
                             ),
                           ),
                         if (_statisticsVisible && !_clearScreen && !mini)

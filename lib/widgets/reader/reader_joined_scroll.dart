@@ -753,6 +753,7 @@ class ReaderJoinedScrollState extends State<ReaderJoinedScroll> {
             slivers: [
               ReaderScrollAnchor(
                 takeCorrection: _takeCorrection,
+                hasPendingCorrection: _pendingCorrection != 0,
                 sliver: SliverPadding(
                   padding: EdgeInsets.symmetric(
                     horizontal: spec.horizontalPadding,

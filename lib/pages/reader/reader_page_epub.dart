@@ -92,7 +92,7 @@ extension _ReaderPageEpub on _ReaderPageState {
       (item) => item.chapterId == chapterId,
     );
     final html = await document.readSection(chapterId);
-    return ReaderEpubProjection.build(
+    return ReaderEpubProjection.prepare(
       html: html,
       layout: layout,
       sectionPath: section.path,
@@ -260,43 +260,62 @@ extension _ReaderPageEpub on _ReaderPageState {
     ReaderLayoutSpec? visualSpec,
   }) {
     final decorationSpec = visualSpec ?? layout.spec;
-    final ranges = <Map<String, dynamic>>[];
-    for (final block in layout.blocks.where((item) => !item.isImage)) {
-      void resolve(String text, int offset, int sourceStart) {
-        for (final decoration in resolveReaderRuleDecorations(
-          text,
-          decorationSpec.preferences,
-          title: block.isTitle,
-          sourceStart: sourceStart,
-          documentText: block.documentText,
-          assetUrlResolver: (path) => _epubMediaUrl(Uri.file(path).toString()),
-          scale: decorationSpec.textScaler.scale(1),
-        )) {
-          ranges.add({
-            ...decoration,
-            'start': layout.sourceOffsetForDisplay(
-              offset + (decoration['start'] as int),
-            ),
-            'end': layout.sourceOffsetForDisplay(
-              offset + (decoration['end'] as int),
-              bias: TextBoundaryBias.end,
-            ),
-          });
+    // The layout is immutable. Only the static rule ranges can be reused.
+    // Append current marks, selections and search hits on every refresh.
+    final key = (
+      decorationSpec.preferences,
+      decorationSpec.textScaler.scale(1),
+      ReaderHighlightRuleStore.instance.revision,
+      ReaderCharacterStore.instance.revision,
+    );
+    var cached = _epubRuleRanges[layout];
+    if (cached == null || cached.key != key) {
+      final ranges = <Map<String, dynamic>>[];
+      for (final block in layout.blocks.where((item) => !item.isImage)) {
+        void resolve(String text, int offset, int sourceStart) {
+          for (final decoration in resolveReaderRuleDecorations(
+            text,
+            decorationSpec.preferences,
+            title: block.isTitle,
+            sourceStart: sourceStart,
+            documentText: block.documentText,
+            assetUrlResolver: (path) =>
+                _epubMediaUrl(Uri.file(path).toString()),
+            scale: decorationSpec.textScaler.scale(1),
+          )) {
+            ranges.add({
+              ...decoration,
+              'start': layout.sourceOffsetForDisplay(
+                offset + (decoration['start'] as int),
+              ),
+              'end': layout.sourceOffsetForDisplay(
+                offset + (decoration['end'] as int),
+                bias: TextBoundaryBias.end,
+              ),
+            });
+          }
         }
-      }
 
-      if (block.isTitle) {
-        for (final piece in block.titlePieces) {
+        if (block.isTitle) {
+          for (final piece in block.titlePieces) {
+            resolve(
+              piece.text,
+              block.start + piece.sourceStart,
+              block.start + piece.sourceStart,
+            );
+          }
+        } else {
           resolve(
-            piece.text,
-            block.start + piece.sourceStart,
-            block.start + piece.sourceStart,
+            block.text,
+            block.start,
+            block.start - block.ruleContextStart,
           );
         }
-      } else {
-        resolve(block.text, block.start, block.start - block.ruleContextStart);
       }
+      cached = (key: key, ranges: ranges);
+      _epubRuleRanges[layout] = cached;
     }
+    final ranges = [...cached.ranges];
     void add(
       int start,
       int end,
