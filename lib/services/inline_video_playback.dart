@@ -182,6 +182,7 @@ class InlineVideoPlayback {
   bool _progressDirty = false;
   bool _wantsPlay = true;
   bool _playIssued = false;
+  bool _automaticEpisode = false;
   bool _disposed = false;
   bool _reusedFromPool = false;
 
@@ -204,6 +205,9 @@ class InlineVideoPlayback {
   /// exactly that) leaves [wantsPlay] true but has already been past the play
   /// step, so this is false for them.
   bool get awaitingPlayback => _wantsPlay && !_playIssued;
+
+  bool get autoAdvancing =>
+      _automaticEpisode && awaitingPlayback && error.value == null;
 
   /// Shared desktop transport; ownership remains with this session.
   NativePlayer? get player => _player;
@@ -242,8 +246,10 @@ class InlineVideoPlayback {
       generation == _generation &&
       (player == null || identical(player, _player));
 
+  // A direct desktop pause clears playWhenReady before the decoder stops.
+  // Its stale playing flag must not override that request.
   bool _playbackRequested(NativePlayer player) =>
-      player.playing || (player.playWhenReady && !player.completed);
+      player.playWhenReady && (player.playing || !player.completed);
 
   Future<Map<String, dynamic>> _content(
     String itemId, {
@@ -309,7 +315,9 @@ class InlineVideoPlayback {
     MediaItem series, {
     int? startEpisodeIndex,
     Duration? startPosition,
+    bool autoAdvance = false,
   }) {
+    _automaticEpisode = autoAdvance;
     _silentMediaRetriesLeft = 1;
     return _activate(
       series,
@@ -748,6 +756,7 @@ class InlineVideoPlayback {
   /// 让同一会话内打开的全屏播放页与 feed 保持一致（官方广播语义的等价物）。
   Future<void> setVolume(double value) async {
     value = value.clamp(0, 1);
+    _coldStartMuteApplied = true;
     _muted = value == 0;
     muted.value = _muted;
     // 记住这一档：解除静音和下一张卡/下一集都回到它，而不是系统满音量。
@@ -759,6 +768,7 @@ class InlineVideoPlayback {
   }
 
   Future<void> toggleMute() async {
+    _coldStartMuteApplied = true;
     _muted = !_muted;
     muted.value = _muted;
     PlayerPanelPreferences.setDefaultMute(_muted);
@@ -1026,6 +1036,13 @@ class InlineVideoPlayback {
       player.firstFrameStream.listen((_) {
         if (_current(generation, player)) _onFirstFrame(player, generation);
       }),
+      // On replay, the previous completion can still be set when play is
+      // requested. Reconcile again when the decoder actually starts.
+      player.playingStream.listen((_) {
+        if (_current(generation, player)) {
+          playing.value = _playbackRequested(player);
+        }
+      }),
       player.playWhenReadyStream.listen((requested) {
         if (_current(generation, player)) {
           if (isWindowsDesktop) {
@@ -1049,7 +1066,9 @@ class InlineVideoPlayback {
         final index = _activeIndex;
         if (series == null || index == null) return;
         if (index + 1 < _episodes.length) {
-          unawaited(activate(series, startEpisodeIndex: index + 1));
+          unawaited(
+            activate(series, startEpisodeIndex: index + 1, autoAdvance: true),
+          );
           return;
         }
         playing.value = false;
@@ -1109,10 +1128,13 @@ class InlineVideoPlayback {
     // ＝有声）。只在会话内第一次建播放器时读一次：之后 `_muted` 完全由用户
     // 操作接管——官方 `needMutePlay` 被用户解除后，会话内不再自动静音。
     if (!_coldStartMuteApplied) {
-      _coldStartMuteApplied = true;
       await DramaMutePreferences.instance.load();
-      _muted = DramaMutePreferences.instance.muteWhenColdStart.value;
-      muted.value = _muted;
+      // The speaker is already interactive while create/load is pending.
+      if (!_coldStartMuteApplied) {
+        _coldStartMuteApplied = true;
+        _muted = DramaMutePreferences.instance.muteWhenColdStart.value;
+        muted.value = _muted;
+      }
     }
     // 冷启动倍速读全局播放配置（面板倍速行的持久化目标），会话内只读一次；
     // 之后 `_rate` 完全由面板选档与快进接管。
@@ -1122,7 +1144,13 @@ class InlineVideoPlayback {
       rate.value = _rate;
     }
     try {
-      await player.setVolume(_muted ? 0.0 : PlayerPanelPreferences.volumeLevel);
+      double level() =>
+          _muted ? 0.0 : PlayerPanelPreferences.sessionVolumeLevel;
+      double sent;
+      do {
+        sent = level();
+        await player.setVolume(sent);
+      } while (player.isCreated && sent != level());
     } catch (_) {
       // Volume is best effort: a player that rejects it still plays.
     }

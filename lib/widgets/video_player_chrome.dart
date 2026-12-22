@@ -1,3 +1,4 @@
+import 'desktop_volume_control.dart';
 import '../services/desktop_platform.dart';
 import 'desktop_video_chrome.dart';
 
@@ -12,6 +13,7 @@ import 'package:lottie/lottie.dart';
 
 import '../models/audio_extra.dart';
 import '../models/media_item.dart';
+import '../services/drama_orientation.dart';
 import '../services/episode_source_cache.dart';
 import '../services/haptic_preferences.dart';
 import '../services/ios_audio_session.dart';
@@ -21,8 +23,10 @@ import '../services/playback_gesture_levels.dart';
 import '../services/player_layout_preferences.dart';
 import '../services/player_load_diagnostics.dart';
 import '../services/player_preferences.dart';
+import '../services/player_panel_preferences.dart';
 import '../services/player_style_config.dart';
 import '../services/player_system_ui.dart';
+import '../services/reader_device.dart';
 import '../services/short_series_font_scale.dart';
 import '../models/playlet_comment.dart';
 import 'home/home_design.dart';
@@ -78,6 +82,9 @@ class VideoPlayerChrome extends StatefulWidget {
   final Duration duration;
   final bool playing;
   final bool enabled;
+
+  /// Automatic episode handoff or buffering with playback still requested.
+  final bool transientPlaybackGap;
 
   /// System PiP state for the full-page Android player. The video subtree stays
   /// mounted while all Flutter controls and overlays are removed in PiP.
@@ -245,6 +252,7 @@ class VideoPlayerChrome extends StatefulWidget {
     this.playingIndex,
     required this.duration,
     required this.playing,
+    this.transientPlaybackGap = false,
     this.enabled = true,
     this.pictureInPictureMode,
     this.showPictureInPictureButton = false,
@@ -319,6 +327,7 @@ class VideoPlayerChrome extends StatefulWidget {
     int? playingIndex,
     required Duration duration,
     required bool playing,
+    bool transientPlaybackGap = false,
     bool enabled = true,
     bool interactionBlocked = false,
     required Widget child,
@@ -353,6 +362,7 @@ class VideoPlayerChrome extends StatefulWidget {
     playingIndex: playingIndex,
     duration: duration,
     playing: playing,
+    transientPlaybackGap: transientPlaybackGap,
     enabled: enabled,
     pictureInPictureMode: pip.mode,
     showPictureInPictureButton: pip.showButton,
@@ -483,6 +493,41 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   /// 双击按下的位置：官方双击的中带判定需要 y 坐标
   /// （`jq3/x$q.onDoubleTap` 的 44dp..屏高-240dp）。
   Offset? _doubleTapDownPosition;
+  bool _desktopVolumeOpen = false;
+  late final _desktopVolume = ValueNotifier<double>(
+    widget.defaultMute ? 0 : PlayerPanelPreferences.sessionVolumeLevel,
+  );
+
+  Future<void> _changeDesktopVolume(double value) async {
+    _desktopVolume.value = value;
+    try {
+      await (widget.onPlaybackVolumeChanged?.call(value) ??
+          widget.player?.setVolume(value));
+    } catch (_) {
+      // The episode may have changed during the platform call.
+    }
+  }
+
+  KeyEventResult _desktopVolumeKey(FocusNode node, KeyEvent event) {
+    if (!_ready ||
+        _locked ||
+        _routeCovered ||
+        _overlayOpen ||
+        _panelOpen ||
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<EditableText>() !=
+            null) {
+      return KeyEventResult.ignored;
+    }
+    return DesktopVolumeControl.handleArrow(event, (up) {
+      unawaited(
+        _changeDesktopVolume(
+          DesktopVolumeControl.step(_desktopVolume.value, up),
+        ),
+      );
+    });
+  }
+
   bool _visible = true;
   bool _seeking = false;
   bool _resumeAfterSeek = false;
@@ -598,6 +643,9 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   int _rateGeneration = 0;
   Future<void> _systemUiUpdates = Future<void>.value();
   bool _systemUiTouched = false;
+  final _orientationDevice = ReaderDevice();
+  List<DeviceOrientation>? _playerOrientation;
+  bool _usingDramaOrientation = false;
 
   /// 横滑调进度的起手位置与激活状态。null = 没有进行中的横滑；
   /// `_dragSeekActive` = 已证明是横向主导的拖动（见 [_updateDragSeek]）。
@@ -777,6 +825,8 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     // feed 的「横屏钮」只在入场这一次生效；用户之后自己切全屏时不能再
     // 沿用（见 `_entryLandscape`）。
     _entryLandscape = widget.openFullScreen;
+    DramaOrientation.current.addListener(_onDramaOrientationChanged);
+    if (!_entryLandscape) _onDramaOrientationChanged();
     if (widget.openFullScreen) {
       // 官方横屏钮进的是独立横屏 Activity，页面一起来就是横屏全屏，没有
       // 「先竖屏、再点一次」的中间态。这里同等：进页即置全屏态并请求
@@ -809,6 +859,16 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   @override
   void didUpdateWidget(VideoPlayerChrome oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (isMediaDesktop &&
+        (oldWidget.player != widget.player ||
+            oldWidget.defaultMute != widget.defaultMute)) {
+      _desktopVolume.value = widget.defaultMute
+          ? 0
+          : PlayerPanelPreferences.sessionVolumeLevel;
+    }
+    if (oldWidget.shortSeries != widget.shortSeries) {
+      _onDramaOrientationChanged();
+    }
     if (oldWidget.pictureInPictureMode != widget.pictureInPictureMode) {
       oldWidget.pictureInPictureMode?.removeListener(_pictureInPictureChanged);
       widget.pictureInPictureMode?.addListener(_pictureInPictureChanged);
@@ -876,8 +936,15 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     }
     if (oldWidget.enabled != widget.enabled ||
         oldWidget.playing != widget.playing ||
+        oldWidget.transientPlaybackGap != widget.transientPlaybackGap ||
         oldWidget.player != widget.player) {
-      if ((!widget.playing && !_seeking) || !widget.enabled) _visible = true;
+      final keepVisibility =
+          widget.transientPlaybackGap &&
+          (_fullScreen || (_windowLandscape && !_splitActive));
+      if (!keepVisibility &&
+          ((!widget.playing && !_seeking) || !widget.enabled)) {
+        _visible = true;
+      }
       _scheduleHide();
     }
     if (oldWidget.enabled && !widget.enabled) {
@@ -921,6 +988,7 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     _gestureHudTimer?.cancel();
     _splitHintTimer?.cancel();
     _gestureHud.dispose();
+    if (isMediaDesktop) _desktopVolume.dispose();
     // 手势调过亮度才需要还原：没调过就别去动系统亮度。
     if (_brightnessOverridden) {
       unawaited(PlaybackGestureLevels.resetBrightness());
@@ -939,12 +1007,16 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     if (_boosting && widget.player != null) {
       unawaited(widget.player!.setRate(_rate).catchError((Object _) {}));
     }
+    DramaOrientation.current.removeListener(_onDramaOrientationChanged);
     if (_systemUiTouched) {
       // 离开播放页要把「退出全屏后钉竖屏」一起放开，否则后面的页面
       // 会被一起锁在竖屏。
       unawaited(
         _systemUiUpdates.then((_) => _restoreSystemUi(releasePin: true)),
       );
+    } else if (_usingDramaOrientation) {
+      // 从未进全屏时只交还方向，不改下一页的系统栏。
+      _queueSystemUi(() => _orientationDevice.syncOrientation(null));
     }
     super.dispose();
   }
@@ -1117,7 +1189,21 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
       systemNavigationBarColor: Colors.black,
       systemNavigationBarIconBrightness: Brightness.light,
     ),
-    child: _buildChrome(context),
+    child: isMediaDesktop
+        ? Focus(
+            autofocus: true,
+            skipTraversal: true,
+            onKeyEvent: _desktopVolumeKey,
+            child: MouseRegion(
+              onHover: (_) {
+                if (_locked || _clearScreen || _desktopVolumeOpen) return;
+                if (!_visible) setState(() => _visible = true);
+                _scheduleHide();
+              },
+              child: _buildChrome(context),
+            ),
+          )
+        : _buildChrome(context),
   );
 
   Widget _buildChrome(BuildContext context) {
