@@ -7,12 +7,14 @@ library;
 
 import 'package:characters/characters.dart';
 
+import '../../models/comment_identity.dart';
+
 /// 一条读者反馈：读者对某一段的留言。
 class AiCommentQuote {
   const AiCommentQuote({
     required this.paragraphIndex,
     required this.text,
-    this.isAuthor = false,
+    this.userId = '',
   });
 
   /// 评论挂在哪一段（上游段评编号，见 `ChapterParagraph.paraIndex`）。
@@ -21,8 +23,12 @@ class AiCommentQuote {
   /// 评论正文。
   final String text;
 
-  /// 评论是不是这本书的作者写的。
-  final bool isAuthor;
+  /// 发这条评论的账号 id。
+  ///
+  /// 「是不是本书作者」不能看上游的 `is_author` 标志：那个标志只说明评论者
+  /// 在某本书里挂过作者标签，别的书的作者同样是 true。真正的判断要拿本书
+  /// 作者账号来比（见 `sameCommentAccount`），拿不到本书作者账号时就不标注。
+  final String userId;
 }
 
 /// 一条读者反馈候选：读者在评论里引用了本章的某一段原文。
@@ -265,6 +271,7 @@ List<AiReaderComment> buildAiReaderComments({
   required List<String> paragraphs,
   required List<AiCommentQuote> quotes,
   Map<int, int>? upstreamParaIndexMap,
+  String bookAuthorId = '',
   int minLength = kAiCommentHintMinLength,
   int maxLength = kAiCommentHintMaxLength,
   int maxCount = kAiReaderCommentMaxCount,
@@ -274,10 +281,19 @@ List<AiReaderComment> buildAiReaderComments({
   final starts = aiParagraphStarts(paragraphs);
   final comments = <AiReaderComment>[];
   final hitCache = <String, int>{};
+  final prepared = <({AiCommentQuote quote, String text})>[];
   for (final quote in quotes) {
     final rawText = aiSanitizeCommentText(quote.text);
     if (rawText.isEmpty) continue;
-    final text = aiClipCommentText(rawText);
+    prepared.add((quote: quote, text: aiClipCommentText(rawText)));
+  }
+  for (final item in _roundRobinByParagraph(
+    prepared,
+    maxCount,
+    (entry) => entry.quote.paragraphIndex,
+  )) {
+    final quote = item.quote;
+    final text = item.text;
     var quoted = '';
     var start = -1;
     var end = -1;
@@ -309,12 +325,49 @@ List<AiReaderComment> buildAiReaderComments({
         quoted: quoted,
         start: start,
         end: end,
-        isAuthor: quote.isAuthor,
+        isAuthor: sameCommentAccount(quote.userId, bookAuthorId),
       ),
     );
-    if (comments.length >= maxCount) break;
   }
   return List.unmodifiable(comments);
+}
+
+/// 按段落轮流取样：热门段落不会把名额吃满。
+///
+/// 段评是按段落去取的，一个热门段落可能挂着几十条留言。按顺序截断会让第一
+/// 段把名额吃光，其它段落一句也进不来，模型看到的反馈就只剩一个段落的。
+/// 轮流取样让每个有留言的段落都有机会出现。
+List<T> _roundRobinByParagraph<T>(
+  List<T> items,
+  int maxCount,
+  int Function(T item) paragraphOf,
+) {
+  if (items.length <= maxCount) return items;
+  final groups = <int, List<T>>{};
+  final order = <int>[];
+  for (final item in items) {
+    final key = paragraphOf(item);
+    if (!groups.containsKey(key)) {
+      groups[key] = [];
+      order.add(key);
+    }
+    groups[key]!.add(item);
+  }
+  final picked = <T>[];
+  var round = 0;
+  while (picked.length < maxCount) {
+    var added = false;
+    for (final key in order) {
+      final group = groups[key]!;
+      if (round >= group.length) continue;
+      picked.add(group[round]);
+      added = true;
+      if (picked.length >= maxCount) break;
+    }
+    if (!added) break;
+    round++;
+  }
+  return picked;
 }
 
 /// 片段在正文里的唯一命中位置；命中零次或多次都返回 -1。

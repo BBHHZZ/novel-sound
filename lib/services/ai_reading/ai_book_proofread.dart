@@ -270,6 +270,36 @@ class AiBookProofread extends ChangeNotifier {
     cancelTrigger: cancelTrigger,
   );
 
+  /// 每本书的作者账号：判断留言是不是本书作者发的。
+  ///
+  /// 整本校对会逐章处理，作者账号只取一次；取不到就不标注作者。
+  static final Map<String, Future<String>> _bookAuthorIds = {};
+
+  /// 作者账号最多缓存多少本书。
+  static const int _bookAuthorIdCacheLimit = 32;
+
+  static Future<String> _bookAuthorIdOf(String bookId) {
+    final pending = _bookAuthorIds[bookId];
+    if (pending != null) return pending;
+    final future = _fetchBookAuthorId(bookId);
+    _bookAuthorIds[bookId] = future;
+    while (_bookAuthorIds.length > _bookAuthorIdCacheLimit) {
+      _bookAuthorIds.remove(_bookAuthorIds.keys.first);
+    }
+    return future;
+  }
+
+  static Future<String> _fetchBookAuthorId(String bookId) async {
+    try {
+      final detail = await ApiClient.instance.bookDetail(bookId);
+      return detail.author.id.trim();
+    } catch (_) {
+      // 取不到就让本次不标注作者；把这次失败从缓存里去掉，下次还能再试。
+      _bookAuthorIds.remove(bookId);
+      return '';
+    }
+  }
+
   /// 与阅读器单章校对一致：拉本章段评并整理成交给模型的读者留言。
   ///
   /// 与阅读页共用 [AiChapterCommentsCache.shared]：同一章已经拉过的评论
@@ -301,6 +331,7 @@ class AiBookProofread extends ChangeNotifier {
         paragraphs: snapshot.paragraphs,
         quotes: quotes,
         upstreamParaIndexMap: aiSnapshotParaIndexMap(content, snapshot),
+        bookAuthorId: await _bookAuthorIdOf(bookId),
       );
     } catch (_) {
       return const <AiReaderComment>[];

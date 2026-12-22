@@ -221,6 +221,44 @@ void main() {
     });
   });
 
+  group('留言取样', () {
+    test('热门段落不会把名额吃满', () {
+      // 第一段挂着 10 条留言，第二段只有 2 条：总共只带 12 条进模型，
+      // 轮流取样后第二段的两条也要进来，否则模型只看得到一个段落的反馈。
+      final quotes = [
+        for (var i = 0; i < 10; i++)
+          AiCommentQuote(paragraphIndex: 0, text: '第一段的第$i条留言'),
+        for (var i = 0; i < 2; i++)
+          AiCommentQuote(paragraphIndex: 1, text: '第二段的第$i条留言'),
+      ];
+      final comments = buildAiReaderComments(
+        paragraphs: const ['第一段正文。', '第二段正文。'],
+        quotes: quotes,
+      );
+      expect(comments, hasLength(kAiReaderCommentMaxCount));
+      expect(
+        comments.where((comment) => comment.paragraphIndex == 1),
+        hasLength(2),
+      );
+      expect(
+        comments.where((comment) => comment.paragraphIndex == 0),
+        hasLength(kAiReaderCommentMaxCount - 2),
+      );
+    });
+
+    test('留言不足上限时全部保留', () {
+      final quotes = [
+        AiCommentQuote(paragraphIndex: 0, text: '第一条留言'),
+        AiCommentQuote(paragraphIndex: 1, text: '第二条留言'),
+      ];
+      final comments = buildAiReaderComments(
+        paragraphs: const ['第一段正文。', '第二段正文。'],
+        quotes: quotes,
+      );
+      expect(comments, hasLength(2));
+    });
+  });
+
   group('上游段号映射', () {
     test('剔除标题、保留图注后的块号映射', () {
       final content = ChapterContent(

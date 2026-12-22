@@ -317,7 +317,11 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       maxParagraphs: kAiCommentHintMaxParagraphs,
     );
     if (quotes.isEmpty) return const <AiCommentHint>[];
-    return extractAiCommentHints(paragraphs: paragraphs, comments: quotes);
+    return extractAiCommentHints(
+      paragraphs: paragraphs,
+      comments: quotes,
+      bookAuthorId: await _bookAuthorId(),
+    );
   }
 
   /// 交给模型的读者留言：全部留言都带，命中了引文的再加上引文。
@@ -349,7 +353,25 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       paragraphs: snapshot.paragraphs,
       quotes: quotes,
       upstreamParaIndexMap: aiSnapshotParaIndexMap(content, snapshot),
+      bookAuthorId: await _bookAuthorId(),
     );
+  }
+
+  /// 本书作者账号：用来判断读者留言是不是作者本人发的。
+  ///
+  /// 上游的 `is_author` 标志只说明评论者在某本书里挂过作者标签，别的书的
+  /// 作者同样是 true，不能拿来判断「本书作者」。真正的判断要拿本书作者的
+  /// 账号来比，因此这里只认调用方带来的书籍详情；拿不到就不标注，也不为此
+  /// 额外发网络请求。
+  Future<String> _bookAuthorId() async {
+    final supplied = widget.bookDetail?.author.id.trim() ?? '';
+    if (supplied.isNotEmpty) return supplied;
+    if (widget.bookDetailLoader == null) return '';
+    try {
+      return (await _loadReaderBookDetail()).author.id.trim();
+    } catch (_) {
+      return '';
+    }
   }
 
   /// 本章的读者评论正文：面板与校对请求共用同一份，不重复请求。

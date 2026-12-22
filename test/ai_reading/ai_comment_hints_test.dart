@@ -4,12 +4,9 @@ import 'package:fqapp/services/ai_reading/ai_comment_hints.dart';
 AiCommentQuote _quote(
   String text, {
   int paragraphIndex = 0,
-  bool isAuthor = false,
-}) => AiCommentQuote(
-  paragraphIndex: paragraphIndex,
-  text: text,
-  isAuthor: isAuthor,
-);
+  String userId = '',
+}) =>
+    AiCommentQuote(paragraphIndex: paragraphIndex, text: text, userId: userId);
 
 void main() {
   group('读者反馈候选', () {
@@ -84,12 +81,29 @@ void main() {
       expect(hints, hasLength(1));
     });
 
-    test('作者评论的标记透传', () {
+    test('作者标记按本书作者账号判定', () {
+      final paragraphs = ['他推开门，屋里静得可怕。'];
       final hints = extractAiCommentHints(
-        paragraphs: ['他推开门，屋里静得可怕。'],
-        comments: [_quote('屋里静得可怕', isAuthor: true)],
+        paragraphs: paragraphs,
+        comments: [_quote('屋里静得可怕', userId: '123')],
+        bookAuthorId: '2_123',
       );
       expect(hints.single.isAuthor, isTrue);
+
+      // 别的书的作者：上游会打作者标志，但不是本书作者。
+      final other = extractAiCommentHints(
+        paragraphs: paragraphs,
+        comments: [_quote('屋里静得可怕', userId: '456')],
+        bookAuthorId: '2_123',
+      );
+      expect(other.single.isAuthor, isFalse);
+
+      // 拿不到本书作者账号时就不标注。
+      final unknown = extractAiCommentHints(
+        paragraphs: paragraphs,
+        comments: [_quote('屋里静得可怕', userId: '123')],
+      );
+      expect(unknown.single.isAuthor, isFalse);
     });
 
     test('含 emoji 的引文按 UTF-16 偏移切出完整原文', () {

@@ -141,6 +141,86 @@ void main() {
     });
   });
 
+  test('跨段补齐右引号后放行', () {
+    // 原文的开口引号在第一段，模型在第二段补上闭引号：整章配对后不再有
+    // 缺口，属于修好了，不该再触发一次修复轮。
+    final snapshot = _snapshot(['他说：“走吧。', '明天见。']);
+    final result = const AiValidator().validateContent(
+      _edit('明天见。', '明天见。”'),
+      snapshot,
+    );
+    expect(result.valid, isTrue);
+  });
+
+  test('跨段对话被删掉闭引号仍会被挡下', () {
+    final snapshot = _snapshot(['他说：“走吧。”', '明天见。']);
+    final result = const AiValidator().validateContent(
+      _edit('走吧。”', '走吧。'),
+      snapshot,
+    );
+    expect(result.valid, isFalse);
+    expect(result.errors.single.code, kAiQuoteUnbalancedCode);
+  });
+
+  test('把缺口从一段搬到另一段仍会被挡下', () {
+    final snapshot = _snapshot(['他说：“走吧。', '明天见。']);
+    final validation = const AiValidator().validateContent(
+      '{"edits":['
+      '{"original":"他说：“走吧。","replacement":"他说：走吧。",'
+      '"category":"标点","reason":"测试"},'
+      '{"original":"明天见。","replacement":"明天见。“",'
+      '"category":"标点","reason":"测试"}'
+      ']}',
+      snapshot,
+    );
+    expect(validation.valid, isFalse);
+    final issue = validation.errors.firstWhere(
+      (e) => e.code == kAiQuoteUnbalancedCode,
+    );
+    expect(issue.detailKey, contains('第2段'));
+  });
+
+  test('同段里的引号错误不会连带丢掉前面那条正确修改', () {
+    final snapshot = _snapshot(['他推开们，说：“走吧。”']);
+    final validation = const AiValidator().validateContent(
+      '{"edits":['
+      '{"original":"推开们","replacement":"推开门",'
+      '"category":"错别字","reason":"测试"},'
+      '{"original":"走吧。”","replacement":"走吧。",'
+      '"category":"标点","reason":"测试"}'
+      ']}',
+      snapshot,
+    );
+    expect(validation.valid, isFalse);
+    final issue = validation.errors.firstWhere(
+      (e) => e.code == kAiQuoteUnbalancedCode,
+    );
+    // 只指认破坏配对的那一条，错字修正不该被算成肇事者。
+    expect(issue.editIndices, [1]);
+
+    final (edits, result) = aiRevalidateWithoutGuardedEdits(
+      const [
+        AiRawEdit(
+          original: '推开们',
+          replacement: '推开门',
+          category: '错别字',
+          reason: '测试',
+        ),
+        AiRawEdit(
+          original: '走吧。”',
+          replacement: '走吧。',
+          category: '标点',
+          reason: '测试',
+        ),
+      ],
+      validation,
+      snapshot,
+    );
+    expect(result.valid, isTrue);
+    expect(edits, hasLength(1));
+    expect(edits.single.replacement, '推开门');
+  });
+
   group('修复轮文案', () {
     test('配对被破坏要说明怎么改', () {
       final message = aiBuildRepairMessage([

@@ -411,7 +411,7 @@ class AiValidator {
       );
     }
     for (final broken in _brokenQuotePairs(
-      snapshot.paragraphs,
+      snapshot,
       composed.paragraphs,
       locations,
     )) {
@@ -1136,81 +1136,180 @@ class AiValidator {
   ///
   /// 配对按整章判断：跨段延续的对白是合法的，逐段判断会误报。比较基准是
   /// 修改前的正文，因此原文本身就不配对时不算模型的错。
+  ///
+  /// 比较的是「整章扫描后仍未配上的符号集合」，不是缺口总数：跨段补齐一个
+  /// 闭引号会把总数从 1 降到 0，是修好了；把缺口从一段搬到另一段则总数
+  /// 不变，但原来那段没修好、新的一段又多了一个，仍然算变差。
   List<_BrokenPairs> _brokenQuotePairs(
-    List<String> original,
+    AiChapterSnapshot snapshot,
     List<String> composed,
     List<_Located> locations,
   ) {
-    final before = _pairBalancesByParagraph(original);
-    final after = _pairBalancesByParagraph(composed);
-    var worse = _pairsWorse(before.total, after.total);
-    // 按分量与按符号对逐个比较：一修一坏但缺口总数不变的“净平”也要算变差。
-    // 另外缺口可能在段落间搬移（整章总数不变、某段单独数变差），也要拦下。
-    if (!worse) {
-      for (
-        var index = 0;
-        index < before.paragraphs.length && index < after.paragraphs.length;
-        index++
-      ) {
-        if (_totalGaps(after.paragraphs[index]) >
-            _totalGaps(before.paragraphs[index])) {
-          worse = true;
-          break;
-        }
-      }
-    }
-    if (!worse) return const [];
-    // 找出配对变差的那几段，模型才知道要改哪里。
-    final broken = <int>[];
-    for (
-      var index = 0;
-      index < before.paragraphs.length && index < after.paragraphs.length;
-      index++
-    ) {
-      if (_pairsWorse(before.paragraphs[index], after.paragraphs[index])) {
-        broken.add(index);
-      }
-    }
-    final indices = <int>{};
-    if (broken.isNotEmpty) {
-      for (final index in broken) {
-        indices.addAll(
-          _singleImplicated(
-            locations,
-            paragraphIndex: index,
-            allowFallback: false,
-          ),
-        );
-      }
-    }
-    if (indices.isEmpty) {
-      // 整章变差但逐段都看不出变差（例如跨段对白删了闭引号）：优先选改动
-      // 了引号/括号配对字符的编辑，找不到再回退到单条相关编辑。
-      indices.addAll([
+    final before = _unmatchedPairSymbols(snapshot.paragraphs);
+    final after = _unmatchedPairSymbols(composed);
+    if (!_pairRegression(before, after)) return const [];
+    // 新出现的缺口落在哪几段，责任就在哪几段里找。
+    final introduced = _introducedPairSymbols(before, after);
+    final affected = {for (final pair in introduced) pair.paragraphIndex};
+    var candidates = <_Located>[
+      for (final location in locations)
+        if (affected.contains(location.paragraphIndex)) location,
+    ];
+    // 同一段里可能还有别的正确修改，不能因为它排在前面就把责任算到它头上：
+    // 先只看真正改动了配对符号的编辑。
+    final pairChanging = <_Located>[
+      for (final location in candidates)
+        if (_changesPairCharacters(
+          location.edit.original,
+          location.edit.replacement,
+        ))
+          location,
+    ];
+    if (pairChanging.isNotEmpty) candidates = pairChanging;
+    if (candidates.isEmpty) {
+      // 受影响的段落里没有编辑（例如跨段对白在别段补了闭引号）：退回到全章
+      // 里改动了配对符号的编辑。
+      candidates = <_Located>[
         for (final location in locations)
           if (_changesPairCharacters(
             location.edit.original,
             location.edit.replacement,
           ))
-            location.editIndex,
-      ]);
-      if (indices.isEmpty) {
-        indices.addAll(
-          _singleImplicated(
-            locations,
-            paragraphIndex: broken.isEmpty ? null : broken.first,
+            location,
+      ];
+    }
+    var indices = <int>{};
+    if (candidates.isNotEmpty) {
+      // 候选不唯一时逐条试删复核：去掉某条修改后缺口不再变差，它才是肇事的
+      // 修改；都还在变差说明是几条一起造成的，一起记上。
+      final confirmed = <int>[];
+      for (final candidate in candidates.take(kAiQuoteAttributionMaxTrials)) {
+        final trial = <_Located>[
+          for (final location in locations)
+            if (location.editIndex != candidate.editIndex) location,
+        ];
+        final trialComposed = _composeEdits(snapshot, trial);
+        if (!_pairRegression(
+          before,
+          _unmatchedPairSymbols(trialComposed.paragraphs),
+        )) {
+          confirmed.add(candidate.editIndex);
+        }
+      }
+      indices.addAll(
+        confirmed.isNotEmpty
+            ? confirmed
+            : candidates.map((candidate) => candidate.editIndex),
+      );
+    }
+    if (indices.isEmpty) {
+      indices.addAll(
+        _singleImplicated(
+          locations,
+          paragraphIndex: affected.isEmpty ? null : affected.first,
+        ),
+      );
+    }
+    final implicated = {
+      for (final location in locations)
+        if (affected.contains(location.paragraphIndex)) location.paragraphIndex,
+    };
+    return [
+      _BrokenPairs(
+        text: implicated.isEmpty
+            ? '全章的引号或括号没有配对'
+            : '第${(implicated.toList()..sort()).map((index) => index + 1).join('、')}段的引号或括号没有配对',
+        editIndices: List.unmodifiable(indices),
+      ),
+    ];
+  }
+
+  /// 整章扫描后仍未配上的引号与括号。
+  ///
+  /// 跨段对白是合法的：上一段以开头引号收尾、下一段再以同一个符号收尾，
+  /// 整章一起扫描才算配上。因此这里按整章维护栈，缺口记在它所在的段落上。
+  static List<_UnmatchedPair> _unmatchedPairSymbols(List<String> paragraphs) {
+    final pairCount = kAiPunctuationPairs.length;
+    final stacks = List.generate(pairCount, (_) => <(int, int)>[]);
+    final unmatched = <_UnmatchedPair>[];
+    for (var paragraph = 0; paragraph < paragraphs.length; paragraph++) {
+      final text = paragraphs[paragraph];
+      for (var offset = 0; offset < text.length; offset++) {
+        final role = _pairRoles[text.codeUnitAt(offset)];
+        if (role == null) continue;
+        final pair = role > 0 ? role - 1 : -role - 1;
+        if (role > 0) {
+          stacks[pair].add((paragraph, offset));
+          continue;
+        }
+        if (stacks[pair].isNotEmpty) {
+          stacks[pair].removeLast();
+          continue;
+        }
+        unmatched.add(
+          _UnmatchedPair(
+            pairIndex: pair,
+            isOpen: false,
+            paragraphIndex: paragraph,
+            offset: offset,
           ),
         );
       }
     }
-    return [
-      _BrokenPairs(
-        text: broken.isEmpty
-            ? '全章的引号或括号没有配对'
-            : '第${broken.map((index) => index + 1).join('、')}段的引号或括号没有配对',
-        editIndices: List.unmodifiable(indices),
-      ),
-    ];
+    for (var pair = 0; pair < pairCount; pair++) {
+      for (final entry in stacks[pair]) {
+        unmatched.add(
+          _UnmatchedPair(
+            pairIndex: pair,
+            isOpen: true,
+            paragraphIndex: entry.$1,
+            offset: entry.$2,
+          ),
+        );
+      }
+    }
+    unmatched.sort((a, b) {
+      final byParagraph = a.paragraphIndex.compareTo(b.paragraphIndex);
+      if (byParagraph != 0) return byParagraph;
+      return a.offset.compareTo(b.offset);
+    });
+    return unmatched;
+  }
+
+  /// 修改后的缺口集合是否比修改前更糟。
+  ///
+  /// 判据是集合包含关系：修改后剩下的每个缺口都必须是修改前就有的那个缺口
+  /// （同一对符号、同样的左右、在同一段里）。新增缺口、左右角色对调、缺口
+  /// 搬到别的段，都算变差。
+  static bool _pairRegression(
+    List<_UnmatchedPair> before,
+    List<_UnmatchedPair> after,
+  ) {
+    final remaining = <String>[for (final pair in before) pair.signature];
+    for (final pair in after) {
+      final index = remaining.indexOf(pair.signature);
+      if (index < 0) return true;
+      remaining.removeAt(index);
+    }
+    return false;
+  }
+
+  /// 修改后新出现的缺口：修改前就有、修改后仍原样存在的那些不算。
+  static List<_UnmatchedPair> _introducedPairSymbols(
+    List<_UnmatchedPair> before,
+    List<_UnmatchedPair> after,
+  ) {
+    final remaining = <String>[for (final pair in before) pair.signature];
+    final introduced = <_UnmatchedPair>[];
+    for (final pair in after) {
+      final index = remaining.indexOf(pair.signature);
+      if (index >= 0) {
+        remaining.removeAt(index);
+        continue;
+      }
+      introduced.add(pair);
+    }
+    return introduced;
   }
 
   /// 成对符号码元到角色的映射：正数是左半边，负数是右半边，绝对值减一是
@@ -1223,72 +1322,6 @@ class AiValidator {
     }
     return roles;
   }();
-
-  /// 每一对引号/括号各自的缺口，口径与 [aiPairBalance] 一致。
-  ///
-  /// 一次扫描同时得到整章合计与逐段结果：跨段对白需要整章栈继续计数，
-  /// 逐段定位又需要每段独立的缺口。
-  static ({List<AiPairBalance> total, List<List<AiPairBalance>> paragraphs})
-  _pairBalancesByParagraph(List<String> paragraphs) {
-    final pairCount = kAiPunctuationPairs.length;
-    final totalDepth = List<int>.filled(pairCount, 0);
-    final totalCloses = List<int>.filled(pairCount, 0);
-    final perParagraph = <List<AiPairBalance>>[];
-    for (final text in paragraphs) {
-      final depth = List<int>.filled(pairCount, 0);
-      final closes = List<int>.filled(pairCount, 0);
-      for (var index = 0; index < text.length; index++) {
-        final role = _pairRoles[text.codeUnitAt(index)];
-        if (role == null) continue;
-        final pair = role > 0 ? role - 1 : -role - 1;
-        if (role > 0) {
-          depth[pair]++;
-          totalDepth[pair]++;
-        } else {
-          if (depth[pair] > 0) {
-            depth[pair]--;
-          } else {
-            closes[pair]++;
-          }
-          if (totalDepth[pair] > 0) {
-            totalDepth[pair]--;
-          } else {
-            totalCloses[pair]++;
-          }
-        }
-      }
-      perParagraph.add([
-        for (var i = 0; i < pairCount; i++) AiPairBalance(depth[i], closes[i]),
-      ]);
-    }
-    return (
-      total: [
-        for (var i = 0; i < pairCount; i++)
-          AiPairBalance(totalDepth[i], totalCloses[i]),
-      ],
-      paragraphs: perParagraph,
-    );
-  }
-
-  /// 任意一对符号的缺口比修改前多就算变差；一修一坏净变化为 0 也不算好。
-  static bool _pairsWorse(
-    List<AiPairBalance> before,
-    List<AiPairBalance> after,
-  ) {
-    for (var i = 0; i < before.length && i < after.length; i++) {
-      if (after[i].unmatchedOpens > before[i].unmatchedOpens) return true;
-      if (after[i].unmatchedCloses > before[i].unmatchedCloses) return true;
-    }
-    return false;
-  }
-
-  static int _totalGaps(List<AiPairBalance> balances) {
-    var total = 0;
-    for (final balance in balances) {
-      total += balance.unmatchedOpens + balance.unmatchedCloses;
-    }
-    return total;
-  }
 
   static bool _changesPairCharacters(String original, String replacement) {
     final counts = List<int>.filled(kAiPunctuationPairs.length * 2, 0);
@@ -1588,6 +1621,41 @@ String aiBuildRepairMessage(List<AiValidationIssue> errors) {
   }
   return (current, result);
 }
+
+/// 整章扫描后仍未配上的一个引号或括号。
+class _UnmatchedPair {
+  const _UnmatchedPair({
+    required this.pairIndex,
+    required this.isOpen,
+    required this.paragraphIndex,
+    required this.offset,
+  });
+
+  /// 属于哪一对符号（对应 `kAiPunctuationPairs` 的下标）。
+  final int pairIndex;
+
+  /// 剩下的是左半边（等不到右半边）还是右半边（找不到左半边）。
+  final bool isOpen;
+
+  /// 缺口所在的段落下标。
+  final int paragraphIndex;
+
+  /// 缺口在段落内的偏移。
+  final int offset;
+
+  /// 缺口的位置特征：同一对符号、同样的左右、在同一段里就算同一个缺口。
+  ///
+  /// 段内偏移不参与比较：模型在同一段里把引号前面的文字改掉，缺口位置会
+  /// 平移，但那不是「把缺口搬到别处」。
+  String get signature =>
+      '$pairIndex:${isOpen ? 'open' : 'close'}:$paragraphIndex';
+}
+
+/// 归因时最多试删多少条候选修改。
+///
+/// 试删复核要重新合成整章正文并重扫一遍配对，候选太多时开销会明显上升；
+/// 超过这个数量就按「无法区分」处理，把候选一起记上。
+const int kAiQuoteAttributionMaxTrials = 8;
 
 /// 修改破坏引号或括号配对的位置。
 class _BrokenPairs {

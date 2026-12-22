@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 
 import '../../models/chapter_ideas.dart';
+import '../../models/comment_identity.dart';
 import '../../models/shelf_identity.dart';
 import '../api_client.dart';
 import '../library_store.dart';
@@ -36,6 +37,7 @@ export 'ai_reader_comments.dart'
 List<AiCommentHint> extractAiCommentHints({
   required List<String> paragraphs,
   required List<AiCommentQuote> comments,
+  String bookAuthorId = '',
   int minLength = kAiCommentHintMinLength,
   int maxLength = kAiCommentHintMaxLength,
   int maxCount = kAiCommentHintMaxCount,
@@ -69,7 +71,7 @@ List<AiCommentHint> extractAiCommentHints({
           end: localEnd,
           quoted: quoted,
           comment: trimmedComment ??= comment.text.trim(),
-          isAuthor: comment.isAuthor,
+          isAuthor: sameCommentAccount(comment.userId, bookAuthorId),
         ),
       );
       if (hints.length >= maxCount) return List.unmodifiable(hints);
@@ -243,6 +245,10 @@ Future<_ChapterCommentsBatch> _fetchChapterComments({
             .timeout(left);
         final list = <AiCommentQuote>[];
         for (final comment in page.comments) {
+          // 管理员隐藏的评论（官方 `permission_executed_by`）正文可能仍随
+          // 接口返回，但普通段评页只展示占位信息。隐藏内容不能进入缓存、
+          // 面板候选与模型请求，否则等于把被平台屏蔽的正文外发出去。
+          if (comment.hiddenByPermission) continue;
           final raw = aiSanitizeCommentText(comment.text);
           if (raw.isEmpty) continue;
           final text = aiClipCommentText(raw);
@@ -250,7 +256,7 @@ Future<_ChapterCommentsBatch> _fetchChapterComments({
             AiCommentQuote(
               paragraphIndex: paragraph.paraIndex,
               text: text,
-              isAuthor: comment.isAuthor,
+              userId: comment.userId,
             ),
           );
         }
