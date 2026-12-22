@@ -44,6 +44,11 @@ extension _ReaderPageProgress on _ReaderPageState {
     return _prepareLayout(constraints, allowSliced: false)!;
   }
 
+  bool _layoutRulesMatchStores(ReaderChapterLayout layout) =>
+      layout.highlightRuleRevision ==
+          ReaderHighlightRuleStore.instance.revision &&
+      layout.characterRuleRevision == ReaderCharacterStore.instance.revision;
+
   ReaderChapterLayout? _prepareLayout(
     BoxConstraints constraints, {
     bool allowSliced = true,
@@ -51,6 +56,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     final spec = _readerLayoutSpec(constraints);
     if (_chapterLayout?.spec == spec &&
         _chapterLayout!.spec.sameVisual(spec) &&
+        _layoutRulesMatchStores(_chapterLayout!) &&
         _layoutMode == _effectivePageMode &&
         _layoutIdeasRevision == _ideasRevision &&
         _layoutUnderlineRevision == _underlineRevision &&
@@ -69,6 +75,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     final bubblesVisible = _preferences.showParagraphBubbles;
     final reusable =
         _chapterLayout?.spec == spec &&
+        _layoutRulesMatchStores(_chapterLayout!) &&
         _layoutIdeasRevision == _ideasRevision &&
         _layoutUnderlineRevision == _underlineRevision &&
         _layoutBubblesVisible == bubblesVisible &&
@@ -79,6 +86,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     if (!_paged &&
         !_needsRestore &&
         previous != null &&
+        _layoutRulesMatchStores(previous) &&
         previous.spec != spec &&
         previous.spec.hasSameLayoutExceptHeight(spec) &&
         _layoutIdeasRevision == _ideasRevision &&
@@ -288,7 +296,10 @@ extension _ReaderPageProgress on _ReaderPageState {
         )) {
       return null;
     }
-    if (prepared.layout.spec != spec) return null;
+    if (prepared.layout.spec != spec ||
+        !_layoutRulesMatchStores(prepared.layout)) {
+      return null;
+    }
     return prepared.layout.withVisualSpec(spec);
   }
 
@@ -582,10 +593,16 @@ extension _ReaderPageProgress on _ReaderPageState {
         ++_ideasRevision;
       }
       if (pendingUnderlines != null) {
+        final underlinesChanged =
+            !setEquals(_underlines, pendingUnderlines.ids) ||
+            !mapEquals(
+              _paragraphUnderlineColors,
+              pendingUnderlines.paragraphColors,
+            );
         _underlines = pendingUnderlines.ids;
         _paragraphUnderlineColors = pendingUnderlines.paragraphColors;
         _rangeUnderlines = pendingUnderlines.ranges;
-        ++_underlineRevision;
+        if (underlinesChanged) ++_underlineRevision;
       }
     });
   }

@@ -12,6 +12,7 @@ import '../../services/reader_dialogue.dart';
 import '../../services/ai_reading/ai_models.dart';
 import '../../services/text_replacement_engine.dart';
 import '../../services/reader_underline_store.dart';
+import '../../services/reader_highlight_rules.dart';
 import 'reader_bubble.dart';
 import 'reader_illustration.dart';
 import 'reader_downloaded_illustration.dart';
@@ -388,6 +389,11 @@ class ReaderContentBlock {
   /// Resolved manual underline color, including the theme fallback.
   final Color? underlineColor;
 
+  /// Whether [underlineColor] came from the theme fallback rather than an
+  /// explicit user-selected color. Explicit colors are preserved across theme
+  /// switches even when they happen to equal the old theme default.
+  final bool underlineUsesThemeColor;
+
   const ReaderContentBlock({
     required this.index,
     required this.text,
@@ -414,6 +420,7 @@ class ReaderContentBlock {
     this.bubbleVariant,
     this.underlined = false,
     this.underlineColor,
+    this.underlineUsesThemeColor = false,
     this.blkSpans = const [],
   });
 
@@ -729,6 +736,9 @@ class ReaderChapterLayoutBuilder {
     }
     flushRuleContext();
     _ruleContexts = ruleContexts;
+    _ruleResolver = ReaderRuleResolver(preferences: spec.preferences);
+    highlightRuleRevision = _ruleResolver.highlightRuleRevision;
+    characterRuleRevision = _ruleResolver.characterRuleRevision;
   }
 
   final String title;
@@ -755,9 +765,9 @@ class ReaderChapterLayoutBuilder {
   late final List<ChapterBlock> _elements;
   late final List<ChapterBlock> _display;
   late final Map<int, ({String text, int start})> _ruleContexts;
-  late final ReaderRuleResolver _ruleResolver = ReaderRuleResolver(
-    preferences: spec.preferences,
-  );
+  late final ReaderRuleResolver _ruleResolver;
+  late final int highlightRuleRevision;
+  late final int characterRuleRevision;
 
   final List<ReaderContentBlock> _blocks = <ReaderContentBlock>[];
   int _elementIndex = 0;
@@ -856,9 +866,14 @@ class ReaderChapterLayoutBuilder {
           : null;
       final underlined =
           textId != null && underlinedParagraphs.contains(textId);
-      final underlineColor = underlined
-          ? paragraphUnderlineColors[textId] ?? defaultParagraphUnderlineColor
+      final explicitUnderlineColor = underlined
+          ? paragraphUnderlineColors[textId]
           : null;
+      final underlineColor = underlined
+          ? explicitUnderlineColor ?? defaultParagraphUnderlineColor
+          : null;
+      final underlineUsesThemeColor =
+          underlined && explicitUnderlineColor == null;
       final block = element is ChapterImage
           ? ReaderChapterLayout._measureImage(
               element,
@@ -907,6 +922,7 @@ class ReaderChapterLayoutBuilder {
               bubble: bubble,
               underlined: underlined,
               underlineColor: underlineColor,
+              underlineUsesThemeColor: underlineUsesThemeColor,
               ruleResolver: _ruleResolver,
             );
       _blocks.add(block);
@@ -954,9 +970,51 @@ class ReaderChapterLayoutBuilder {
       List.unmodifiable(_sourceBlocks),
       math.max(0, _sourceOffset - 1),
       bubbleBuilder: bubbleBuilder,
+      highlightRuleRevision: highlightRuleRevision,
+      characterRuleRevision: characterRuleRevision,
+      ruleSnapshot: _ruleResolver.rules,
     );
     return true;
   }
+}
+
+List<ReaderRuleMatch> _remapReaderRuleMatches(
+  List<ReaderRuleMatch> matches,
+  Map<ReaderHighlightRule, ReaderHighlightRule>? ruleRemap,
+) {
+  if (ruleRemap == null || ruleRemap.isEmpty || matches.isEmpty) return matches;
+  return List.unmodifiable([
+    for (final match in matches)
+      ReaderRuleMatch(
+        match.start,
+        match.end,
+        ruleRemap[match.rule] ?? match.rule,
+      ),
+  ]);
+}
+
+ReaderRuleDecorations _remapReaderRuleDecorations(
+  ReaderRuleDecorations decorations,
+  Map<ReaderHighlightRule, ReaderHighlightRule>? ruleRemap,
+) {
+  if (ruleRemap == null ||
+      ruleRemap.isEmpty ||
+      decorations.decorations.isEmpty) {
+    return decorations;
+  }
+  return ReaderRuleDecorations(
+    decorations: List.unmodifiable([
+      for (final item in decorations.decorations)
+        ReaderRuleBoxDecoration(
+          rule: ruleRemap[item.rule] ?? item.rule,
+          character: item.character,
+          boxes: item.boxes,
+        ),
+    ]),
+    underlineGlyphs: decorations.underlineGlyphs,
+    underlineLines: decorations.underlineLines,
+    underlineVerticalLines: decorations.underlineVerticalLines,
+  );
 }
 
 ReaderContentBlock _restyleReaderBlock(
@@ -969,19 +1027,21 @@ ReaderContentBlock _restyleReaderBlock(
     ParagraphBubbleVariant variant,
   )?
   bubbleBuilder,
+  Map<ReaderHighlightRule, ReaderHighlightRule>? ruleRemap,
 }) {
   if (block.isImage || block.isTable) return block;
   final title = block.isTitle;
-  final oldDefaultUnderline =
-      oldSpec.preferences.themePreset.selectionUnderlineColor;
   final newDefaultUnderline =
       next.preferences.themePreset.selectionUnderlineColor;
   var underlineColor = block.underlineColor;
-  if (block.underlined &&
-      underlineColor != null &&
-      underlineColor == oldDefaultUnderline) {
+  if (block.underlined && block.underlineUsesThemeColor) {
+    underlineColor = newDefaultUnderline;
+  } else if (block.underlined && underlineColor == null) {
     underlineColor = newDefaultUnderline;
   }
+  final underlineUsesThemeColor =
+      block.underlined &&
+      (block.underlineUsesThemeColor || block.underlineColor == null);
   TextStyle baseStyle = title ? next.titleStyle : next.bodyStyle;
   if (block.isCode) {
     return ReaderContentBlock(
@@ -1002,7 +1062,8 @@ ReaderContentBlock _restyleReaderBlock(
       startMs: block.startMs,
       blkSpans: block.blkSpans,
       underlined: block.underlined,
-      underlineColor: underlineColor,
+      underlineColor: block.underlined ? underlineColor : null,
+      underlineUsesThemeColor: underlineUsesThemeColor,
     );
   }
   if (!title && block.underlined) {
@@ -1013,6 +1074,11 @@ ReaderContentBlock _restyleReaderBlock(
       decorationThickness: 1.6,
     );
   }
+  final ruleMatches = _remapReaderRuleMatches(block.ruleMatches, ruleRemap);
+  final ruleDecorations = _remapReaderRuleDecorations(
+    block.ruleDecorations,
+    ruleRemap,
+  );
   TextSpan span;
   var titlePieces = block.titlePieces;
   if (title && block.titlePieces.isNotEmpty) {
@@ -1025,6 +1091,10 @@ ReaderContentBlock _restyleReaderBlock(
         fontSize: next.titleStyle.fontSize! * scale,
         letterSpacing: (next.titleStyle.letterSpacing ?? 0) * scale,
       );
+      final pieceMatches = _remapReaderRuleMatches(
+        piece.ruleMatches,
+        ruleRemap,
+      );
       pieces.add(
         ReaderTitlePiece(
           text: piece.text,
@@ -1034,10 +1104,13 @@ ReaderContentBlock _restyleReaderBlock(
             piece.text,
             style,
             next.preferences,
-            piece.ruleMatches,
+            pieceMatches,
           ),
-          ruleDecorations: piece.ruleDecorations,
-          ruleMatches: piece.ruleMatches,
+          ruleDecorations: _remapReaderRuleDecorations(
+            piece.ruleDecorations,
+            ruleRemap,
+          ),
+          ruleMatches: pieceMatches,
           gapBefore: piece.gapBefore,
         ),
       );
@@ -1049,7 +1122,7 @@ ReaderContentBlock _restyleReaderBlock(
       block.text,
       next.titleStyle,
       next.preferences,
-      block.ruleMatches,
+      ruleMatches,
     );
   } else {
     final children = <InlineSpan>[
@@ -1063,7 +1136,7 @@ ReaderContentBlock _restyleReaderBlock(
         block.text,
         baseStyle,
         next.preferences,
-        block.ruleMatches,
+        ruleMatches,
       ),
       if (bubbleBuilder != null &&
           block.bubbleCount != null &&
@@ -1092,8 +1165,8 @@ ReaderContentBlock _restyleReaderBlock(
     documentText: block.documentText,
     ruleContextStart: block.ruleContextStart,
     titlePieces: titlePieces,
-    ruleDecorations: block.ruleDecorations,
-    ruleMatches: block.ruleMatches,
+    ruleDecorations: ruleDecorations,
+    ruleMatches: ruleMatches,
     illustrationScope: block.illustrationScope,
     paraIndex: block.paraIndex,
     textId: block.textId,
@@ -1102,6 +1175,7 @@ ReaderContentBlock _restyleReaderBlock(
     bubbleVariant: block.bubbleVariant,
     underlined: block.underlined,
     underlineColor: block.underlined ? underlineColor : null,
+    underlineUsesThemeColor: underlineUsesThemeColor,
     blkSpans: block.blkSpans,
   );
 }
@@ -1115,6 +1189,12 @@ class ReaderChapterLayout {
   final int legacyTextLength;
   final List<_SourceBlock> _sourceBlocks;
   final int sourceTextLength;
+
+  /// Rule store revisions captured when this layout was measured. Joined
+  /// scrolling compares these to refresh preloaded neighbours after rule edits.
+  final int highlightRuleRevision;
+  final int characterRuleRevision;
+  final List<ReaderHighlightRule> _ruleSnapshot;
   final Widget Function(
     int paraIndex,
     int count,
@@ -1166,6 +1246,9 @@ class ReaderChapterLayout {
     this._sourceBlocks,
     this.sourceTextLength, {
     this.bubbleBuilder,
+    this.highlightRuleRevision = 0,
+    this.characterRuleRevision = 0,
+    this._ruleSnapshot = const [],
   });
 
   factory ReaderChapterLayout({
@@ -1354,6 +1437,9 @@ class ReaderChapterLayout {
       _sourceBlocks,
       sourceTextLength,
       bubbleBuilder: bubbleBuilder,
+      highlightRuleRevision: highlightRuleRevision,
+      characterRuleRevision: characterRuleRevision,
+      ruleSnapshot: _ruleSnapshot,
     );
   }
 
@@ -1408,6 +1494,64 @@ class ReaderChapterLayout {
       _sourceBlocks,
       sourceTextLength,
       bubbleBuilder: bubbleBuilder,
+      highlightRuleRevision: highlightRuleRevision,
+      characterRuleRevision: characterRuleRevision,
+      ruleSnapshot: _ruleSnapshot,
+    );
+  }
+
+  /// Restyles paint-only rule edits when the same text ranges and glyph
+  /// metrics are affected. Returns null when matches or layout metrics changed.
+  ReaderChapterLayout? withRuleRestyle(ReaderRuleResolver resolver) {
+    final nextRules = resolver.rules;
+    if (!sameReaderRuleMatchPlan(_ruleSnapshot, nextRules)) return null;
+    final remap = <ReaderHighlightRule, ReaderHighlightRule>{
+      for (var i = 0; i < _ruleSnapshot.length; i++)
+        _ruleSnapshot[i]: nextRules[i],
+    };
+    final restyledBlocks = <ReaderContentBlock>[];
+    final blockRemap = <ReaderContentBlock, ReaderContentBlock>{};
+    for (final block in blocks) {
+      final restyled = _restyleReaderBlock(
+        block,
+        spec,
+        spec,
+        bubbleBuilder: bubbleBuilder,
+        ruleRemap: remap,
+      );
+      restyledBlocks.add(restyled);
+      blockRemap[block] = restyled;
+    }
+    final restyledPages = <ReaderTextPage>[];
+    for (final page in pages) {
+      restyledPages.add(
+        ReaderTextPage(
+          List.unmodifiable([
+            for (final fragment in page.fragments)
+              ReaderPageFragment(
+                block: blockRemap[fragment.block]!,
+                firstLine: fragment.firstLine,
+                lastLine: fragment.lastLine,
+                top: fragment.top,
+                column: fragment.column,
+              ),
+          ]),
+        ),
+      );
+    }
+    return ReaderChapterLayout._(
+      spec,
+      List.unmodifiable(restyledBlocks),
+      List.unmodifiable(restyledPages),
+      textLength,
+      contentHeight,
+      legacyTextLength,
+      _sourceBlocks,
+      sourceTextLength,
+      bubbleBuilder: bubbleBuilder,
+      highlightRuleRevision: resolver.highlightRuleRevision,
+      characterRuleRevision: resolver.characterRuleRevision,
+      ruleSnapshot: nextRules,
     );
   }
 
@@ -1710,6 +1854,7 @@ class ReaderChapterLayout {
     Widget? bubble,
     bool underlined = false,
     Color? underlineColor,
+    bool underlineUsesThemeColor = false,
     ReaderRuleResolver? ruleResolver,
   }) {
     final title = index == 0;
@@ -1841,6 +1986,7 @@ class ReaderChapterLayout {
         bubbleVariant: bubbleVariant,
         underlined: underlined,
         underlineColor: underlined ? (underlineColor ?? style.color) : null,
+        underlineUsesThemeColor: underlined && underlineUsesThemeColor,
         ruleDecorations: ruleDecorations,
         ruleMatches: ruleMatches,
       );
@@ -1866,6 +2012,7 @@ class ReaderChapterLayout {
         bubbleVariant: bubbleVariant,
         underlined: underlined,
         underlineColor: underlined ? (underlineColor ?? style.color) : null,
+        underlineUsesThemeColor: underlined && underlineUsesThemeColor,
         ruleMatches: ruleMatches,
       );
     }
@@ -1968,6 +2115,7 @@ class ReaderChapterLayout {
         bubbleVariant: bubbleVariant,
         underlined: underlined,
         underlineColor: underlined ? (underlineColor ?? style.color) : null,
+        underlineUsesThemeColor: underlined && underlineUsesThemeColor,
         ruleDecorations: ruleDecorations,
         ruleMatches: ruleMatches,
       );

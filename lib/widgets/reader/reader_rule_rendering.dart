@@ -55,7 +55,9 @@ class ReaderRuleResolver {
   ReaderRuleResolver({
     required ReaderPreferences preferences,
     List<ReaderHighlightRule>? rules,
-  }) : rules = List.unmodifiable(
+  }) : highlightRuleRevision = ReaderHighlightRuleStore.instance.revision,
+       characterRuleRevision = ReaderCharacterStore.instance.revision,
+       rules = List.unmodifiable(
          rules ??
              [
                ...ReaderHighlightRuleStore.instance.effective(
@@ -66,6 +68,8 @@ class ReaderRuleResolver {
        );
 
   final List<ReaderHighlightRule> rules;
+  final int highlightRuleRevision;
+  final int characterRuleRevision;
   final Map<(ReaderHighlightRule, String), List<RegExpMatch>> _crossMatches =
       {};
 
@@ -119,6 +123,36 @@ class ReaderRuleResolver {
     }
     return matches;
   }
+}
+
+/// Whether two rule snapshots match the same text with the same glyph metrics.
+///
+/// Paint-only edits (colours, backgrounds, underlines) keep this signature so
+/// an existing measured layout can be restyled in place. Any change to which
+/// text matches, precedence or font metrics requires laying text out again.
+bool sameReaderRuleMatchPlan(
+  List<ReaderHighlightRule> first,
+  List<ReaderHighlightRule> second,
+) {
+  if (identical(first, second)) return true;
+  if (first.length != second.length) return false;
+  for (var i = 0; i < first.length; i++) {
+    final a = first[i];
+    final b = second[i];
+    if (a.pattern != b.pattern ||
+        a.appliesTo(true) != b.appliesTo(true) ||
+        a.appliesTo(false) != b.appliesTo(false) ||
+        a.config.flag('matchAcrossParagraphs') !=
+            b.config.flag('matchAcrossParagraphs') ||
+        a.config.integer('fontWeight', 400) !=
+            b.config.integer('fontWeight', 400) ||
+        a.config.flag('isItalic') != b.config.flag('isItalic') ||
+        a.config.text('fontPath') != b.config.text('fontPath') ||
+        a.config.text('_characterMode') != b.config.text('_characterMode')) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /// Used for both pagination measurement and the visible paragraph's span.

@@ -805,6 +805,10 @@ extension _ReaderPageNavigation on _ReaderPageState {
     final deadline = DateTime.now().add(const Duration(seconds: 30));
     while (mounted) {
       if (_error != null) return;
+      // An empty replaced body renders its notice without laying out text or
+      // posting the layout-ready frame; waiting for that frame would stall
+      // navigation until the timeout.
+      if (_replacement?.bodyIsEmpty(_chapter.title) == true) return;
       if (!_loading &&
           _progressReady &&
           _chapterLayout != null &&

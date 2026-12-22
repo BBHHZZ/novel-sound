@@ -1,5 +1,9 @@
 part of '../reader_page.dart';
 
+class _JoinedLoadCancelled implements Exception {
+  const _JoinedLoadCancelled();
+}
+
 extension _ReaderJoinedContent on _ReaderPageState {
   bool get _joined =>
       !_paged &&
@@ -43,119 +47,170 @@ extension _ReaderJoinedContent on _ReaderPageState {
 
   Future<JoinedReaderChapter> _loadJoinedChapter(
     int index,
-    ReaderLayoutSpec spec,
-  ) async {
+    ReaderLayoutSpec spec, {
+    bool Function()? isCancelled,
+  }) async {
     final chapter = _chapters[index];
-    final ideasFuture = _joinedIdeas(chapter);
-    final marksFuture = _joinedMarks(chapter);
-    final loaded = await _chapterText(chapter);
-    final content = ChapterContent.fromCacheText(loaded.text);
-    if (!_nativeEpub && content.withoutLeadingTitle(chapter.title).isEmpty) {
-      throw ApiException('正文为空');
-    }
-    await _replacementStore.load();
-    final bookConfig = ReaderStyleStore.instance.book(widget.bookId);
-    final storedSnapshot = _replacementStore.snapshot;
-    final snapshot = bookConfig.flag('useReplaceRule', true)
-        ? storedSnapshot
-        : TextReplacementSnapshot(
-            enabled: false,
-            rules: storedSnapshot.rules,
-            revision: storedSnapshot.revision,
-          );
-    final view = await AiReadingController.instance.viewFor(
-      bookId: widget.bookId,
-      chapterId: chapter.itemId,
-      chapterTitle: chapter.title,
-      content: content,
-      customSnapshot: snapshot,
-      temporaryOriginal: _aiTemporaryOriginal,
-      previewSourceStart: index == _index ? _aiPreviewSourceStart : null,
-      previewSourceEnd: index == _index ? _aiPreviewSourceEnd : null,
-      replacementEngine: widget.replacementEngine,
-      replacementContext: _replacementContext,
-    );
-    final replacement = ReaderContentConfig.transformReplacement(
-      view.composition.replacement,
-      bookConfig,
-    );
-    final ideas = await ideasFuture;
-    final marks = await marksFuture;
-    if (!mounted) throw StateError('Reader disposed');
-    final bubblesVisible = _preferences.showParagraphBubbles;
-    final layout =
-        _takePreparedLayoutFor(
-          chapter: chapter,
-          spec: spec,
-          bubblesVisible: bubblesVisible,
-          contentText: loaded.text,
-          replacement: replacement,
+    while (true) {
+      void ensureActive() {
+        if (!mounted) throw StateError('Reader disposed');
+        if (isCancelled?.call() ?? false) {
+          throw const _JoinedLoadCancelled();
+        }
+      }
+
+      try {
+        ensureActive();
+        final highlightRevision = ReaderHighlightRuleStore.instance.revision;
+        final characterRevision = ReaderCharacterStore.instance.revision;
+        final store = _underlineStore;
+        final underlineRevision = store.changes.value;
+        bool snapshotChanged() =>
+            ReaderHighlightRuleStore.instance.revision != highlightRevision ||
+            ReaderCharacterStore.instance.revision != characterRevision ||
+            store.changes.value != underlineRevision;
+
+        final ideasFuture = _joinedIdeas(chapter);
+        final marksFuture = _joinedMarks(chapter);
+        final loaded = await _chapterText(chapter);
+        ensureActive();
+        if (snapshotChanged()) continue;
+        final content = ChapterContent.fromCacheText(loaded.text);
+        if (!_nativeEpub &&
+            content.withoutLeadingTitle(chapter.title).isEmpty) {
+          throw ApiException('正文为空');
+        }
+        await _replacementStore.load();
+        ensureActive();
+        final bookConfig = ReaderStyleStore.instance.book(widget.bookId);
+        final storedSnapshot = _replacementStore.snapshot;
+        final snapshot = bookConfig.flag('useReplaceRule', true)
+            ? storedSnapshot
+            : TextReplacementSnapshot(
+                enabled: false,
+                rules: storedSnapshot.rules,
+                revision: storedSnapshot.revision,
+              );
+        final view = await AiReadingController.instance.viewFor(
+          bookId: widget.bookId,
+          chapterId: chapter.itemId,
+          chapterTitle: chapter.title,
+          content: content,
+          customSnapshot: snapshot,
+          temporaryOriginal: _aiTemporaryOriginal,
+          previewSourceStart: index == _index ? _aiPreviewSourceStart : null,
+          previewSourceEnd: index == _index ? _aiPreviewSourceEnd : null,
+          replacementEngine: widget.replacementEngine,
+          replacementContext: _replacementContext,
+        );
+        ensureActive();
+        final replacement = ReaderContentConfig.transformReplacement(
+          view.composition.replacement,
+          bookConfig,
+        );
+        final ideas = await ideasFuture;
+        ensureActive();
+        final marks = await marksFuture;
+        ensureActive();
+        if (snapshotChanged()) continue;
+        final bubblesVisible = _preferences.showParagraphBubbles;
+        final layout =
+            _takePreparedLayoutFor(
+              chapter: chapter,
+              spec: spec,
+              bubblesVisible: bubblesVisible,
+              contentText: loaded.text,
+              replacement: replacement,
+              ideas: ideas,
+              underlines: marks.ids,
+              paragraphUnderlineColors: marks.paragraphColors,
+            ) ??
+            await _measureLayoutInSlices(
+              _createChapterLayoutBuilder(
+                chapter: chapter,
+                content: content,
+                replacement: replacement,
+                spec: spec,
+                ideas: ideas,
+                underlines: marks.ids,
+                underlineColors: marks.paragraphColors,
+                bubblesVisible: bubblesVisible,
+                bubbleBuilder: bubblesVisible
+                    ? (paraIndex, count, variant) => ReaderParagraphBubble(
+                        count: count,
+                        metrics: ReaderBubbleMetrics.forFontSize(
+                          spec.textScaler.scale(spec.bodyStyle.fontSize!),
+                          variant: variant,
+                        ),
+                        preset: _effectivePreset,
+                        // Read the live palette: a paint-only restyle rebuilds
+                        // bubbles through this saved builder after colors change.
+                        textColor: _displayPreferences.effectiveTextColor,
+                        onTap: () => unawaited(
+                          _showIdeas(
+                            focusParaIndex: paraIndex,
+                            sourceChapter: chapter,
+                            sourceIdeas: ideas,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+              isCancelled: () =>
+                  !mounted ||
+                  (isCancelled?.call() ?? false) ||
+                  snapshotChanged(),
+            );
+        ensureActive();
+        if (snapshotChanged()) continue;
+        if (layout.highlightRuleRevision != highlightRevision ||
+            layout.characterRuleRevision != characterRevision) {
+          continue;
+        }
+        return JoinedReaderChapter(
+          loaded.text,
+          content,
+          replacement,
+          layout,
           ideas: ideas,
           underlines: marks.ids,
-          paragraphUnderlineColors: marks.paragraphColors,
-        ) ??
-        await _measureLayoutInSlices(
-          _createChapterLayoutBuilder(
-            chapter: chapter,
-            content: content,
-            replacement: replacement,
-            spec: spec,
-            ideas: ideas,
-            underlines: marks.ids,
-            underlineColors: marks.paragraphColors,
-            bubblesVisible: bubblesVisible,
-            bubbleBuilder: bubblesVisible
-                ? (paraIndex, count, variant) => ReaderParagraphBubble(
-                    count: count,
-                    metrics: ReaderBubbleMetrics.forFontSize(
-                      spec.textScaler.scale(spec.bodyStyle.fontSize!),
-                      variant: variant,
-                    ),
-                    preset: _effectivePreset,
-                    // Read the live palette: a paint-only restyle rebuilds
-                    // bubbles through this saved builder after colors change.
-                    textColor: _displayPreferences.effectiveTextColor,
-                    onTap: () => unawaited(
-                      _showIdeas(
-                        focusParaIndex: paraIndex,
-                        sourceChapter: chapter,
-                        sourceIdeas: ideas,
-                      ),
-                    ),
-                  )
-                : null,
-          ),
+          paragraphUnderlineColors: {
+            for (final entry in marks.paragraphColors.entries)
+              entry.key: Color(entry.value),
+          },
+          rangeUnderlines: marks.ranges,
+          displayRevision: view.composition.displayRevision,
+          sceneRevision: _readerSceneRevision,
+          aiView: view,
         );
-    if (!mounted) throw StateError('Reader disposed');
-    return JoinedReaderChapter(
-      loaded.text,
-      content,
-      replacement,
-      layout,
-      ideas: ideas,
-      underlines: marks.ids,
-      paragraphUnderlineColors: {
-        for (final entry in marks.paragraphColors.entries)
-          entry.key: Color(entry.value),
-      },
-      rangeUnderlines: marks.ranges,
-      displayRevision: view.composition.displayRevision,
-      sceneRevision: _readerSceneRevision,
-      aiView: view,
-    );
+      } on _JoinedLoadCancelled {
+        if (!mounted) throw StateError('Reader disposed');
+        if (isCancelled?.call() ?? false) rethrow;
+        // Rule or underline state changed while this chapter was loading.
+        // Restart with a fresh snapshot so stale decorations never publish.
+        continue;
+      }
+    }
   }
 
   Future<ReaderChapterLayout> _measureLayoutInSlices(
-    ReaderChapterLayoutBuilder builder,
-  ) async {
-    final watch = Stopwatch();
+    ReaderChapterLayoutBuilder builder, {
+    bool Function()? isCancelled,
+  }) async {
+    final watch = Stopwatch()..start();
     while (true) {
+      if (!mounted) throw StateError('Reader disposed');
+      if (isCancelled?.call() ?? false) throw const _JoinedLoadCancelled();
       watch.reset();
       while (!builder.isDone && watch.elapsedMilliseconds < 5) {
         builder.step(maxElements: 6);
+        if (isCancelled?.call() ?? false) {
+          throw const _JoinedLoadCancelled();
+        }
       }
       if (builder.isDone) return builder.result!;
       if (!mounted) throw StateError('Reader disposed');
+      if (isCancelled?.call() ?? false) throw const _JoinedLoadCancelled();
       final frame = Completer<void>();
       WidgetsBinding.instance.scheduleFrameCallback((_) {
         if (!frame.isCompleted) frame.complete();
@@ -203,43 +258,93 @@ extension _ReaderJoinedContent on _ReaderPageState {
         ranges: <ReaderRangeUnderline>[],
       );
     }
-    final store = widget.underlineStore ?? ReaderUnderlineStore.instance;
+    final store = _underlineStore;
     final cacheKey = '${widget.bookId}\u0000${chapter.itemId}';
-    final cached = _underlineCache[cacheKey];
-    if (cached?.version == chapter.version) {
-      return (
-        ids: cached!.ids,
-        paragraphColors: cached.paragraphColors,
-        ranges: cached.ranges,
-      );
-    }
-    try {
-      final saved = await store.load(widget.bookId, chapter.itemId);
-      final ranges = await store.loadRanges(widget.bookId, chapter.itemId);
-      final ids = {for (final mark in saved.values) mark.id};
-      final paragraphColors = {
-        for (final mark in saved.values)
-          if (mark.color != null) mark.id: mark.color!,
-      };
-      if (mounted) {
-        _underlineCache[cacheKey] = (
-          version: chapter.version,
-          ids: ids,
-          paragraphColors: paragraphColors,
-          ranges: ranges,
+    ({
+      Set<int> ids,
+      Map<int, int> paragraphColors,
+      List<ReaderRangeUnderline> ranges,
+    })?
+    last;
+    for (var attempt = 0; attempt < 8; attempt++) {
+      if (!mounted) break;
+      final revision = store.changes.value;
+      final cached = _underlineCache[cacheKey];
+      if (cached?.version == chapter.version && cached?.revision == revision) {
+        return (
+          ids: cached!.ids,
+          paragraphColors: cached.paragraphColors,
+          ranges: cached.ranges,
         );
-        while (_underlineCache.length > 12) {
-          _underlineCache.remove(_underlineCache.keys.first);
-        }
       }
-      return (ids: ids, paragraphColors: paragraphColors, ranges: ranges);
-    } catch (_) {
-      return (
-        ids: <int>{},
-        paragraphColors: <int, int>{},
-        ranges: <ReaderRangeUnderline>[],
-      );
+      try {
+        final saved = await store.load(widget.bookId, chapter.itemId);
+        final ranges = await store.loadRanges(widget.bookId, chapter.itemId);
+        if (store.changes.value != revision) continue;
+        final ids = {for (final mark in saved.values) mark.id};
+        final paragraphColors = {
+          for (final mark in saved.values)
+            if (mark.color != null) mark.id: mark.color!,
+        };
+        last = (ids: ids, paragraphColors: paragraphColors, ranges: ranges);
+        if (mounted && store.changes.value == revision) {
+          _underlineCache[cacheKey] = (
+            revision: revision,
+            version: chapter.version,
+            ids: ids,
+            paragraphColors: paragraphColors,
+            ranges: ranges,
+          );
+          while (_underlineCache.length > 12) {
+            _underlineCache.remove(_underlineCache.keys.first);
+          }
+        }
+        return last;
+      } catch (_) {
+        if (store.changes.value != revision) continue;
+        return (
+          ids: <int>{},
+          paragraphColors: <int, int>{},
+          ranges: <ReaderRangeUnderline>[],
+        );
+      }
     }
+    return last ??
+        (
+          ids: <int>{},
+          paragraphColors: <int, int>{},
+          ranges: <ReaderRangeUnderline>[],
+        );
+  }
+
+  Future<JoinedReaderChapter?> _refreshJoinedChapterMarks(
+    int index,
+    ReaderLayoutSpec spec,
+    JoinedReaderChapter current,
+    bool Function() isCancelled,
+  ) async {
+    if (!mounted || isCancelled() || index < 0 || index >= _chapters.length) {
+      return null;
+    }
+    final chapter = _chapters[index];
+    final marks = await _joinedMarks(chapter);
+    if (!mounted || isCancelled()) return null;
+    final paragraphColors = {
+      for (final entry in marks.paragraphColors.entries)
+        entry.key: Color(entry.value),
+    };
+    final underlinesChanged =
+        !setEquals(marks.ids, current.underlines) ||
+        !mapEquals(paragraphColors, current.paragraphUnderlineColors);
+    final rangesChanged = !_sameRangeUnderlines(
+      marks.ranges,
+      current.rangeUnderlines,
+    );
+    if (!underlinesChanged && !rangesChanged) return null;
+    if (!underlinesChanged) {
+      return current.withMarks(rangeUnderlines: marks.ranges);
+    }
+    return _loadJoinedChapter(index, spec, isCancelled: isCancelled);
   }
 
   void _onJoinedPosition(JoinedReaderPosition position, {int? sourceOffset}) {
@@ -339,6 +444,9 @@ extension _ReaderJoinedContent on _ReaderPageState {
       chapterCount: _chapters.length,
       showParagraphBubbles: _preferences.showParagraphBubbles,
       loader: _loadJoinedChapter,
+      cancellableLoader: (index, spec, isCancelled) =>
+          _loadJoinedChapter(index, spec, isCancelled: isCancelled),
+      marksRefresher: _refreshJoinedChapterMarks,
       onChapterComments: (index, chapter) => unawaited(
         _showIdeas(
           focusParaIndex: chapter.ideas.paragraphs.last.paraIndex,
