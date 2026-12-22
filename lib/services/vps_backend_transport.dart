@@ -95,11 +95,11 @@ class VpsBackendTransport implements BackendTransport {
     final serverUrl = _currentServerUrl();
     final urlError = VpsFallbackConfig.validateUrl(serverUrl);
     if (urlError != null) {
-      throw StateError('VPS 后端地址无效：$urlError');
+      throw StateError('远程线路地址无效：$urlError');
     }
     final secret = _currentSecretForUrl(serverUrl).trim();
     if (secret.isEmpty) {
-      throw StateError('VPS 后端缺少 HMAC 密钥');
+      throw StateError('远程线路缺少 HMAC 密钥');
     }
 
     final cleanUrl = VpsHmacSigner.stripLocalParams(url);
@@ -215,7 +215,7 @@ class VpsBackendTransport implements BackendTransport {
         healthzOk: false,
         healthOk: false,
         healthzLatencyMs: healthzWatch.elapsedMilliseconds,
-        summary: '无法连接 VPS 节点（${error.runtimeType}）',
+        summary: '无法连接远程线路（${error.runtimeType}）',
         error: '$error',
       );
     }
@@ -354,7 +354,7 @@ class VpsBackendTransport implements BackendTransport {
       healthLatencyMs: healthWatch.elapsedMilliseconds,
       serverTimeSec: serverTimeSec,
       clockSkewSec: clockSkewSec,
-      summary: 'VPS 接口异常（HTTP ${healthResp.statusCode}）',
+      summary: '远程线路响应异常（HTTP ${healthResp.statusCode}）',
       error: 'HTTP ${healthResp.statusCode}',
     );
   }

@@ -11,9 +11,9 @@ import 'secure_key_storage.dart';
 
 /// User-selected routing mode between the local Rust core and remote VPS.
 enum BackendRouteMode {
-  auto('auto', '自动切换（本地为主，VPS 兜底）', '自动'),
+  auto('auto', '自动切换（本地优先，远程线路备用）', '自动'),
   localOnly('local_only', '仅本地核心', '仅本地'),
-  vpsOnly('vps_only', '仅 VPS 后端', '仅 VPS');
+  vpsOnly('vps_only', '仅使用远程线路', '仅远程');
 
   const BackendRouteMode(this.wire, this.label, this.shortLabel);
 
@@ -112,7 +112,7 @@ class VpsFallbackConfig {
   /// `network_security_config.xml`.
   static String? validateUrl(String raw) {
     final input = raw.trim();
-    if (input.isEmpty) return '请输入 VPS 后端地址';
+    if (input.isEmpty) return '请输入远程线路地址';
     if (RegExp(r'\s').hasMatch(input)) return '地址不能包含空白字符';
     final uri = Uri.tryParse(input);
     if (uri == null || !uri.hasScheme || !uri.hasAuthority) {
@@ -365,7 +365,7 @@ class VpsFallbackPreferences {
       _hasCustomSecretHint =
           decoded is Map && decoded['has_custom_secret'] == true;
     } catch (error, stack) {
-      AppLog.w('backend', 'VPS 兜底配置解析失败，已回退默认配置', error: error, stack: stack);
+      AppLog.w('backend', '远程线路配置解析失败，已回退默认配置', error: error, stack: stack);
       config.value = const VpsFallbackConfig();
       _hasCustomSecretHint = false;
     }
@@ -407,7 +407,12 @@ class VpsFallbackPreferences {
       _secretLoaded = true;
       return trimmed;
     } catch (error, stack) {
-      AppLog.w('backend', '读取 VPS HMAC 密钥失败，已降级为空', error: error, stack: stack);
+      AppLog.w(
+        'backend',
+        '读取远程线路的 HMAC 密钥失败，已降级为空',
+        error: error,
+        stack: stack,
+      );
       return customSecret.value;
     }
   }
@@ -419,7 +424,7 @@ class VpsFallbackPreferences {
       try {
         await load();
       } catch (error, stack) {
-        AppLog.w('backend', '加载 VPS 兜底配置失败', error: error, stack: stack);
+        AppLog.w('backend', '加载远程线路配置失败', error: error, stack: stack);
       }
     }
     if (!_secretLoaded) {
@@ -463,7 +468,7 @@ class VpsFallbackPreferences {
     };
     final wrote = await sp.setString(prefsKey, jsonEncode(payload));
     if (!wrote) {
-      throw StateError('VPS 后端配置保存失败，请重试');
+      throw StateError('远程线路配置保存失败，请重试');
     }
     // Best effort: the config above is already persisted, so a failed
     // instance-ID write must not fail the save; the in-memory ID is kept
