@@ -36,6 +36,51 @@ void main() {
   });
   tearDown(QualityMemory.clearForTesting);
 
+  for (final unknown in [false, true]) {
+    test(
+      'quick preview only for a known first episode (unknown=$unknown)',
+      () async {
+        final store = MemoryReaderStore();
+        final player = ControlledNativePlayer();
+        final session = InlineVideoPlayback(
+          directoryLoader: (id, tab) async => unknown
+              ? []
+              : [
+                  [Chapter(itemId: 'ep1', title: '第1集', volumeName: '')],
+                ],
+          contentLoader: (itemId, tab) async => {
+            'video_url': 'https://example.invalid/$itemId.mp4',
+          },
+          playerFactory: () => player,
+          historyStore: store,
+        );
+        await session.activate(
+          MediaItem(
+            id: 'show',
+            seriesId: 'show',
+            episodeId: unknown ? 'ep99' : 'ep1',
+            kind: 'video',
+            title: 'show',
+            cover: '',
+            author: '',
+            badge: '',
+            ep: '120',
+          ),
+        );
+        player.emitPosition(const Duration(seconds: 2));
+        await Future<void>.delayed(Duration.zero);
+        await session.dispose();
+        await Future<void>.delayed(Duration.zero);
+        expect(store.entry?['episodeId'], unknown ? 'ep99' : 'ep1');
+        expect(
+          store.entry?['quickPreview'] == true,
+          !unknown,
+          reason: store.entry.toString(),
+        );
+      },
+    );
+  }
+
   test(
     'desktop inline volume and mute are applied before the next episode plays',
     () async {

@@ -64,7 +64,9 @@ class _MineRecentActivityState extends State<MineRecentActivity> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.history.any(_previewable)) return const SizedBox.shrink();
+    if (!widget.history.any(_Filter.all.accepts)) {
+      return const SizedBox.shrink();
+    }
     final palette = HomePalette.of(context);
     final filter = _visibleFilter(_filter);
     final rows = widget.history
@@ -122,7 +124,8 @@ class _MineRecentActivityState extends State<MineRecentActivity> {
                 selected: filter,
                 onSelect: (value) => setState(() => _filter = value),
               ),
-              if (rows.isEmpty) const _NoRecords(),
+              if (rows.isEmpty)
+                _NoRecords(preview: widget.history.any(filter.accepts)),
               for (final entry in rows) _RecentRow(entry: entry),
             ],
           ),
@@ -201,13 +204,14 @@ class _AllRecentState extends State<_AllRecent> {
 }
 
 class _NoRecords extends StatelessWidget {
-  const _NoRecords();
+  const _NoRecords({this.preview = false});
+  final bool preview;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 18),
     child: Text(
-      '暂无使用记录',
+      preview ? '短暂浏览的记录可在「查看全部」中找到' : '暂无使用记录',
       textAlign: TextAlign.center,
       style: TextStyle(color: HomePalette.of(context).muted),
     ),

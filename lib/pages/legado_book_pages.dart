@@ -967,10 +967,14 @@ class LegadoBookDetailPage extends StatefulWidget {
     super.key,
     required this.source,
     required this.book,
+    this.autoOpenReader = false,
+    this.service,
   });
 
   final LegadoBookSource source;
   final LegadoBookItem book;
+  final bool autoOpenReader;
+  final LegadoBookService? service;
 
   @override
   State<LegadoBookDetailPage> createState() => _LegadoBookDetailPageState();
@@ -998,12 +1002,21 @@ class _LegadoBookDetailPageState extends State<LegadoBookDetailPage> {
       _error = null;
     });
     try {
-      final info = await LegadoBookService.instance.bookInfo(
-        widget.source,
-        _book,
-      );
-      final ch = await LegadoBookService.instance.toc(widget.source, info);
-      await LegadoReaderBridge.rememberBook(widget.source, info);
+      final service = widget.service ?? LegadoBookService.instance;
+      final info = await service.bookInfo(widget.source, _book);
+      final ch = await service.toc(widget.source, info);
+      if (!mounted) return;
+      if (widget.autoOpenReader && ch.isNotEmpty) {
+        await LegadoReaderBridge.openInMainReader(
+          context,
+          source: widget.source,
+          book: info,
+          chapters: ch,
+          resume: true,
+        );
+      } else {
+        await LegadoReaderBridge.rememberBook(widget.source, info);
+      }
       if (!mounted) return;
       setState(() {
         _book = info;

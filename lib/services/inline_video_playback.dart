@@ -1324,7 +1324,11 @@ class InlineVideoPlayback {
         'chapterCount': _episodes.length,
       'progress': unitProgress,
       // Keep brief feed previews in history without displacing a recent work.
-      if (!completed && index == 0 && positionMs < 5000) 'quickPreview': true,
+      if (!completed &&
+          index == 0 &&
+          _episodes[index].hasKnownIndex &&
+          positionMs < 5000)
+        'quickPreview': true,
       if (completed) 'completed': true,
       'position': positionMs / 1000,
       'duration': durationMs / 1000,

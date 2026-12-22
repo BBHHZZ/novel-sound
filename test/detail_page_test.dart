@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:fqapp/models/chapter_media.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/models/series_detail.dart';
 import 'package:fqapp/pages/audio_page.dart';
@@ -35,6 +36,117 @@ void main() {
     addTearDown(() {
       messenger.setMockMethodCallHandler(nativeChannel, null);
     });
+  });
+
+  testWidgets('recent audio restores both the chapter ID and position', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final observer = _RouteObserver();
+    final store = ControlledReaderStore(
+      entry: {
+        'id': 'audio:book',
+        'kind': 'audio',
+        'chapterId': 'second',
+        'episode': 0,
+        'position': 37.5,
+        'duration': 120.0,
+      },
+    );
+    await pumpReaderWidget(
+      tester,
+      MaterialApp(
+        navigatorObservers: [observer],
+        home: DetailPage(
+          item: _item('audio'),
+          readerStore: store,
+          resumePlayback: true,
+          detailLoader: (id, {String tab = '小说'}) async => {},
+          directoryLoader: (id, {String tab = '小说'}) async => [_chapters],
+          extrasLoader: (_) async => const DetailExtras(),
+        ),
+      ),
+    );
+    await tester.idle();
+    final route = observer.lastRoute! as MaterialPageRoute;
+    final page =
+        route.builder(tester.element(find.byType(MaterialApp))) as AudioPage;
+    expect(page.startIndex, 1);
+    expect(page.resumeSession, isTrue);
+    final player = ControlledNativePlayer();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AudioPage(
+          bookId: page.bookId,
+          title: page.title,
+          chapters: page.chapters,
+          historyStore: page.historyStore,
+          startIndex: page.startIndex,
+          startPosition: page.startPosition,
+          resumeSession: page.resumeSession,
+          sourceLoader: (id, {toneId}) async => AudioSource(
+            itemId: id,
+            url: 'https://example.invalid/$id.mp3',
+            toneId: toneId ?? '0',
+          ),
+          voicesLoader: () async => const [],
+          playerFactory: () => player,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(player.position, const Duration(milliseconds: 37500));
+  });
+
+  testWidgets('recent video cannot replace home during the back animation', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final nav = GlobalKey<NavigatorState>();
+    final directory = Completer<List<List<Chapter>>>();
+    final observer = _RouteObserver();
+    await pumpReaderWidget(
+      tester,
+      MaterialApp(
+        navigatorKey: nav,
+        navigatorObservers: [observer],
+        home: const Scaffold(body: Text('home')),
+      ),
+    );
+    nav.currentState!.push(
+      MaterialPageRoute(
+        builder: (_) => DetailPage(
+          item: _item('video'),
+          readerStore: ControlledReaderStore(),
+          resumePlayback: true,
+          detailLoader: (id, {String tab = '小说'}) async => {},
+          directoryLoader: (id, {String tab = '小说'}) => directory.future,
+          extrasLoader: (_) async => const DetailExtras(),
+          seriesLoader: (_) async => SeriesDetail.empty,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(find.byType(DetailPage), findsOneWidget);
+    final detailRoute = observer.lastRoute;
+    nav.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 30));
+    directory.complete([_chapters]);
+    await tester.idle();
+    expect(
+      observer.lastRoute,
+      same(detailRoute),
+      reason: 'No replacement after pop',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('home'), findsOneWidget);
   });
 
   for (final action in ['directory', 'resume', 'recent']) {

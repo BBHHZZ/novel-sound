@@ -68,6 +68,25 @@ void main() {
     });
   }
 
+  testWidgets('快速划过记录不显示在预览，但仍可打开完整列表', (tester) async {
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.runAsync(
+      () => LibraryStore.instance.addHistory({
+        'id': 'swipe',
+        'kind': 'video',
+        'title': '短暂预览',
+        'quickPreview': true,
+        'time': DateTime.now().millisecondsSinceEpoch,
+      }),
+    );
+    await tester.pumpWidget(const MaterialApp(home: MinePage()));
+    await tester.pumpAndSettle();
+    expect(find.text('短暂预览'), findsNothing);
+    await tester.tap(find.byKey(const Key('mine-recent-all')));
+    await tester.pumpAndSettle();
+    expect(find.text('短暂预览'), findsOneWidget);
+  });
+
   testWidgets('最近使用按时间预览三条，筛选、全部、隐藏短剧和删除互不串记录', (tester) async {
     await tester.binding.setSurfaceSize(const Size(395, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
