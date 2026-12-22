@@ -8,6 +8,7 @@ class _ReaderPageSlider extends StatefulWidget {
     required this.enabled,
     required this.generation,
     required this.desktop,
+    this.chapterTitle,
     required this.onChangeStart,
     required this.onChanged,
     required this.onChangeEnd,
@@ -20,6 +21,7 @@ class _ReaderPageSlider extends StatefulWidget {
   final bool enabled;
   final int generation;
   final bool desktop;
+  final String Function(int)? chapterTitle;
   final ValueChanged<double> onChangeStart;
   final ValueChanged<double> onChanged;
   final ValueChanged<double> onChangeEnd;
@@ -67,7 +69,9 @@ class _ReaderPageSliderState extends State<_ReaderPageSlider> {
           onHover: (event) => setState(() => _hover = event.localPosition.dx),
           onExit: (_) => setState(() => _hover = null),
           child: Tooltip(
-            message: '第 ${page.round() + 1} 页  /  共 ${widget.divisions + 1} 页',
+            message:
+                widget.chapterTitle?.call(page.round()) ??
+                '第 ${page.round() + 1} 页  /  共 ${widget.divisions + 1} 页',
             preferBelow: false,
             waitDuration: const Duration(milliseconds: 160),
             child: slider,
@@ -78,7 +82,9 @@ class _ReaderPageSliderState extends State<_ReaderPageSlider> {
   }
 
   Widget _slider() => Slider(
-    key: const ValueKey('reader-page-progress-slider'),
+    key: widget.chapterTitle == null
+        ? const ValueKey('reader-page-progress-slider')
+        : const ValueKey('reader-chapter-seek'),
     value: widget.value,
     min: 0,
     max: widget.max,
@@ -285,9 +291,16 @@ extension _ReaderPageConfiguration on _ReaderPageState {
     ReaderThemePreset preset, {
     bool desktop = false,
   }) {
-    final count = _readerPageCount ?? 1;
-    final current = _currentReaderPageIndex(count);
+    final chapters =
+        desktop &&
+        _menuSettings.text('progressBarBehavior', 'page') == 'chapter' &&
+        _chapters.isNotEmpty;
+    final count = chapters ? _chapters.length : _readerPageCount ?? 1;
+    final current = chapters
+        ? (_desktopSeek ?? _index).clamp(0, count - 1)
+        : _currentReaderPageIndex(count);
     final enabled = count > 1 && !_loading && _progressReady;
+    void seek(double value) => _setState(() => _desktopSeek = value.round());
     final labelStyle = TextStyle(
       color: preset.paletteOf(context).mutedTextColor,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -302,7 +315,7 @@ extension _ReaderPageConfiguration on _ReaderPageState {
           children: [
             if (showPrefix)
               Text(
-                '本章',
+                chapters ? '全书' : '本章',
                 maxLines: 1,
                 softWrap: false,
                 textScaler: labelScaler,
@@ -320,12 +333,30 @@ extension _ReaderPageConfiguration on _ReaderPageState {
                   enabled: enabled,
                   generation: _loadGeneration,
                   desktop: desktop,
-                  onChangeStart: (value) =>
-                      _startChapterPagePreview(value.round()),
-                  onChanged: (value) =>
-                      _onChapterPageSliderChanged(value.round()),
-                  onChangeEnd: (value) => _commitChapterPage(value.round()),
-                  onCancel: _cancelChapterPagePreview,
+                  chapterTitle: chapters
+                      ? (index) =>
+                            _chapters[index.clamp(0, _chapters.length - 1)]
+                                .title
+                      : null,
+                  onChangeStart: chapters
+                      ? seek
+                      : (value) => _startChapterPagePreview(value.round()),
+                  onChanged: chapters
+                      ? seek
+                      : (value) => _onChapterPageSliderChanged(value.round()),
+                  onChangeEnd: chapters
+                      ? (value) {
+                          _setState(() => _desktopSeek = null);
+                          if (value.round() != _index) {
+                            unawaited(_jumpToChapter(value.round()));
+                          }
+                        }
+                      : (value) => _commitChapterPage(value.round()),
+                  onCancel: chapters
+                      ? () {
+                          _desktopSeek = null;
+                        }
+                      : _cancelChapterPagePreview,
                 ),
               ),
             ),

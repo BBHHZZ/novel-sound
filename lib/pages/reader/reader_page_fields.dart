@@ -145,6 +145,7 @@ mixin _ReaderPageFields on State<ReaderPage> {
   bool _canDockDesktopComments = false;
   bool _desktopDirectoryDocked = false;
   bool _canDockDesktopDirectory = false;
+  int? _desktopSeek;
   final FocusNode _desktopFocusNode = FocusNode(debugLabel: 'reader-desktop');
   bool _desktopCanToggleSidebar = false;
   bool _desktopCanToggleFullscreen = false;

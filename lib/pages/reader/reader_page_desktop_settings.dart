@@ -1295,6 +1295,13 @@ class _DesktopSettingsPanelState extends State<_DesktopSettingsPanel> {
         ),
       _title('底部工具栏', LucideIcons.panel_bottom),
       _row(
+        '进度条',
+        _segments(menu.text('progressBarBehavior', 'page'), const {
+          'page': '本章页码',
+          'chapter': '全书选章',
+        }, (v) => _update({'progressBarBehavior': v})),
+      ),
+      _row(
         '按钮文字',
         _segments(menu.text('desktopLabels', 'auto'), const {
           'auto': '自动',

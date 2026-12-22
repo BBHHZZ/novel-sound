@@ -182,6 +182,7 @@ extension _ReaderDesktop on _ReaderPageState {
             !(_desktopDockFixed ||
                 hover ||
                 _controlsVisible ||
+                _desktopSeek != null ||
                 _progressPreviewActive)) {
           return const SizedBox.shrink();
         }
