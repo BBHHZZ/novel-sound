@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,11 +11,15 @@ import 'package:fqapp/services/app_theme.dart';
 import 'package:fqapp/services/app_theme_style.dart';
 import 'package:fqapp/services/audio_playback_choice.dart';
 import 'package:fqapp/services/audio_preferences.dart';
+import 'package:fqapp/services/backend_transport.dart';
 import 'package:fqapp/services/chapter_text_formatter.dart';
+import 'package:fqapp/services/legado_http_tts_rule.dart';
+import 'package:fqapp/services/legado_http_tts_synthesizer.dart';
 import 'package:fqapp/services/listening_session.dart';
 import 'package:fqapp/services/system_tts.dart';
 import 'package:fqapp/widgets/audio/tts_live_control_sheet.dart';
 
+import 'support/controlled_player.dart';
 import 'support/fakes.dart' show MemoryReaderStore;
 
 const _methods = MethodChannel('fqapp/system_tts');
@@ -248,6 +254,147 @@ void main() {
     },
   );
 
+  test(
+    'TTS counts whole chapters and stops before opening the third chapter',
+    () async {
+      final playback = SystemTtsPlayback(
+        SystemTtsBook(
+          bookId: 'timed-book',
+          title: '定时测试',
+          chapters: [
+            for (var i = 1; i <= 3; i++)
+              Chapter(itemId: 'ch-$i', title: '第$i章', volumeName: ''),
+          ],
+          startIndex: 0,
+          initialContent: ChapterContent.fromCacheText('第一段。'),
+          textLoader: (chapter) async => '下一段。',
+          historyStore: MemoryReaderStore(),
+        ),
+        beforePlay: () async {},
+        onStop: () {},
+      );
+      addTearDown(playback.close);
+      playback.start();
+      playback.setSleepTimer(const SleepTimerChoice.chapters(2));
+      Future<void> finishChapter() async {
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        final pieces = calls.where((c) => c.method == 'speak').toList();
+        expect(pieces, hasLength(2));
+        calls.clear();
+        for (final piece in pieces) {
+          final id = piece.arguments['id'];
+          await emitTtsEvent({'type': 'start', 'id': id});
+          await emitTtsEvent({'type': 'done', 'id': id});
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      await finishChapter();
+      expect(playback.index, 1);
+      expect(playback.wantPlay, isTrue);
+      expect(playback.sleepChoice, const SleepTimerChoice.endOfChapter());
+      await finishChapter();
+      expect(playback.index, 1);
+      expect(playback.wantPlay, isFalse);
+      expect(playback.hasSleepTimer, isFalse);
+      expect(calls.where((c) => c.method == 'speak'), isEmpty);
+    },
+  );
+
+  for (final http in [false, true]) {
+    for (final chapterCount in [2, 3]) {
+      test(
+        'resume after two timed chapters (http=$http, chapters=$chapterCount)',
+        () async {
+          const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+          if (http) {
+            messenger.setMockMethodCallHandler(
+              pathChannel,
+              (_) async => Directory.systemTemp.path,
+            );
+            addTearDown(
+              () => messenger.setMockMethodCallHandler(pathChannel, null),
+            );
+          }
+          final players = <ControlledNativePlayer>[];
+          final playback = SystemTtsPlayback(
+            SystemTtsBook(
+              bookId: 'resume-test',
+              title: '定时续播',
+              chapters: [
+                for (var i = 1; i <= chapterCount; i++)
+                  Chapter(itemId: 'ch-$i', title: '第$i章', volumeName: ''),
+              ],
+              startIndex: 0,
+              initialContent: ChapterContent.fromCacheText('第一段。'),
+              textLoader: (_) async => '下一段。',
+              historyStore: MemoryReaderStore(),
+            ),
+            httpRule: http
+                ? const LegadoHttpTtsRule(
+                    id: '1',
+                    name: 'mock',
+                    urlRule: 'https://example.invalid',
+                  )
+                : null,
+            httpSynthesizer: _TestSynthesizer(),
+            httpPlayerFactory: () {
+              final player = ControlledNativePlayer();
+              players.add(player);
+              return player;
+            },
+            beforePlay: () async {},
+            onStop: () {},
+          );
+          addTearDown(playback.close);
+          playback.start();
+          playback.setSleepTimer(const SleepTimerChoice.chapters(2));
+
+          // 等到播放器真正起播或引擎收到指令，避免靠固定延时猜测异步队列状态。
+          Future<void> waitFor(bool Function() ready) async {
+            final watch = Stopwatch()..start();
+            while (!ready() &&
+                playback.error == null &&
+                watch.elapsed < const Duration(seconds: 5)) {
+              await Future<void>.delayed(const Duration(milliseconds: 5));
+            }
+            expect(playback.error, isNull);
+            expect(ready(), isTrue);
+          }
+
+          final spoken = calls.where((c) => c.method == 'speak');
+          Future<void> waitForAudio(int i) => waitFor(
+            () => http
+                ? players.length > i && players[i].isPlaying
+                : spoken.length > i,
+          );
+
+          // 每章各有标题和一个正文片段。
+          for (var i = 0; i < 4; i++) {
+            await waitForAudio(i);
+            if (http) {
+              players[i].emitCompleted();
+            } else {
+              final id = spoken.elementAt(i).arguments['id'];
+              await emitTtsEvent({'type': 'start', 'id': id});
+              await emitTtsEvent({'type': 'done', 'id': id});
+            }
+          }
+          await waitFor(() => !playback.wantPlay);
+          expect(playback.index, 1);
+          expect(playback.completed, isTrue);
+          expect(playback.hasSleepTimer, isFalse);
+          expect(http ? players.length : spoken.length, 4);
+          await playback.resume();
+          await waitForAudio(4);
+          expect(playback.index, chapterCount - 1);
+          expect(playback.completed, isFalse);
+          expect(ListeningSession.instance.playing, isTrue);
+        },
+      );
+    }
+  }
+
   testWidgets(
     'SystemTtsSettingsPage renders voice picker, rate & pitch sliders, and preview button',
     (tester) async {
@@ -343,10 +490,46 @@ void main() {
       expect(playback.sleepAtChapterEnd, isTrue);
       expect(find.text('剩余本章'), findsOneWidget);
 
+      for (final chapters in [true, false]) {
+        final chip = find.byKey(
+          ValueKey(chapters ? 'tts-timer-chapters' : 'tts-timer-minutes'),
+        );
+        await tester.ensureVisible(chip);
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('sleep_custom_value')),
+          '8',
+        );
+        await tester.pump();
+        await tester.tap(find.text('确定'));
+        await tester.pumpAndSettle();
+        expect(
+          playback.sleepChoice,
+          chapters
+              ? const SleepTimerChoice.chapters(8)
+              : const SleepTimerChoice.minutes(8),
+        );
+        if (chapters) expect(find.text('剩余 8 章'), findsOneWidget);
+      }
+
       playback.cancelSleepTimer();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
       await playback.close();
     },
+  );
+}
+
+class _TestSynthesizer extends LegadoHttpTtsSynthesizer {
+  @override
+  Future<LegadoHttpTtsAudio> synthesize({
+    required LegadoHttpTtsRule rule,
+    required String text,
+    required double rate,
+    BackendRequest? cancellation,
+  }) async => LegadoHttpTtsAudio(
+    bytes: Uint8List.fromList([1, 2, 3]),
+    contentType: 'audio/mpeg',
   );
 }

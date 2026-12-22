@@ -126,15 +126,14 @@ class _AudioPlaybackController extends ChangeNotifier
   final _moreState = ValueNotifier<_MoreSnapshot>((
     loading: true,
     autoAdvance: true,
-    sleepMinutes: null,
-    sleepAtChapterEnd: false,
+    sleepRemaining: null,
+    sleepChoice: const SleepTimerChoice.off(),
     skipPoints: AudioSkipPoints.none,
   ));
   Timer? _sleepTimer;
   Duration? _sleepRemaining;
 
-  /// 睡眠定时选的是「听完本章」而不是分钟档（官方 `cip`）。
-  bool _sleepAtChapterEnd = false;
+  SleepTimerChoice _sleepChoice = const SleepTimerChoice.off();
 
   /// 跳过片头/片尾（按书，打开章节时读入）。
   AudioSkipPoints _skipPoints = AudioSkipPoints.none;
@@ -179,7 +178,7 @@ class _AudioPlaybackController extends ChangeNotifier
         request.sourceLoader != null ||
         !_autoAdvance ||
         _position.value < const Duration(seconds: 1) ||
-        _sleepAtChapterEnd ||
+        _sleepChoice.endOfChapter ||
         _index + 1 >= _chapters.length ||
         _nextAudio != null) {
       return;
@@ -1586,8 +1585,8 @@ class _AudioPlaybackController extends ChangeNotifier
     _moreState.value = (
       loading: _loading,
       autoAdvance: _autoAdvance,
-      sleepMinutes: _sleepRemaining?.inMinutes,
-      sleepAtChapterEnd: _sleepAtChapterEnd,
+      sleepRemaining: _sleepRemaining,
+      sleepChoice: _sleepChoice,
       skipPoints: _skipPoints,
     );
   }
