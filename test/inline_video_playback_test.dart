@@ -402,13 +402,22 @@ void main() {
 
     // A direct desktop pause clears NativePlayer's play intent while the
     // session's broader playback intent remains true.
-    await players[1].pause();
+    expect(session.playing.value, isTrue);
+    // The intent arrives before the decoder reports that it has stopped.
+    players[1].playbackRequested = false;
+    players[1].playWhenReadyEvents.add(false);
+    expect(players[1].playing, isTrue);
+    expect(session.playing.value, isFalse);
+    players[1].isPlaying = false;
+    players[1].playingEvents.add(false);
+    expect(session.playing.value, isFalse);
     players[1].emitCompleted();
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(players, hasLength(2));
     expect(session.activeEpisodeIndex, 1);
 
     await players[1].play();
+    expect(session.playing.value, isTrue);
     players[1].emitCompleted();
     for (var i = 0; i < 20 && players.length < 3; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));

@@ -41,6 +41,9 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
   VideoPlayerChrome get c => widget.configuration;
   bool get _windowsHongguo => isWindowsDesktop && c.shortSeries;
   bool _visible = true;
+  final _playerFocus = FocusNode();
+  final _transportFocus = FocusNode();
+  bool _keyboardNavigation = false;
   bool _dockCollapsed = false;
   bool _clearScreen = false;
   bool _miniHovered = false;
@@ -198,6 +201,8 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     DesktopPlatform.miniWindowMode.removeListener(_syncCleanScreenShell);
     DesktopShellState.clearPlayerCleanScreen(_cleanScreenOwner);
     _hide?.cancel();
+    _playerFocus.dispose();
+    _transportFocus.dispose();
     _positionSub?.cancel();
     _catalogController.dispose();
     _position.dispose();
@@ -215,10 +220,19 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     _scheduleHide();
   }
 
+  void _showFromPointer(PointerEvent _) {
+    _keyboardNavigation = false;
+    _show();
+  }
+
   void _scheduleHide() {
     _hide?.cancel();
     _hide = Timer(const Duration(seconds: 3), () {
       if (mounted && c.playing && _scrub == null) {
+        if (_transportFocus.hasFocus) {
+          if (_keyboardNavigation) return;
+          _playerFocus.requestFocus();
+        }
         setState(() => _visible = false);
       }
     });
@@ -282,6 +296,25 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
         !keyboard.isAltPressed &&
         !keyboard.isMetaPressed &&
         !keyboard.isShiftPressed;
+    if (key == LogicalKeyboardKey.tab &&
+        _windowsHongguo &&
+        DesktopPlatform.fullscreen.value &&
+        !_clearScreen &&
+        !keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isMetaPressed) {
+      _keyboardNavigation = true;
+      final hidden = !_visible;
+      _show();
+      if (!hidden) return KeyEventResult.ignored;
+      // Re-enable the transport before traversing it on the first Tab.
+      final backwards = keyboard.isShiftPressed;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_playerFocus.hasPrimaryFocus) return;
+        backwards ? _playerFocus.previousFocus() : _playerFocus.nextFocus();
+      });
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.space && noModifiers) {
       unawaited(_toggle());
     } else if (key == LogicalKeyboardKey.arrowLeft && noModifiers) {
@@ -636,6 +669,20 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     });
     if (!canDock) unawaited(_showCatalog());
   }
+
+  Widget _fullscreenTransport(Widget transport) => Focus(
+    focusNode: _transportFocus,
+    canRequestFocus: false,
+    descendantsAreFocusable: _visible,
+    child: IgnorePointer(
+      ignoring: !_visible,
+      child: AnimatedOpacity(
+        opacity: _visible ? 1 : 0,
+        duration: const Duration(milliseconds: 150),
+        child: transport,
+      ),
+    ),
+  );
 
   Widget _hongguoTransport(bool full, bool canDock) => SizedBox(
     height: 88,
@@ -1427,6 +1474,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
             }
           },
           child: Focus(
+            focusNode: _playerFocus,
             autofocus: true,
             onKeyEvent: _key,
             child: Scaffold(
@@ -1816,8 +1864,8 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                     children: [
                       Expanded(
                         child: MouseRegion(
-                          onHover: (_) => _show(),
-                          onEnter: (_) => _show(),
+                          onHover: _showFromPointer,
+                          onEnter: _showFromPointer,
                           child: Column(
                             children: [
                               if (!full)
@@ -1833,15 +1881,8 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                             right: 0,
                                             bottom: 0,
                                             child: _windowsHongguo
-                                                ? IgnorePointer(
-                                                    ignoring: !_visible,
-                                                    child: AnimatedOpacity(
-                                                      opacity: _visible ? 1 : 0,
-                                                      duration: const Duration(
-                                                        milliseconds: 150,
-                                                      ),
-                                                      child: transport,
-                                                    ),
+                                                ? _fullscreenTransport(
+                                                    transport,
                                                   )
                                                 : transport,
                                           ),

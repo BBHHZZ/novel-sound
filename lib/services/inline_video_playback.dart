@@ -246,8 +246,10 @@ class InlineVideoPlayback {
       generation == _generation &&
       (player == null || identical(player, _player));
 
+  // A direct desktop pause clears playWhenReady before the decoder stops.
+  // Its stale playing flag must not override that request.
   bool _playbackRequested(NativePlayer player) =>
-      player.playing || (player.playWhenReady && !player.completed);
+      player.playWhenReady && (player.playing || !player.completed);
 
   Future<Map<String, dynamic>> _content(
     String itemId, {
@@ -1031,6 +1033,13 @@ class InlineVideoPlayback {
     _subs.addAll([
       player.firstFrameStream.listen((_) {
         if (_current(generation, player)) _onFirstFrame(player, generation);
+      }),
+      // On replay, the previous completion can still be set when play is
+      // requested. Reconcile again when the decoder actually starts.
+      player.playingStream.listen((_) {
+        if (_current(generation, player)) {
+          playing.value = _playbackRequested(player);
+        }
       }),
       player.playWhenReadyStream.listen((requested) {
         if (_current(generation, player)) {

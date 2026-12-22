@@ -2178,11 +2178,23 @@ void main() {
     final player = seams.players.single;
     expect(player.isPlaying, true);
 
-    // 用户手动暂停：桌面 chrome 的暂停钮就是直接对播放器下 pause，
-    // 会话的 playing 随播放器事件跟随到 false。
-    await player.pause();
+    DesktopPlatform.fullscreen.value = true;
+    addTearDown(() => DesktopPlatform.fullscreen.value = false);
+    await _flush(tester);
+    final toggle = find.byTooltip('播放 / 暂停（空格）').hitTestable();
+    await tester.tap(toggle);
     await _flush(tester);
     expect(player.isPlaying, false);
+    // 暂停后即使超过 3 秒自动隐藏时间，播放按钮也应保持可见。
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(toggle, findsOneWidget);
+    expect(
+      find.descendant(of: toggle, matching: find.byIcon(Icons.play_arrow)),
+      findsOneWidget,
+    );
+    DesktopPlatform.fullscreen.value = false;
+    await _flush(tester);
     final playsAfterManualPause = player.calls
         .where((call) => call == 'play')
         .length;
