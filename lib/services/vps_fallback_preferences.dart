@@ -163,6 +163,9 @@ class VpsFallbackConfig {
     return 0;
   }
 
+  static bool isDefaultOrigin(String url) =>
+      hasSameOrigin(url, defaultServerUrl);
+
   /// Returns the effective HMAC secret for [serverUrl].
   ///
   /// A non-empty [customSecret] always wins. Otherwise, the build-time secret
@@ -174,7 +177,7 @@ class VpsFallbackConfig {
   }) {
     final trimmed = customSecret.trim();
     if (trimmed.isNotEmpty) return trimmed;
-    if (!hasSameOrigin(serverUrl, defaultServerUrl)) return '';
+    if (!isDefaultOrigin(serverUrl)) return '';
     return (builtInSecretOverride ?? _builtInHmacSecret).trim();
   }
 
@@ -241,6 +244,7 @@ class VpsFallbackPreferences {
   final ValueNotifier<String> customSecret = _CoalescedValueNotifier('');
 
   SecureKeyStorage? _secretStorage;
+  String? _builtInSecretOverride;
   String _instanceId = '';
   bool _storageInjected = false;
   bool _loaded = false;
@@ -305,35 +309,22 @@ class VpsFallbackPreferences {
 
   /// Effective HMAC secret for the current configuration.
   String get effectiveSecret =>
-      config.value.effectiveSecret(customSecret.value);
+      resolveEffectiveSecretForUrl(config.value.serverUrl);
 
   /// Whether VPS fallback has both a valid base URL and a non-empty secret.
-  bool get isVpsReady =>
-      VpsFallbackConfig.validateUrl(config.value.serverUrl) == null &&
-      effectiveSecret.isNotEmpty;
+  bool get isVpsReady => isVpsReadyFor(serverUrl: config.value.serverUrl);
 
   /// Resolves the effective HMAC secret for an arbitrary [serverUrl].
   ///
-  /// A non-empty [secretOverride] (or the stored custom secret) always wins.
-  /// Otherwise the build-time built-in secret is returned ONLY when
-  /// [serverUrl] shares the exact origin of [VpsFallbackConfig.defaultServerUrl]
-  /// so the built-in credential can never leak to a custom host.
+  /// A null override uses the saved custom key. An explicitly cleared field
+  /// ignores it and lets the target origin decide if the built-in key applies.
   String resolveEffectiveSecretForUrl(
     String serverUrl, {
     String? secretOverride,
-  }) {
-    final trimmedOverride = (secretOverride ?? customSecret.value).trim();
-    if (trimmedOverride.isNotEmpty) return trimmedOverride;
-    final targetUrl = VpsFallbackConfig.normalizeUrl(serverUrl);
-    final defaultUrl = VpsFallbackConfig.normalizeUrl(
-      VpsFallbackConfig.defaultServerUrl,
-    );
-    if (defaultUrl.isEmpty) return '';
-    if (!VpsFallbackConfig.hasSameOrigin(targetUrl, defaultUrl)) {
-      return '';
-    }
-    return VpsFallbackConfig._builtInHmacSecret.trim();
-  }
+  }) => VpsFallbackConfig(serverUrl: serverUrl).effectiveSecret(
+    secretOverride ?? customSecret.value,
+    builtInSecretOverride: _builtInSecretOverride,
+  );
 
   /// Whether [serverUrl] is a valid VPS origin with a usable HMAC secret.
   bool isVpsReadyFor({required String serverUrl, String? secretOverride}) =>
@@ -496,8 +487,12 @@ class VpsFallbackPreferences {
   }
 
   @visibleForTesting
-  void resetForTest({SecureKeyStorage? secretStorage}) {
+  void resetForTest({
+    SecureKeyStorage? secretStorage,
+    String? builtInSecretOverride,
+  }) {
     _secretStorage = secretStorage;
+    _builtInSecretOverride = builtInSecretOverride;
     _instanceId = '';
     _storageInjected = secretStorage != null;
     _loaded = false;

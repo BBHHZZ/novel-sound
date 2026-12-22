@@ -75,8 +75,12 @@ class _BackendRouteCardState extends State<BackendRouteCard> {
   Future<void> _selectMode(BackendRouteMode mode) async {
     final current = _prefs.config.value;
     if (!_enabled || current.mode == mode) return;
-    if (mode == BackendRouteMode.vpsOnly && !_prefs.isVpsReady) {
-      await _editConfig(requireVps: true);
+    final needsRemote =
+        mode == BackendRouteMode.vpsOnly ||
+        (mode == BackendRouteMode.auto &&
+            !VpsFallbackConfig.isDefaultOrigin(current.serverUrl));
+    if (needsRemote && !_prefs.isVpsReady) {
+      await _editConfig(requestedMode: mode);
       return;
     }
     setState(() => _saving = true);
@@ -92,7 +96,7 @@ class _BackendRouteCardState extends State<BackendRouteCard> {
     }
   }
 
-  Future<void> _editConfig({bool requireVps = false}) async {
+  Future<void> _editConfig({BackendRouteMode? requestedMode}) async {
     if (!_enabled) return;
     final change = await showModalBottomSheet<_ConfigChange>(
       context: context,
@@ -103,7 +107,7 @@ class _BackendRouteCardState extends State<BackendRouteCard> {
       constraints: const BoxConstraints(maxWidth: 600),
       builder: (_) => _VpsConfigSheet(
         vps: widget.transport.vpsTransport,
-        requireVps: requireVps,
+        requestedMode: requestedMode,
       ),
     );
     if (!mounted || change == null) return;
@@ -111,10 +115,12 @@ class _BackendRouteCardState extends State<BackendRouteCard> {
     if (change == _ConfigChange.reset) {
       _notify('已恢复默认地址与自动切换模式');
       await widget.ensureLocal();
-    } else if (!_prefs.isVpsReady) {
-      _notify('已保存地址，填写对应的 HMAC 密钥后即可启用远程线路。');
     } else {
-      _notify(requireVps ? '配置已保存，可选择「仅远程」' : '已保存并应用远程线路配置');
+      _notify(
+        requestedMode == null
+            ? '已保存并应用远程线路配置'
+            : '配置已保存，可选择「${requestedMode.shortLabel}」',
+      );
     }
   }
 
@@ -439,14 +445,14 @@ class _RouteModes extends StatelessWidget {
 
 enum _ConfigChange { saved, reset }
 
-const _needsConfig = '启用「仅远程」前，请先保存有效的远程线路地址和 HMAC 密钥。';
+const _noBuiltInKey = '当前构建未包含内置密钥，请安装预览版或正式版，或填写有效的 HMAC 密钥。';
 
 /// The editor owns its draft. Dismissing it cannot change the active route
 /// or feed an unsaved URL/secret into the main card's connectivity test.
 class _VpsConfigSheet extends StatefulWidget {
-  const _VpsConfigSheet({required this.vps, required this.requireVps});
+  const _VpsConfigSheet({required this.vps, required this.requestedMode});
   final VpsBackendTransport vps;
-  final bool requireVps;
+  final BackendRouteMode? requestedMode;
   @override
   State<_VpsConfigSheet> createState() => _VpsConfigSheetState();
 }
@@ -481,6 +487,16 @@ class _VpsConfigSheetState extends State<_VpsConfigSheet> {
     return _urlError == null;
   }
 
+  String get _missingKeyMessage {
+    if (VpsFallbackConfig.isDefaultOrigin(_urlController.text)) {
+      return _noBuiltInKey;
+    }
+    final mode = widget.requestedMode ?? _prefs.config.value.mode;
+    return mode == BackendRouteMode.vpsOnly
+        ? '启用「仅远程」前，请先填写自建节点的 HMAC 密钥并保存。'
+        : '请填写自建节点的 HMAC 密钥。';
+  }
+
   void _testDraft() {
     if (!_validateUrl()) return;
     setState(() {
@@ -511,12 +527,11 @@ class _VpsConfigSheetState extends State<_VpsConfigSheet> {
           );
     final secret = reset ? '' : _secretController.text;
     if (!reset &&
-        (config.mode == BackendRouteMode.vpsOnly || widget.requireVps) &&
         !_prefs.isVpsReadyFor(
           serverUrl: config.serverUrl,
           secretOverride: secret,
         )) {
-      setState(() => _error = _needsConfig);
+      setState(() => _error = _missingKeyMessage);
       return;
     }
     setState(() {
@@ -562,6 +577,15 @@ class _VpsConfigSheetState extends State<_VpsConfigSheet> {
 
   Widget _buildForm(BuildContext context) {
     final palette = HomePalette.of(context);
+    final url = _urlController.text;
+    final canLeaveBlank = _prefs.isVpsReadyFor(
+      serverUrl: url,
+      secretOverride: '',
+    );
+    final missingKey =
+        !canLeaveBlank &&
+        _secretController.text.trim().isEmpty &&
+        VpsFallbackConfig.validateUrl(url) == null;
     return SafeArea(
       top: false,
       child: Padding(
@@ -593,8 +617,6 @@ class _VpsConfigSheetState extends State<_VpsConfigSheet> {
                   ),
                 ],
               ),
-              if (widget.requireVps && _error == null)
-                const SettingsHint(_needsConfig),
               const SizedBox(height: 16),
               TextField(
                 key: const ValueKey('vps-url-field'),
@@ -633,7 +655,8 @@ class _VpsConfigSheetState extends State<_VpsConfigSheet> {
                 onSubmitted: (_) => _save(),
                 decoration: InputDecoration(
                   labelText: 'HMAC 密钥',
-                  hintText: '默认域名可留空；自定义域名必须填写',
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                  hintText: canLeaveBlank ? '留空使用内置密钥' : '请输入 HMAC 密钥',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
                     tooltip: _obscureSecret ? '显示密钥' : '隐藏密钥',
@@ -647,10 +670,13 @@ class _VpsConfigSheetState extends State<_VpsConfigSheet> {
                 ),
               ),
               const SizedBox(height: 10),
-              const SettingsHint(
-                '内置密钥仅绑定默认域名，修改为自定义域名时不会发送内置密钥，需填写自建节点的 HMAC 密钥。',
-                fontSize: 12,
-              ),
+              if (_error == null)
+                SettingsHint(
+                  missingKey
+                      ? _missingKeyMessage
+                      : '内置密钥仅用于默认线路，自建节点需填写自己的 HMAC 密钥。',
+                  fontSize: 12,
+                ),
               if (_error != null)
                 AppText(
                   _error!,
