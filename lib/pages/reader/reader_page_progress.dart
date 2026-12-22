@@ -192,6 +192,7 @@ extension _ReaderPageProgress on _ReaderPageState {
       layout = layout.withPageStartAt(_textOffset);
     }
     _chapterLayout = layout;
+    _desktopComments?.rememberQuote(_chapter, layout);
     _pageIndex = layout.pageForOffset(_textOffset);
     _needsRestore = false;
     _progressReady = false;
@@ -832,7 +833,10 @@ extension _ReaderPageProgress on _ReaderPageState {
         return;
       }
       final turn = _captureChapterTurn(-1);
-      _setState(() => _index--);
+      _setState(() {
+        _index--;
+        _followDesktopChapter();
+      });
       await _load(startAtEnd: startAtEnd, chapterTurn: turn);
     } finally {
       _changingChapter = false;
@@ -878,7 +882,10 @@ extension _ReaderPageProgress on _ReaderPageState {
         return;
       }
       final turn = _captureChapterTurn(1);
-      _setState(() => _index++);
+      _setState(() {
+        _index++;
+        _followDesktopChapter();
+      });
       await _load(chapterTurn: turn);
     } finally {
       _changingChapter = false;
@@ -932,7 +939,10 @@ extension _ReaderPageProgress on _ReaderPageState {
           isCurrent?.call() == false) {
         return;
       }
-      _setState(() => _index = index);
+      _setState(() {
+        _index = index;
+        _followDesktopChapter();
+      });
       await _load();
     } finally {
       _changingChapter = false;

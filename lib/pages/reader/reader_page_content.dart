@@ -27,7 +27,9 @@ extension _ReaderPageContent on _ReaderPageState {
       final showError = !_loading && _error != null;
       return GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onTap: _toggleControls,
+        onTap: () {
+          if (!_dismissDesktopPanels()) _toggleControls();
+        },
         child: showError
             ? _errorView(textColor: preset.paletteOf(context).textColor)
             : Center(
@@ -145,6 +147,7 @@ extension _ReaderPageContent on _ReaderPageState {
                 return;
               }
               _syncKeepLight();
+              if (_dismissDesktopPanels()) return;
               final position = details.localPosition;
               final center =
                   position.dx >= constraints.maxWidth / 3 &&
@@ -271,6 +274,7 @@ extension _ReaderPageContent on _ReaderPageState {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTapUp: (details) {
+        if (_dismissDesktopPanels()) return;
         if (!_preferences.pageTurnStyle.usesPageShader || _controlsVisible) {
           _toggleControls();
         } else {

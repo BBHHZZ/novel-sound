@@ -149,6 +149,21 @@ mixin _ReaderPageFields on State<ReaderPage> {
   ReaderTextSelection? _searchHighlight;
   int _searchNavigationGeneration = 0;
   final Object _desktopShellOwner = Object();
+  final _desktopHover = ValueNotifier<bool>(false);
+  ({bool fullscreen, bool controls})? _desktopImmersion;
+  Timer? _desktopExitHint;
+  bool get _desktopImmersive => _desktopImmersion != null;
+  _DesktopComments? _desktopComments;
+  final _desktopCommentMemory =
+      <(String, String, int?, int), ReaderIdeasMemory>{};
+  final _desktopBack = <_DesktopAnchor>[];
+  final _desktopForward = <_DesktopAnchor>[];
+  Timer? _desktopReturnTimer;
+  bool _desktopRestoring = false;
+  bool _canDockDesktopComments = false;
+  bool _desktopDirectoryDocked = false;
+  bool _canDockDesktopDirectory = false;
+  int? _desktopSeek;
   final FocusNode _desktopFocusNode = FocusNode(debugLabel: 'reader-desktop');
   bool _desktopCanToggleSidebar = false;
   bool _desktopCanToggleFullscreen = false;
@@ -339,6 +354,8 @@ mixin _ReaderPageFields on State<ReaderPage> {
   // Note: 选区模型（坐标空间、几何注册表、非模态操作条）—
   // 见 .agents/notes/implemented/feature/2026-09-19-reader-selection-model.md
   ReaderTextSelection? _selection;
+  bool _mouseSelection = false;
+  double? _mouseSelectionScroll;
 
   /// Palette plus hit-test registry, rebuilt per layout so stale blocks can
   /// never answer a drag from the previous chapter.
