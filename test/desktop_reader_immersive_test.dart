@@ -12,6 +12,7 @@ import 'package:fqapp/services/chapter_text_formatter.dart';
 import 'package:fqapp/services/reader_menu_settings.dart';
 import 'package:fqapp/widgets/reader/reader_ideas_sheet.dart';
 import 'package:fqapp/widgets/reader/reader_paged_view.dart';
+import 'package:fqapp/widgets/reader/reader_text_selection.dart';
 import 'package:fqapp/services/desktop_platform.dart';
 import 'package:fqapp/widgets/desktop_app_frame.dart';
 import 'package:fqapp/widgets/desktop_shell_scope.dart';
@@ -206,6 +207,44 @@ void main() {
       expect(DesktopPlatform.fullscreen.value, isFalse);
     },
   );
+
+  testWidgets('Windows text menu and note editor keep the reader frame', (
+    tester,
+  ) async {
+    await open(tester, paged: false);
+    final paragraph = find.byKey(const Key('reader-paragraph-1'));
+    final initial = tester.getRect(paragraph);
+    void expectStableFrame() {
+      expect(find.byType(DesktopReaderTopBar), findsOneWidget);
+      expect(tester.getRect(paragraph), initial);
+    }
+
+    final mark = tester
+        .widgetList<ReaderBlockMarkLayer>(find.byType(ReaderBlockMarkLayer))
+        .firstWhere((w) => w.block.paraIndex == 1);
+    final entry = mark.scope.geometry.entryFor(mark.block.index)!;
+    final glyph = entry.painter
+        .getBoxesForSelection(
+          const TextSelection(baseOffset: 8, extentOffset: 9),
+        )
+        .first
+        .toRect();
+    await tester.tapAt(
+      entry.box.localToGlobal(glyph.center),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await pumpReaderAndSettle(tester);
+    expectStableFrame();
+    await click(tester, find.byKey(const Key('reader-mouse-note')));
+    expect(find.byKey(const Key('reader-underline-note')), findsOneWidget);
+    expectStableFrame();
+    await click(tester, find.text('取消'));
+    expectStableFrame();
+    await immerse(tester);
+    await press(tester, LogicalKeyboardKey.escape);
+    expectStableFrame();
+  });
 
   testWidgets(
     'scroll mode keeps the current paragraph and permits text selection',

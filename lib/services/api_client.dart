@@ -676,6 +676,7 @@ class ApiClient {
     String? mode,
     String? bookId,
     bool transcode = false,
+    bool codecFallback = false,
   }) {
     final id = Uri.encodeComponent(itemId);
     return switch (tab) {
@@ -683,6 +684,8 @@ class ApiClient {
       '短剧' || '漫剧' => _url('/api/v1/videos/$id', {
         'mode': ?mode,
         if (transcode) 'transcode': '1',
+        if (codecFallback && !transcode && mode == 'stream')
+          'codec_fallback': '1',
       }),
       _ => _url('/api/v1/chapters/$id', {'tone_id': ?toneId}),
     };
@@ -695,6 +698,7 @@ class ApiClient {
     String? mode,
     PlaybackPurpose? purpose,
     bool transcode = false,
+    bool codecFallback = false,
   }) async {
     final result = await _sendWithMeta(
       _contentUrl(
@@ -703,6 +707,7 @@ class ApiClient {
         toneId: toneId,
         mode: mode,
         transcode: transcode,
+        codecFallback: codecFallback,
       ),
       playbackPurpose: (tab == '短剧' || tab == '漫剧') ? purpose : null,
     );

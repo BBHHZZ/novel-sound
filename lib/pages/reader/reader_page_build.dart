@@ -862,29 +862,33 @@ extension _ReaderPageBuild on _ReaderPageState {
 
         switch (state) {
           case ReaderFullPageCurlTurn():
-            final outgoing = _buildFullPageSheet(
-              context,
-              preset,
-              body: _buildFullPageBody(
+            final outgoing = RepaintBoundary(
+              child: _buildFullPageSheet(
                 context,
                 preset,
-                state.layout,
-                state.fromIndex,
+                body: _buildFullPageBody(
+                  context,
+                  preset,
+                  state.layout,
+                  state.fromIndex,
+                ),
+                chrome: _chromeSnapshotForPage(state.layout, state.fromIndex),
+                includeBackground: true,
               ),
-              chrome: _chromeSnapshotForPage(state.layout, state.fromIndex),
-              includeBackground: true,
             );
-            final incoming = _buildFullPageSheet(
-              context,
-              preset,
-              body: _buildFullPageBody(
+            final incoming = RepaintBoundary(
+              child: _buildFullPageSheet(
                 context,
                 preset,
-                state.layout,
-                state.toIndex,
+                body: _buildFullPageBody(
+                  context,
+                  preset,
+                  state.layout,
+                  state.toIndex,
+                ),
+                chrome: _chromeSnapshotForPage(state.layout, state.toIndex),
+                includeBackground: true,
               ),
-              chrome: _chromeSnapshotForPage(state.layout, state.toIndex),
-              includeBackground: true,
             );
             if (state.style.usesPageShader) {
               return _wrapFullPageTurnSurface(
@@ -1769,9 +1773,8 @@ extension _ReaderPageBuild on _ReaderPageState {
           child: _buildReaderMenuPlayers(preset, classic: classic),
         ),
       ),
-      ListenableBuilder(
-        listenable: _scrollController,
-        builder: (context, _) => classic
+      Builder(
+        builder: (context) => classic
             // The archive dock runs its own chrome layers; the classic sheet is
             // one Material panel, so the same `_chrome` drives it from outside.
             // `maintainSize` keeps the measured height (and the selection bar's
@@ -1849,6 +1852,9 @@ extension _ReaderPageBuild on _ReaderPageState {
                 chapterIndex: _index,
                 chapterTitle: _displayChapterTitle,
                 fraction: _chapterLocalFraction,
+                fractionListenable: _scrollController,
+                fractionOf: () => _chapterLocalFraction,
+                fractionEnabled: _controlsVisibility,
                 animation: _settingsPreviewActive
                     ? const AlwaysStoppedAnimation(0)
                     : _chrome,
@@ -1983,15 +1989,21 @@ class _ReaderBackgroundCrop extends FlowDelegate {
   bool shouldRepaint(_ReaderBackgroundCrop oldDelegate) => true;
 }
 
+double? _readerWhitePointFilterInput;
+ImageFilter? _readerWhitePointFilterOutput;
+
 ImageFilter _readerWhitePointFilter(double negativeBrightness) {
-  final whitePoint =
-      1 -
-      negativeBrightness
-          .clamp(
-            ReaderPreferences.minNegativeBrightness,
-            ReaderPreferences.maxNegativeBrightness,
-          )
-          .toDouble();
+  final clamped = negativeBrightness
+      .clamp(
+        ReaderPreferences.minNegativeBrightness,
+        ReaderPreferences.maxNegativeBrightness,
+      )
+      .toDouble();
+  if (_readerWhitePointFilterOutput case final cached?
+      when _readerWhitePointFilterInput == clamped) {
+    return cached;
+  }
+  final whitePoint = 1 - clamped;
   final linearScale = ColorFilter.matrix(<double>[
     whitePoint,
     0,
@@ -2016,13 +2028,16 @@ ImageFilter _readerWhitePointFilter(double negativeBrightness) {
   ]);
   // Scale in linear light: black stays black while the selected paper/highlight
   // colors lose emitted intensity without a translucent veil over the controls.
-  return ImageFilter.compose(
+  final filter = ImageFilter.compose(
     outer: const ColorFilter.linearToSrgbGamma(),
     inner: ImageFilter.compose(
       outer: linearScale,
       inner: const ColorFilter.srgbToLinearGamma(),
     ),
   );
+  _readerWhitePointFilterInput = clamped;
+  _readerWhitePointFilterOutput = filter;
+  return filter;
 }
 
 class _ReaderMiniWindowBar extends StatelessWidget {

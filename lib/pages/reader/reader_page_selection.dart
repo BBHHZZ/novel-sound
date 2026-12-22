@@ -121,27 +121,33 @@ extension _ReaderPageSelection on _ReaderPageState {
         ],
       ),
     );
-    final action = await showMenu<_MouseTextAction>(
-      context: context,
-      color: colors.barBackground,
-      position: RelativeRect.fromRect(
-        point & Size.zero,
-        Offset.zero & overlay.size,
-      ),
-      items: [
-        item(_MouseTextAction.copy, '复制', LucideIcons.copy),
-        if (underlined)
-          item(_MouseTextAction.remove, '删除划线', LucideIcons.eraser)
-        else
-          item(_MouseTextAction.underline, '划线', LucideIcons.underline),
-        item(
-          _MouseTextAction.note,
-          underlined ? '编辑笔记' : '添加笔记',
-          LucideIcons.notebook_pen,
+    final _MouseTextAction? action;
+    _readerPanelOpen = true;
+    try {
+      action = await showMenu<_MouseTextAction>(
+        context: context,
+        color: colors.barBackground,
+        position: RelativeRect.fromRect(
+          point & Size.zero,
+          Offset.zero & overlay.size,
         ),
-        item(_MouseTextAction.search, '全书搜索', LucideIcons.search),
-      ],
-    );
+        items: [
+          item(_MouseTextAction.copy, '复制', LucideIcons.copy),
+          if (underlined)
+            item(_MouseTextAction.remove, '删除划线', LucideIcons.eraser)
+          else
+            item(_MouseTextAction.underline, '划线', LucideIcons.underline),
+          item(
+            _MouseTextAction.note,
+            underlined ? '编辑笔记' : '添加笔记',
+            LucideIcons.notebook_pen,
+          ),
+          item(_MouseTextAction.search, '全书搜索', LucideIcons.search),
+        ],
+      );
+    } finally {
+      _releaseReaderPanelIfCurrent();
+    }
     if (action == null ||
         !mounted ||
         !identical(selection, _selection) ||
@@ -198,12 +204,18 @@ extension _ReaderPageSelection on _ReaderPageState {
         }
       }
       if (!mounted) return;
-      final draft = await showReaderUnderlineEditor(
-        context,
-        color: range?.color ?? paragraph?.color,
-        note: range?.note ?? paragraph?.note ?? '',
-        focusNote: true,
-      );
+      final ReaderUnderlineDraft? draft;
+      _readerPanelOpen = true;
+      try {
+        draft = await showReaderUnderlineEditor(
+          context,
+          color: range?.color ?? paragraph?.color,
+          note: range?.note ?? paragraph?.note ?? '',
+          focusNote: true,
+        );
+      } finally {
+        _releaseReaderPanelIfCurrent();
+      }
       if (draft == null || !current()) return;
       final existing = range ?? paragraph;
       if (existing == null) {
@@ -988,6 +1000,7 @@ extension _ReaderPageSelection on _ReaderPageState {
             .toList();
       }
     });
+    _underlineCache.remove('${widget.bookId}\u0000$chapterId');
     _showMessage(add ? '已划线' : '已删除划线');
   }
 
@@ -1073,64 +1086,107 @@ extension _ReaderPageSelection on _ReaderPageState {
       _paragraphUnderlineColors = paragraphColors;
       ++_underlineRevision;
     });
+    _underlineCache.remove('${widget.bookId}\u0000$chapterId');
     _showMessage(add ? '已划线' : '已取消划线');
   }
 
   /// Loads the saved 划线 of this chapter: paragraph ids for the layout and
   /// range records for the mark painter.
   Future<void> _loadUnderlines() async {
-    final generation = _loadGeneration;
+    final requestGeneration = ++_underlineLoadGeneration;
+    final loadGeneration = _loadGeneration;
     final chapterId = _chapter.itemId;
-    final store = widget.underlineStore ?? ReaderUnderlineStore.instance;
-    Set<int> ids;
-    Map<int, int> paragraphColors;
-    List<ReaderRangeUnderline> ranges;
-    try {
-      final saved = await store.load(widget.bookId, chapterId);
-      ids = {for (final entry in saved.values) entry.id};
-      paragraphColors = {
-        for (final entry in saved.values)
-          if (entry.color != null) entry.id: entry.color!,
-      };
-      ranges = await store.loadRanges(widget.bookId, chapterId);
-    } catch (_) {
-      ids = const {};
-      paragraphColors = const {};
-      ranges = const [];
-    }
-    if (!mounted || generation != _loadGeneration) return;
-    if (chapterId != _chapter.itemId) return;
-    final cacheKey = '${widget.bookId}\u0000$chapterId';
-    final previous = _underlineCache[cacheKey];
-    _underlineCache[cacheKey] = (
-      version: _chapter.version,
-      ids: ids,
-      paragraphColors: paragraphColors,
-      ranges: ranges,
-    );
-    while (_underlineCache.length > 12) {
-      _underlineCache.remove(_underlineCache.keys.first);
-    }
-    final unchanged =
-        previous?.version == _chapter.version &&
-        setEquals(previous!.ids, ids) &&
-        mapEquals(previous.paragraphColors, paragraphColors) &&
-        _sameRangeUnderlines(previous.ranges, ranges);
-    if (unchanged) return;
-    if (_chapterTurnRequest != null) {
-      _pendingTurnUnderlines = (
+    final chapterVersion = _chapter.version;
+    final store = _underlineStore;
+    for (var attempt = 0; attempt < 8; attempt++) {
+      if (!mounted ||
+          loadGeneration != _loadGeneration ||
+          requestGeneration != _underlineLoadGeneration ||
+          chapterId != _chapter.itemId) {
+        return;
+      }
+      final revision = store.changes.value;
+      Set<int> ids;
+      Map<int, int> paragraphColors;
+      List<ReaderRangeUnderline> ranges;
+      try {
+        final saved = await store.load(widget.bookId, chapterId);
+        ids = {for (final entry in saved.values) entry.id};
+        paragraphColors = {
+          for (final entry in saved.values)
+            if (entry.color != null) entry.id: entry.color!,
+        };
+        ranges = await store.loadRanges(widget.bookId, chapterId);
+      } catch (_) {
+        ids = const {};
+        paragraphColors = const {};
+        ranges = const [];
+      }
+      if (!mounted ||
+          loadGeneration != _loadGeneration ||
+          requestGeneration != _underlineLoadGeneration ||
+          chapterId != _chapter.itemId ||
+          chapterVersion != _chapter.version) {
+        return;
+      }
+      // A mutation landed while storage was being read. Drop this snapshot
+      // and read the latest revision instead of publishing stale marks.
+      if (store.changes.value != revision) continue;
+      final cacheKey = '${widget.bookId}\u0000$chapterId';
+      _underlineCache[cacheKey] = (
+        revision: revision,
+        version: chapterVersion,
         ids: ids,
         paragraphColors: paragraphColors,
         ranges: ranges,
       );
+      while (_underlineCache.length > 12) {
+        _underlineCache.remove(_underlineCache.keys.first);
+      }
+      final underlinesChanged =
+          !setEquals(_underlines, ids) ||
+          !mapEquals(_paragraphUnderlineColors, paragraphColors);
+      final rangesChanged = !_sameRangeUnderlines(_rangeUnderlines, ranges);
+      if (!underlinesChanged && !rangesChanged) return;
+      if (_chapterTurnRequest != null) {
+        _pendingTurnUnderlines = (
+          ids: ids,
+          paragraphColors: paragraphColors,
+          ranges: ranges,
+        );
+        return;
+      }
+      _setState(() {
+        _underlines = ids;
+        _paragraphUnderlineColors = paragraphColors;
+        _rangeUnderlines = ranges;
+        if (underlinesChanged) ++_underlineRevision;
+      });
       return;
     }
-    _setState(() {
-      _underlines = ids;
-      _paragraphUnderlineColors = paragraphColors;
-      _rangeUnderlines = ranges;
-      ++_underlineRevision;
-    });
+  }
+
+  /// A chapter's saved marks may be changed by another surface (book notes
+  /// panel, bulk tools, restore) or by the selection bar. Drop cached reads
+  /// for this book, cancel stale pre-build work, refresh the active chapter
+  /// from storage and let joined scrolling refresh loaded neighbours.
+  void _onUnderlineStoreChanged() {
+    if (!mounted) return;
+    final bookPrefix = '${widget.bookId}\u0000';
+    _underlineCache.removeWhere((key, _) => key.startsWith(bookPrefix));
+    _preparedLayouts.clear();
+    _preparedLayoutJob = null;
+    _layoutPrebuildQueue.clear();
+    _underlineLoadGeneration++;
+    if (!_loading && _chapters.isNotEmpty) {
+      unawaited(_loadUnderlines());
+      if (_joined) {
+        _joinedKey.currentState?.refreshChapters(
+          invalidatePending: true,
+          marksOnly: true,
+        );
+      }
+    }
   }
 }
 

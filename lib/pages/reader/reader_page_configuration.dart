@@ -113,6 +113,227 @@ class _ReaderPageSliderState extends State<_ReaderPageSlider> {
   );
 }
 
+/// Shared progress control. It listens to scroll and chrome
+/// visibility locally so a scroll tick updates the slider and page label
+/// without rebuilding the whole classic controls subtree on every frame.
+class _ReaderPageProgressControl extends StatefulWidget {
+  const _ReaderPageProgressControl({
+    required this.preset,
+    required this.desktop,
+    this.chapterTitle,
+    required this.scrollController,
+    required this.visibility,
+    required this.countOf,
+    required this.currentIndexOf,
+    required this.enabledOf,
+    required this.generationOf,
+    required this.onChangeStart,
+    required this.onChanged,
+    required this.onChangeEnd,
+    required this.onCancel,
+  });
+
+  final ReaderThemePreset preset;
+  final bool desktop;
+  final String Function(int)? chapterTitle;
+  final ScrollController scrollController;
+  final ValueNotifier<bool> visibility;
+  final int Function() countOf;
+  final int Function(int count) currentIndexOf;
+  final bool Function() enabledOf;
+  final int Function() generationOf;
+  final ValueChanged<int> onChangeStart;
+  final ValueChanged<int> onChanged;
+  final ValueChanged<int> onChangeEnd;
+  final VoidCallback onCancel;
+
+  @override
+  State<_ReaderPageProgressControl> createState() =>
+      _ReaderPageProgressControlState();
+}
+
+class _ReaderPageProgressControlState
+    extends State<_ReaderPageProgressControl> {
+  int _count = 1;
+  int _current = 0;
+  int _visibleCurrent = 0;
+  bool _enabled = false;
+  int _generation = 0;
+  bool _dragging = false;
+  bool _postFrameRefreshScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _readSnapshot();
+    _visibleCurrent = _current;
+    _attach();
+  }
+
+  @override
+  void didUpdateWidget(_ReaderPageProgressControl oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.scrollController, widget.scrollController) ||
+        !identical(oldWidget.visibility, widget.visibility)) {
+      _detachFrom(oldWidget.scrollController, oldWidget.visibility);
+      _attach();
+    }
+    _readSnapshot();
+    _visibleCurrent = _current;
+  }
+
+  @override
+  void dispose() {
+    _detachFrom(widget.scrollController, widget.visibility);
+    super.dispose();
+  }
+
+  void _attach() {
+    widget.scrollController.addListener(_onExternalScroll);
+    widget.visibility.addListener(_onVisibilityChanged);
+  }
+
+  void _detachFrom(
+    ScrollController controller,
+    ValueNotifier<bool> visibility,
+  ) {
+    controller.removeListener(_onExternalScroll);
+    visibility.removeListener(_onVisibilityChanged);
+  }
+
+  void _readSnapshot() {
+    final count = widget.countOf();
+    _count = count <= 0 ? 1 : count;
+    _current = widget.currentIndexOf(_count);
+    _enabled = widget.enabledOf();
+    _generation = widget.generationOf();
+  }
+
+  void _syncVisibleFromHost() {
+    if (!mounted || _dragging) return;
+    final beforeCurrent = _visibleCurrent;
+    final beforeCount = _count;
+    final beforeEnabled = _enabled;
+    final beforeGeneration = _generation;
+    _readSnapshot();
+    if (_current != beforeCurrent ||
+        _count != beforeCount ||
+        _enabled != beforeEnabled ||
+        _generation != beforeGeneration) {
+      setState(() => _visibleCurrent = _current);
+    }
+  }
+
+  // The desktop dock is mounted only while visible, including on hover.
+  bool get _visible => widget.desktop || widget.visibility.value;
+
+  void _onExternalScroll() {
+    if (!mounted || !_visible || _dragging) return;
+    _syncVisibleFromHost();
+    _schedulePostFrameRefresh();
+  }
+
+  void _schedulePostFrameRefresh() {
+    if (_postFrameRefreshScheduled) return;
+    _postFrameRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _postFrameRefreshScheduled = false;
+      if (!mounted || !_visible || _dragging) return;
+      _syncVisibleFromHost();
+    });
+  }
+
+  void _onVisibilityChanged() {
+    if (!mounted || !_visible || _dragging) return;
+    _syncVisibleFromHost();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = _count;
+    final current = _visibleCurrent.clamp(0, count - 1);
+    final labelStyle = TextStyle(
+      color: widget.preset.paletteOf(context).mutedTextColor,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final labelScaler = MediaQuery.textScalerOf(
+      context,
+    ).clamp(maxScaleFactor: 1.35);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showPrefix = constraints.maxWidth >= 190;
+        return Row(
+          children: [
+            if (showPrefix)
+              Text(
+                widget.chapterTitle == null ? '本章' : '全书',
+                maxLines: 1,
+                softWrap: false,
+                textScaler: labelScaler,
+                style: labelStyle,
+              ),
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(
+                  context,
+                ).copyWith(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                child: _ReaderPageSlider(
+                  value: current.toDouble(),
+                  max: math.max(1, count - 1).toDouble(),
+                  divisions: math.max(1, count - 1),
+                  enabled: _enabled,
+                  generation: _generation,
+                  desktop: widget.desktop,
+                  chapterTitle: widget.chapterTitle,
+                  onChangeStart: (value) {
+                    _dragging = true;
+                    widget.onChangeStart(value.round());
+                  },
+                  onChanged: (value) {
+                    final page = value.round();
+                    if (mounted && page != _visibleCurrent) {
+                      setState(() => _visibleCurrent = page);
+                    }
+                    widget.onChanged(page);
+                  },
+                  onChangeEnd: (value) {
+                    widget.onChangeEnd(value.round());
+                    _dragging = false;
+                    if (!mounted) return;
+                    final beforeCurrent = _visibleCurrent;
+                    final beforeCount = _count;
+                    final beforeEnabled = _enabled;
+                    final beforeGeneration = _generation;
+                    _readSnapshot();
+                    if (_current != beforeCurrent ||
+                        _count != beforeCount ||
+                        _enabled != beforeEnabled ||
+                        _generation != beforeGeneration) {
+                      setState(() => _visibleCurrent = _current);
+                    }
+                  },
+                  onCancel: () {
+                    _dragging = false;
+                    widget.onCancel();
+                    _schedulePostFrameRefresh();
+                  },
+                ),
+              ),
+            ),
+            Text(
+              '${current + 1}/$count',
+              maxLines: 1,
+              softWrap: false,
+              textScaler: labelScaler,
+              style: labelStyle,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 extension _ReaderPageConfiguration on _ReaderPageState {
   Future<void> _showReaderCharacters() => showReaderCharacterSheet(
     context,
@@ -213,7 +434,7 @@ extension _ReaderPageConfiguration on _ReaderPageState {
     if (target != _index) {
       await _jumpToChapter(target, navigationGeneration: generation);
     }
-    await WidgetsBinding.instance.endOfFrame;
+    await _awaitChapterLayoutReady();
     if (_nativeEpub && !await _awaitEpubReady(scene.chapterId)) return;
     if (!mounted || generation != _readerNavigationGeneration) return;
     if (_chapter.itemId != scene.chapterId || _error != null) {
@@ -295,81 +516,40 @@ extension _ReaderPageConfiguration on _ReaderPageState {
         desktop &&
         _menuSettings.text('progressBarBehavior', 'page') == 'chapter' &&
         _chapters.isNotEmpty;
-    final count = chapters ? _chapters.length : _readerPageCount ?? 1;
-    final current = chapters
-        ? (_desktopSeek ?? _index).clamp(0, count - 1)
-        : _currentReaderPageIndex(count);
-    final enabled = count > 1 && !_loading && _progressReady;
-    void seek(double value) => _setState(() => _desktopSeek = value.round());
-    final labelStyle = TextStyle(
-      color: preset.paletteOf(context).mutedTextColor,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    final labelScaler = MediaQuery.textScalerOf(
-      context,
-    ).clamp(maxScaleFactor: 1.35);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final showPrefix = constraints.maxWidth >= 190;
-        return Row(
-          children: [
-            if (showPrefix)
-              Text(
-                chapters ? '全书' : '本章',
-                maxLines: 1,
-                softWrap: false,
-                textScaler: labelScaler,
-                style: labelStyle,
-              ),
-            Expanded(
-              child: SliderTheme(
-                data: SliderTheme.of(
-                  context,
-                ).copyWith(padding: const EdgeInsets.symmetric(horizontal: 8)),
-                child: _ReaderPageSlider(
-                  value: current.toDouble(),
-                  max: math.max(1, count - 1).toDouble(),
-                  divisions: math.max(1, count - 1),
-                  enabled: enabled,
-                  generation: _loadGeneration,
-                  desktop: desktop,
-                  chapterTitle: chapters
-                      ? (index) =>
-                            _chapters[index.clamp(0, _chapters.length - 1)]
-                                .title
-                      : null,
-                  onChangeStart: chapters
-                      ? seek
-                      : (value) => _startChapterPagePreview(value.round()),
-                  onChanged: chapters
-                      ? seek
-                      : (value) => _onChapterPageSliderChanged(value.round()),
-                  onChangeEnd: chapters
-                      ? (value) {
-                          _setState(() => _desktopSeek = null);
-                          if (value.round() != _index) {
-                            unawaited(_jumpToChapter(value.round()));
-                          }
-                        }
-                      : (value) => _commitChapterPage(value.round()),
-                  onCancel: chapters
-                      ? () {
-                          _desktopSeek = null;
-                        }
-                      : _cancelChapterPagePreview,
-                ),
-              ),
-            ),
-            Text(
-              '${current + 1}/$count',
-              maxLines: 1,
-              softWrap: false,
-              textScaler: labelScaler,
-              style: labelStyle,
-            ),
-          ],
-        );
-      },
+    int count() => chapters ? _chapters.length : _readerPageCount ?? 1;
+    return _ReaderPageProgressControl(
+      preset: preset,
+      desktop: desktop,
+      chapterTitle: chapters
+          ? (index) => _chapters[index.clamp(0, _chapters.length - 1)].title
+          : null,
+      scrollController: _scrollController,
+      visibility: _controlsVisibility,
+      countOf: count,
+      currentIndexOf: chapters
+          ? (total) => (_desktopSeek ?? _index).clamp(0, total - 1)
+          : _currentReaderPageIndex,
+      enabledOf: () => count() > 1 && !_loading && _progressReady,
+      generationOf: () => _loadGeneration,
+      onChangeStart: chapters
+          ? (index) => _setState(() => _desktopSeek = index)
+          : _startChapterPagePreview,
+      // The progress control repaints its own drag preview. Keep the dock
+      // mounted if the pointer leaves it, without rebuilding the reader.
+      onChanged: chapters
+          ? (index) => _desktopSeek = index
+          : _onChapterPageSliderChanged,
+      onChangeEnd: chapters
+          ? (index) {
+              _setState(() => _desktopSeek = null);
+              if (index != _index) unawaited(_jumpToChapter(index));
+            }
+          : _commitChapterPage,
+      onCancel: chapters
+          ? () {
+              _desktopSeek = null;
+            }
+          : _cancelChapterPagePreview,
     );
   }
 
@@ -434,7 +614,17 @@ extension _ReaderPageConfiguration on _ReaderPageState {
   void _onRuleConfigurationChanged() {
     if (!mounted || !_preferencesReady) return;
     _captureScrollProgress(updateTextOffset: true);
-    _setState(() => _chapterLayout = null);
+    final current = _chapterLayout;
+    final restyled = current?.withRuleRestyle(
+      ReaderRuleResolver(preferences: current.spec.preferences),
+    );
+    _setState(() {
+      _chapterLayout = restyled;
+      _foregroundLayoutJob = null;
+      _preparedLayouts.clear();
+      _preparedLayoutJob = null;
+      _layoutPrebuildQueue.clear();
+    });
   }
 
   void _syncKeepLight() {

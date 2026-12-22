@@ -125,7 +125,9 @@ extension _DesktopReaderHistory on _ReaderPageState {
           isCurrent: current,
         );
         if (!current()) return;
-        await WidgetsBinding.instance.endOfFrame;
+        // A long chapter may need several layout slices before the
+        // destination offset can be resolved against its new geometry.
+        await _awaitChapterLayoutReady();
       }
       if (!current() || _chapter.itemId != target.chapter || _error != null) {
         return;

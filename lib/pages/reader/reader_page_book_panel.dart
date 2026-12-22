@@ -180,7 +180,7 @@ extension _ReaderBookPanel on _ReaderPageState {
       if (target != _index) {
         await _jumpToChapter(target, navigationGeneration: generation);
       }
-      await WidgetsBinding.instance.endOfFrame;
+      await _awaitChapterLayoutReady();
       if (_nativeEpub && !await _awaitEpubReady(chapterId)) return;
       if (!mounted ||
           generation != _readerNavigationGeneration ||
