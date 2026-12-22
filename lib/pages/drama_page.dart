@@ -2149,7 +2149,9 @@ class _DramaPageState extends ConsumerState<DramaPage>
       ),
     );
     return DramaFeedOrientation(
-      enabled: isVideoFlow && _openingId == null,
+      // The feed still owns the screen while the catalogue loads. The route
+      // animation hands orientation over when the player is actually pushed.
+      enabled: isVideoFlow,
       shellIndex: widget.shellIndex,
       child: content,
     );

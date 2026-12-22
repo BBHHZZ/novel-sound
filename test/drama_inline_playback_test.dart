@@ -58,6 +58,7 @@ class _Session {
   final contentCalls = <String>[];
   final store = ControlledReaderStore();
   Object? failure;
+  Completer<void>? directoryGate;
 
   /// Items per tab the fake backend answers with. Mutable on purpose: a test
   /// flips it to 0 and re-loads to drive the feed empty mid-playback.
@@ -117,6 +118,7 @@ class _Session {
         enabled: tickerEnabled,
         child: DramaPage(
           directoryLoader: (id, tab) async {
+            if (directoryGate != null) await directoryGate!.future;
             directoryCalls.add('$id:$tab');
             return [
               [
@@ -772,6 +774,51 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  for (final (entry, empty) in [
+    ('drama_episode_pill', false),
+    ('drama_fullscreen_button', false),
+    ('drama_episode_pill', true),
+  ]) {
+    testWidgets('等待目录时保持倒置，进入播放页才交接 $entry (empty=$empty)', (tester) async {
+      const channel = MethodChannel('fqapp/reader');
+      final modes = <int?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'setReaderOrientation') {
+          modes.add((call.arguments as Map)['orientation'] as int?);
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        DramaOrientation.current.value = DramaOrientation.system;
+      });
+      DramaOrientation.current.value = DramaOrientation.inverted;
+      final session = _Session(hasFirstFrame: true);
+      await _mount(tester, session);
+      if (empty) session.episodeCount = 0;
+      final gate = session.directoryGate = Completer<void>();
+      await tester.tap(find.byKey(Key(entry)));
+      await _flush(tester);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byType(PlayerPage), findsNothing);
+      expect(find.byType(DramaPage), findsOneWidget);
+      expect(modes, [4]);
+      gate.complete();
+      await _flush(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      await _flush(tester);
+      if (empty) {
+        expect(find.byType(PlayerPage), findsNothing);
+        expect(find.byType(DramaPage), findsOneWidget);
+        expect(modes, [4]);
+        return;
+      }
+      expect(find.byType(PlayerPage), findsOneWidget);
+      expect(modes, entry == 'drama_episode_pill' ? [4, null, 4] : [4, null]);
+    });
+  }
 
   testWidgets('推荐流长按选择自动翻转，离开短剧释放，返回恢复并可重载', (tester) async {
     const channel = MethodChannel('fqapp/reader');

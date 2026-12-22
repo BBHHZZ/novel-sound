@@ -52,14 +52,21 @@ extension _VideoPlayerChromeSystemUi on _VideoPlayerChromeState {
         // Android 15+ ignores Flutter's legacy immersiveSticky under
         // edge-to-edge (target SDK 36); the Android host hides the bars with
         // WindowInsetsController instead (#176).
-        await PlayerSystemUi.hide();
+        if (!_routeCovered) await PlayerSystemUi.hide();
+        if (!mounted || !_fullScreen) return;
         // 全屏方向跟片源走：竖版片源铺满竖屏（点「全屏」不该把 9:16 的画面
         // 转成横屏、留一圈黑边），横版片源沿用官方 `ShortSeriesLandActivity`
         // 的 `userLandscape`。尺寸未知（连播切集的新播放器）时不发请求，
         // 免得把正在看的方向翻一下（issue #59）。
         final orientations = _fullScreenOrientationsForSource;
         if (orientations != null) {
-          await _setOrientation(orientations);
+          // Listen mode may return a different episode before the reverse
+          // transition finishes. Keep the new target without rotating its route.
+          if (_routeCovered) {
+            _playerOrientation = orientations;
+          } else {
+            await _setOrientation(orientations);
+          }
         }
       } else if (pinPortrait) {
         _portraitPinned = true;
@@ -141,12 +148,21 @@ extension _VideoPlayerChromeSystemUi on _VideoPlayerChromeState {
   Future<void> _setOrientation(List<DeviceOrientation>? request) async {
     final previous = _playerOrientation;
     _playerOrientation = request;
-    final mode = mounted && !_routeCovered ? _dramaMode : null;
+    var mode = mounted && !_routeCovered ? _dramaMode : null;
     if (mode != null &&
         !(request?.contains(DeviceOrientation.landscapeLeft) ?? false)) {
       if (!_usingDramaOrientation && previous != null && previous.isNotEmpty) {
         await SystemChrome.setPreferredOrientations(const []);
         if (!mounted || _routeCovered) return;
+        // A switch back to default while clearing the pin has no active
+        // native session to close. Restore the player request in this handoff.
+        mode = _dramaMode;
+        if (mode == null) {
+          if (request != null && request.isNotEmpty) {
+            await SystemChrome.setPreferredOrientations(request);
+          }
+          return;
+        }
       }
       _usingDramaOrientation = true;
       await _orientationDevice.syncOrientation(mode);
@@ -200,14 +216,22 @@ extension _VideoPlayerChromeSystemUi on _VideoPlayerChromeState {
       }
       return;
     }
-    _onDramaOrientationChanged();
     if (_portraitPinSuspended) {
       _portraitPinSuspended = false;
       _portraitPinned = true;
       _queueSystemUi(() => _restoreSystemUi());
     } else if (_fullScreen) {
-      // 回到全屏播放页：重新沉浸（#176）。
-      _queueSystemUi(() => PlayerSystemUi.hide());
+      // Restore the latest source and preference only once the route is visible.
+      _queueSystemUi(() async {
+        if (!mounted || !_fullScreen || _routeCovered) return;
+        await PlayerSystemUi.hide();
+        if (!mounted || !_fullScreen || _routeCovered) return;
+        await _setOrientation(
+          _fullScreenOrientationsForSource ?? _playerOrientation,
+        );
+      });
+    } else {
+      _onDramaOrientationChanged();
     }
   }
 
