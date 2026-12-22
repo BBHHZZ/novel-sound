@@ -272,6 +272,7 @@ class _ShuqiDetailPageState extends State<ShuqiDetailPage> {
       ),
     );
     if (replace) {
+      if (ModalRoute.isCurrentOf(context) != true) return;
       await Navigator.pushReplacement(context, route);
       return;
     }
