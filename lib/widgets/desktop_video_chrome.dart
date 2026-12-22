@@ -41,6 +41,9 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
   VideoPlayerChrome get c => widget.configuration;
   bool get _windowsHongguo => isWindowsDesktop && c.shortSeries;
   bool _visible = true;
+  final _playerFocus = FocusNode();
+  final _transportFocus = FocusNode();
+  bool _keyboardNavigation = false;
   bool _dockCollapsed = false;
   bool _clearScreen = false;
   bool _miniHovered = false;
@@ -86,7 +89,8 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
       }),
     );
     _volume = c.defaultMute ? 0 : PlayerPanelPreferences.volumeLevel;
-    DesktopPlatform.fullscreen.addListener(_syncCleanScreenShell);
+    DesktopPlatform.fullscreen.addListener(_fullscreenChanged);
+    if (_windowsHongguo && DesktopPlatform.fullscreen.value) _scheduleHide();
     DesktopPlatform.miniWindowMode.addListener(_syncCleanScreenShell);
   }
 
@@ -109,6 +113,16 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     if (oldWidget.configuration.currentIndex != c.currentIndex) {
       _ensureCatalogCurrentVisible();
     }
+    final previous = oldWidget.configuration;
+    if (_windowsHongguo &&
+        DesktopPlatform.fullscreen.value &&
+        (previous.playing != c.playing ||
+            previous.enabled != c.enabled ||
+            previous.transientPlaybackGap != c.transientPlaybackGap ||
+            previous.player != c.player)) {
+      if (!c.playing && !c.transientPlaybackGap) _visible = true;
+      if (_visible && c.playing) _scheduleHide();
+    }
     if (oldWidget.routeVisible != widget.routeVisible ||
         oldWidget.configuration.seriesTitle != c.seriesTitle ||
         oldWidget.configuration.title != c.title) {
@@ -127,6 +141,11 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     return _windowsHongguo
         ? (c.currentEpisodeVertical == false ? 16 / 9 : 9 / 16)
         : 16 / 9;
+  }
+
+  void _fullscreenChanged() {
+    _syncCleanScreenShell();
+    if (_windowsHongguo && DesktopPlatform.fullscreen.value) _show();
   }
 
   void _syncCleanScreenShell() {
@@ -178,10 +197,12 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
 
   @override
   void dispose() {
-    DesktopPlatform.fullscreen.removeListener(_syncCleanScreenShell);
+    DesktopPlatform.fullscreen.removeListener(_fullscreenChanged);
     DesktopPlatform.miniWindowMode.removeListener(_syncCleanScreenShell);
     DesktopShellState.clearPlayerCleanScreen(_cleanScreenOwner);
     _hide?.cancel();
+    _playerFocus.dispose();
+    _transportFocus.dispose();
     _positionSub?.cancel();
     _catalogController.dispose();
     _position.dispose();
@@ -195,10 +216,23 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
   }
 
   void _show() {
-    _hide?.cancel();
     if (!_visible) setState(() => _visible = true);
+    _scheduleHide();
+  }
+
+  void _showFromPointer(PointerEvent _) {
+    _keyboardNavigation = false;
+    _show();
+  }
+
+  void _scheduleHide() {
+    _hide?.cancel();
     _hide = Timer(const Duration(seconds: 3), () {
       if (mounted && c.playing && _scrub == null) {
+        if (_transportFocus.hasFocus) {
+          if (_keyboardNavigation) return;
+          _playerFocus.requestFocus();
+        }
         setState(() => _visible = false);
       }
     });
@@ -262,6 +296,25 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
         !keyboard.isAltPressed &&
         !keyboard.isMetaPressed &&
         !keyboard.isShiftPressed;
+    if (key == LogicalKeyboardKey.tab &&
+        _windowsHongguo &&
+        DesktopPlatform.fullscreen.value &&
+        !_clearScreen &&
+        !keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isMetaPressed) {
+      _keyboardNavigation = true;
+      final hidden = !_visible;
+      _show();
+      if (!hidden) return KeyEventResult.ignored;
+      // Re-enable the transport before traversing it on the first Tab.
+      final backwards = keyboard.isShiftPressed;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_playerFocus.hasPrimaryFocus) return;
+        backwards ? _playerFocus.previousFocus() : _playerFocus.nextFocus();
+      });
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.space && noModifiers) {
       unawaited(_toggle());
     } else if (key == LogicalKeyboardKey.arrowLeft && noModifiers) {
@@ -617,6 +670,20 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     if (!canDock) unawaited(_showCatalog());
   }
 
+  Widget _fullscreenTransport(Widget transport) => Focus(
+    focusNode: _transportFocus,
+    canRequestFocus: false,
+    descendantsAreFocusable: _visible,
+    child: IgnorePointer(
+      ignoring: !_visible,
+      child: AnimatedOpacity(
+        opacity: _visible ? 1 : 0,
+        duration: const Duration(milliseconds: 150),
+        child: transport,
+      ),
+    ),
+  );
+
   Widget _hongguoTransport(bool full, bool canDock) => SizedBox(
     height: 88,
     child: StreamBuilder<Duration>(
@@ -657,6 +724,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                     onChangeEnd: (value) {
                       unawaited(_seek(Duration(milliseconds: value.round())));
                       setState(() => _scrub = null);
+                      _show();
                     },
                   ),
                 ),
@@ -1406,6 +1474,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
             }
           },
           child: Focus(
+            focusNode: _playerFocus,
             autofocus: true,
             onKeyEvent: _key,
             child: Scaffold(
@@ -1795,8 +1864,8 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                     children: [
                       Expanded(
                         child: MouseRegion(
-                          onHover: (_) => _show(),
-                          onEnter: (_) => _show(),
+                          onHover: _showFromPointer,
+                          onEnter: _showFromPointer,
                           child: Column(
                             children: [
                               if (!full)
@@ -1811,7 +1880,11 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                             left: 0,
                                             right: 0,
                                             bottom: 0,
-                                            child: transport,
+                                            child: _windowsHongguo
+                                                ? _fullscreenTransport(
+                                                    transport,
+                                                  )
+                                                : transport,
                                           ),
                                         ],
                                       )

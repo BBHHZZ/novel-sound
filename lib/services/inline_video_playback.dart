@@ -182,6 +182,7 @@ class InlineVideoPlayback {
   bool _progressDirty = false;
   bool _wantsPlay = true;
   bool _playIssued = false;
+  bool _automaticEpisode = false;
   bool _disposed = false;
   bool _reusedFromPool = false;
 
@@ -204,6 +205,9 @@ class InlineVideoPlayback {
   /// exactly that) leaves [wantsPlay] true but has already been past the play
   /// step, so this is false for them.
   bool get awaitingPlayback => _wantsPlay && !_playIssued;
+
+  bool get autoAdvancing =>
+      _automaticEpisode && awaitingPlayback && error.value == null;
 
   /// Shared desktop transport; ownership remains with this session.
   NativePlayer? get player => _player;
@@ -242,8 +246,10 @@ class InlineVideoPlayback {
       generation == _generation &&
       (player == null || identical(player, _player));
 
+  // A direct desktop pause clears playWhenReady before the decoder stops.
+  // Its stale playing flag must not override that request.
   bool _playbackRequested(NativePlayer player) =>
-      player.playing || (player.playWhenReady && !player.completed);
+      player.playWhenReady && (player.playing || !player.completed);
 
   Future<Map<String, dynamic>> _content(
     String itemId, {
@@ -309,7 +315,9 @@ class InlineVideoPlayback {
     MediaItem series, {
     int? startEpisodeIndex,
     Duration? startPosition,
+    bool autoAdvance = false,
   }) {
+    _automaticEpisode = autoAdvance;
     _silentMediaRetriesLeft = 1;
     return _activate(
       series,
@@ -1026,6 +1034,13 @@ class InlineVideoPlayback {
       player.firstFrameStream.listen((_) {
         if (_current(generation, player)) _onFirstFrame(player, generation);
       }),
+      // On replay, the previous completion can still be set when play is
+      // requested. Reconcile again when the decoder actually starts.
+      player.playingStream.listen((_) {
+        if (_current(generation, player)) {
+          playing.value = _playbackRequested(player);
+        }
+      }),
       player.playWhenReadyStream.listen((requested) {
         if (_current(generation, player)) {
           if (isWindowsDesktop) {
@@ -1049,7 +1064,9 @@ class InlineVideoPlayback {
         final index = _activeIndex;
         if (series == null || index == null) return;
         if (index + 1 < _episodes.length) {
-          unawaited(activate(series, startEpisodeIndex: index + 1));
+          unawaited(
+            activate(series, startEpisodeIndex: index + 1, autoAdvance: true),
+          );
           return;
         }
         playing.value = false;

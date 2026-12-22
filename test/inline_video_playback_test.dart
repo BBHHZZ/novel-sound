@@ -376,6 +376,7 @@ void main() {
     players.single.emitCompleted();
     players.single.emitCompleted();
     await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(session.autoAdvancing, isTrue);
     expect(players, hasLength(1), reason: '旧解码器还在释放中，新解码器不能开始创建');
     expect(players.single.calls, contains('dispose'));
     expect(
@@ -397,16 +398,26 @@ void main() {
     expect(players[1].calls, contains('play'));
     expect(session.activeEpisodeIndex, 1);
     expect(session.activeVid.value, 'a-2');
+    expect(session.autoAdvancing, isFalse);
 
     // A direct desktop pause clears NativePlayer's play intent while the
     // session's broader playback intent remains true.
-    await players[1].pause();
+    expect(session.playing.value, isTrue);
+    // The intent arrives before the decoder reports that it has stopped.
+    players[1].playbackRequested = false;
+    players[1].playWhenReadyEvents.add(false);
+    expect(players[1].playing, isTrue);
+    expect(session.playing.value, isFalse);
+    players[1].isPlaying = false;
+    players[1].playingEvents.add(false);
+    expect(session.playing.value, isFalse);
     players[1].emitCompleted();
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(players, hasLength(2));
     expect(session.activeEpisodeIndex, 1);
 
     await players[1].play();
+    expect(session.playing.value, isTrue);
     players[1].emitCompleted();
     for (var i = 0; i < 20 && players.length < 3; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -423,6 +434,7 @@ void main() {
     players[2].emitCompleted();
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(players, hasLength(3), reason: 'the last episode must stay stopped');
+    expect(session.autoAdvancing, isFalse);
     expect(session.activeEpisodeIndex, 2);
     expect(session.playing.value, isFalse);
     expect(session.wantsPlay, isTrue, reason: 'EOF must remain replayable');
