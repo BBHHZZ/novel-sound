@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fqapp/models/book_comment.dart';
+import 'package:fqapp/models/book_detail.dart';
 import 'package:fqapp/models/comment_reply.dart';
 import 'package:fqapp/widgets/comment_images.dart';
 import 'package:fqapp/widgets/detail/detail_comment_tile.dart';
@@ -135,6 +136,107 @@ void main() {
     expect(firstReplyAuthor.dy, closeTo(firstReplyOwner.dy, 1));
     expect(firstReplyAuthor.dx, lessThan(firstReplyOwner.dx));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('原始 JSON：书评楼中楼保持本书作者、楼主、作者赞过和回复对象', (tester) async {
+    const asset = '0123456789abcdef0123456789abcdef';
+    final detail = BookDetail.fromPayload({
+      'data': {
+        'book_id': 'book-1',
+        'book_name': '书名',
+        'author': '写书人',
+        'author_id': '2_123',
+        'author_info': {'user_name': '写书人'},
+      },
+    });
+    expect(detail.author.id, '2_123');
+    final comment = BookComment.fromRaw({
+      'comment_id': 'c1',
+      'text': '书评正文',
+      'reply_count': 3,
+      'has_author_digg': true,
+      'user_info': {
+        'user_id': '42',
+        'user_name': '书友',
+        'user_avatar': 'https://p1.example.test/avatar/$asset~small.jpeg',
+      },
+    })!;
+    await pump(
+      tester,
+      DetailCommentTile(
+        comment: comment,
+        bookAuthorId: detail.author.id,
+        replyLoader: (_) async => CommentReplyPage.fromPayload({
+          'code': 0,
+          'data': {
+            'reply_list': [
+              {
+                'reply_id': 'r1',
+                'Common': {
+                  'content': {'text': '作者回复'},
+                  'user_info': {
+                    'base_info': {
+                      'user_id': '123',
+                      'user_name': '写书人',
+                      'user_avatar':
+                          'https://p2.example.test/avatar/$asset~large.jpeg',
+                    },
+                    'user_id': '123',
+                  },
+                },
+              },
+              {
+                'reply_id': 'r2',
+                'reply_to_reply_id': 'r1',
+                'Common': {
+                  'content': {'text': '楼主回复'},
+                  'user_info': {
+                    'base_info': {
+                      'user_id': '42',
+                      'user_name': '改名后',
+                      'user_avatar':
+                          'https://p3.example.test/other/ffffffffffffffffffffffffffffffff.png',
+                    },
+                    'user_id': '42',
+                  },
+                },
+              },
+              {
+                'reply_id': 'r3',
+                'reply_to_user_info': {
+                  'user_info': {
+                    'base_info': {'user_id': '42'},
+                    'user_id': '#_masked',
+                  },
+                },
+                'Common': {
+                  'content': {'text': '回复楼主'},
+                  'user_info': {
+                    'base_info': {'user_id': '789', 'user_name': '读者丙'},
+                    'user_id': '789',
+                  },
+                },
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('detail_reply_toggle_c1')));
+    await tester.pumpAndSettle();
+    expect(find.text('作者赞过'), findsOneWidget);
+    expect(find.text('本书作者'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('本书作者')).dy,
+      closeTo(tester.getCenter(find.text('写书人')).dy, 1),
+    );
+    expect(find.text('楼主'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('楼主')).dy,
+      closeTo(tester.getCenter(find.text('改名后')).dy, 1),
+    );
+    expect(find.textContaining('回复 @写书人', findRichText: true), findsOneWidget);
+    expect(find.textContaining('回复 @书友', findRichText: true), findsNWidgets(2));
   });
 
   testWidgets('折叠书评只在显式展开时显示正文及配图', (tester) async {

@@ -51,10 +51,10 @@ class CommentReply {
   bool isByCommenter(BookComment comment) {
     if (sameCommentAccount(userId, comment.userId)) return true;
     // Legacy paragraph lists can mask the poster's ID while replies use
-    // numeric IDs. Never override two comparable IDs or rely on a name alone.
-    final normalizedId = commentAccountId(userId);
-    if (!comment.userId.startsWith('#') ||
-        (int.tryParse(normalizedId) ?? 0) <= 0 ||
+    // numeric IDs. Only a masked parent may fall back to identical nickname
+    // and private avatar; two explicit accounts never get overridden.
+    if (!isMaskedCommentAccount(comment.userId) ||
+        !isNumericCommentAccount(userId) ||
         userName.isEmpty ||
         userName != comment.userName) {
       return false;
@@ -183,7 +183,8 @@ String _replyToUserId(dynamic raw) {
   final user = raw['user_info'];
   final userMap = user is Map ? user : raw;
   final base = userMap['base_info'];
-  return _string(userMap['user_id'] ?? (base is Map ? base['user_id'] : null));
+  final baseMap = base is Map ? base : const {};
+  return commentUserId(baseMap, userMap);
 }
 
 /// A page of replies plus whether more remain.

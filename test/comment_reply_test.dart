@@ -174,6 +174,213 @@ void main() {
         '回复 @用户',
       );
     });
+
+    test('原始 JSON：内层掩码账号由外层数字账号补全后，只有真实楼主被标注', () {
+      final page = parseParagraphComments({
+        'code': 0,
+        'data': {
+          'data_list': [
+            {
+              'comment': {
+                'comment_id': 'c1',
+                'common': {
+                  'content': {'text': '主评论'},
+                  'user_info': {
+                    'base_info': {
+                      'user_id': '#_masked',
+                      'user_name': '林',
+                      'user_avatar':
+                          'https://p1.example.test/avatar/$asset~small.jpeg?x=1',
+                    },
+                    'user_id': 123,
+                  },
+                },
+                'stat': {'reply_count': 2},
+              },
+            },
+          ],
+        },
+      });
+      final comment = page.comments.single;
+      expect(comment.userId, '123');
+
+      final replies = CommentReplyPage.fromPayload({
+        'code': 0,
+        'data': {
+          'reply_list': [
+            {
+              'reply_id': 'r456',
+              'Common': {
+                'content': {'text': '同名同头像'},
+                'user_info': {
+                  'base_info': {
+                    'user_id': '456',
+                    'user_name': '林',
+                    'user_avatar':
+                        'https://p2.example.test/avatar/$asset~large.jpeg?x=2',
+                  },
+                  'user_id': '456',
+                },
+              },
+            },
+            {
+              'reply_id': 'r123',
+              'Common': {
+                'content': {'text': '改昵称换头像'},
+                'user_info': {
+                  'base_info': {
+                    'user_id': '123',
+                    'user_name': '改名后',
+                    'user_avatar':
+                        'https://p3.example.test/other/ffffffffffffffffffffffffffffffff.png',
+                  },
+                  'user_id': 123,
+                },
+              },
+            },
+          ],
+        },
+      });
+      expect(replies.replies[0].isByCommenter(comment), isFalse);
+      expect(replies.replies[1].isByCommenter(comment), isTrue);
+      expect(replies.threadOwnerId(comment), '123');
+    });
+
+    test('原始 JSON：仅掩码时保留昵称头像联合推断，默认头像与跨页冲突均不猜楼主', () {
+      Map<String, dynamic> commentPayload(String avatar, {String? outerId}) => {
+        'code': 0,
+        'data': {
+          'data_list': [
+            {
+              'comment': {
+                'comment_id': 'c1',
+                'common': {
+                  'content': {'text': '主评论'},
+                  'user_info': {
+                    'base_info': {
+                      'user_id': '#_masked',
+                      'user_name': '林',
+                      'user_avatar': avatar,
+                    },
+                    'user_id': ?outerId,
+                  },
+                },
+                'stat': {'reply_count': 1},
+              },
+            },
+          ],
+        },
+      };
+      Map<String, dynamic> replyPayload(
+        String id,
+        String userId,
+        String name,
+        String avatar,
+      ) => {
+        'code': 0,
+        'data': {
+          'reply_list': [
+            {
+              'reply_id': id,
+              'Common': {
+                'content': {'text': '回复 $id'},
+                'user_info': {
+                  'base_info': {
+                    'user_id': userId,
+                    'user_name': name,
+                    'user_avatar': avatar,
+                  },
+                  'user_id': userId,
+                },
+              },
+            },
+          ],
+        },
+      };
+      const privateAvatar =
+          'https://p1.example.test/avatar/$asset~small.jpeg?x=1';
+      final comment = parseParagraphComments(
+        commentPayload(privateAvatar),
+      ).comments.single;
+      expect(comment.userId, '#_masked');
+      final matching = CommentReplyPage.fromPayload(
+        replyPayload(
+          'r1',
+          '456',
+          '林',
+          'https://p2.example.test/avatar/$asset~large.jpeg?x=2',
+        ),
+      );
+      expect(matching.threadOwnerId(comment), '456');
+
+      const sharedAvatar =
+          'https://p3-novel.byteimg.com/img/novel-static/$asset~tplv-1yzifmftcy-expand:200:0:0.png';
+      final defaultAvatarReply = CommentReplyPage.fromPayload(
+        replyPayload('r2', '789', '林', sharedAvatar),
+      ).replies.single;
+      expect(defaultAvatarReply.isByCommenter(comment), isFalse);
+
+      final page1 = CommentReplyPage.fromPayload(
+        replyPayload(
+          'r1',
+          '456',
+          '林',
+          'https://p2.example.test/avatar/$asset~large.jpeg?x=2',
+        ),
+      );
+      final page2 = CommentReplyPage.fromPayload(
+        replyPayload(
+          'r3',
+          '789',
+          '林',
+          'https://p2.example.test/avatar/$asset~large.jpeg?x=2',
+        ),
+      );
+      final combined = CommentReplyPage(
+        replies: [...page1.replies, ...page2.replies],
+      );
+      expect(combined.threadOwnerId(comment), isNull);
+
+      final onlyMasked = parseParagraphComments(
+        commentPayload(privateAvatar, outerId: '#_other'),
+      ).comments.single;
+      expect(onlyMasked.userId, '#_masked');
+    });
+  });
+
+  group('commentUserId', () {
+    test('内层有效账号优先，内层掩码或缺省时才采用外层数字账号', () {
+      expect(commentUserId({'user_id': '#_masked'}, {'user_id': 123}), '123');
+      expect(
+        commentUserId({'user_id': '#_masked'}, {'user_id': '2_123'}),
+        '123',
+      );
+      expect(commentUserId({'user_id': '456'}, {'user_id': '123'}), '456');
+      expect(commentUserId({'user_id': '2_456'}, {'user_id': '123'}), '456');
+      expect(commentUserId({'user_id': '0'}, {'user_id': '123'}), '123');
+      expect(commentUserId({'user_id': '-1'}, {'user_id': '123'}), '123');
+      expect(commentUserId({'user_id': 'null'}, {'user_id': '123'}), '123');
+      expect(commentUserId({'user_id': '2_0'}, {'user_id': '123'}), '123');
+      expect(commentUserId(const {}, {'user_id': 123}), '123');
+      expect(commentUserId({'user_id': '#_masked'}, const {}), '#_masked');
+      expect(
+        commentUserId({'user_id': '#_masked'}, {'user_id': '#_other'}),
+        '#_masked',
+      );
+      expect(
+        commentUserId({'user_id': 'review-author'}, {'user_id': '123'}),
+        'review-author',
+      );
+      expect(
+        commentUserId(const {}, {'user_id': 'review-author'}),
+        'review-author',
+      );
+      expect(commentUserId({'user_id_str': '123'}, {'user_id_str': '123'}), '');
+      expect(
+        commentUserId({'user_id_str': '123'}, {'user_id': '#_masked'}),
+        '#_masked',
+      );
+    });
   });
 
   group('CommentReplyPage', () {

@@ -119,6 +119,8 @@ class BookComment {
     if (text.isEmpty && imageUrls.isEmpty) return null;
     final user = raw['user_info'];
     final userMap = user is Map ? user : const {};
+    final base = userMap['base_info'];
+    final baseMap = base is Map ? base : const {};
     return BookComment(
       id: _string(raw['comment_id']),
       text: text,
@@ -129,7 +131,7 @@ class BookComment {
       readSeconds: _int(raw['read_duration']),
       createdAt: _timestamp(raw['create_timestamp']),
       userName: _string(userMap['user_name']),
-      userId: _string(userMap['user_id']),
+      userId: commentUserId(baseMap, userMap),
       userAvatar: parseCommentAvatarUrl(userMap['user_avatar']),
       isAuthor: userMap['is_author'] == true,
       authorLiked: _authorLikedOf(raw),
