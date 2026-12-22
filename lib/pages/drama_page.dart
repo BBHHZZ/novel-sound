@@ -2657,6 +2657,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
                   currentIndex: _inline.activeEpisodeIndex ?? 0,
                   duration: _inline.duration.value,
                   playing: _inline.playing.value,
+                  transientPlaybackGap: _inline.autoAdvancing,
                   enabled: _inline.player?.isCreated ?? false,
                   shortSeries: true,
                   onSelectEpisode: (index) =>

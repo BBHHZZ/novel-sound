@@ -182,6 +182,7 @@ class InlineVideoPlayback {
   bool _progressDirty = false;
   bool _wantsPlay = true;
   bool _playIssued = false;
+  bool _automaticEpisode = false;
   bool _disposed = false;
   bool _reusedFromPool = false;
 
@@ -204,6 +205,9 @@ class InlineVideoPlayback {
   /// exactly that) leaves [wantsPlay] true but has already been past the play
   /// step, so this is false for them.
   bool get awaitingPlayback => _wantsPlay && !_playIssued;
+
+  bool get autoAdvancing =>
+      _automaticEpisode && awaitingPlayback && error.value == null;
 
   /// Shared desktop transport; ownership remains with this session.
   NativePlayer? get player => _player;
@@ -309,7 +313,9 @@ class InlineVideoPlayback {
     MediaItem series, {
     int? startEpisodeIndex,
     Duration? startPosition,
+    bool autoAdvance = false,
   }) {
+    _automaticEpisode = autoAdvance;
     _silentMediaRetriesLeft = 1;
     return _activate(
       series,
@@ -1049,7 +1055,9 @@ class InlineVideoPlayback {
         final index = _activeIndex;
         if (series == null || index == null) return;
         if (index + 1 < _episodes.length) {
-          unawaited(activate(series, startEpisodeIndex: index + 1));
+          unawaited(
+            activate(series, startEpisodeIndex: index + 1, autoAdvance: true),
+          );
           return;
         }
         playing.value = false;

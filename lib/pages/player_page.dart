@@ -170,6 +170,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   // 小米公平运行内存 KILL 广播的刷盘注销函数，见 reader_page.dart。
   VoidCallback? _unregisterFairMemoryFlush;
   bool _initVideo = false;
+  bool _autoAdvancing = false;
   bool _paging = false;
   final GlobalKey _pipVideoRectKey = GlobalKey();
   bool _pipEntryPending = false;
@@ -688,6 +689,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   Future<void> _loadVideo({
     bool refresh = false,
     bool autoplay = true,
+    bool autoAdvance = false,
     bool silent = false,
     DecoderRetry? decoderRetry,
     String? avoidVariant,
@@ -749,6 +751,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _watchTime.reset();
     setState(() {
       _initVideo = true;
+      if (!silent && recovery == null) _autoAdvancing = autoAdvance;
       _error = null;
       _failureReport = null;
       _duration = Duration.zero;
@@ -1083,6 +1086,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     unawaited(_teardownPlayer());
     setState(() {
       _error = issue;
+      _autoAdvancing = false;
       _failureReport = failureReport;
       _initVideo = false;
       _playing = false;
@@ -1193,6 +1197,13 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         }
         if (_duration != duration) setState(() => _duration = duration);
       }),
+      if (widget.shortSeries)
+        player.playWhenReadyStream.listen((requested) {
+          // A pause during buffering need not produce another playing=false.
+          if (!requested && _current(generation, player)) {
+            setState(() => _autoAdvancing = false);
+          }
+        }),
       player.playingStream.listen((playing) {
         if (!_current(generation, player)) return;
         if (isWindowsDesktop) {
@@ -1203,7 +1214,12 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         }
         // 官方在暂停时写 video_progress：心跳改成 5s 后不能只靠它兜底。
         if (_playing && !playing) unawaited(_persistProgress());
-        if (_playing != playing) setState(() => _playing = playing);
+        if (_playing != playing) {
+          setState(() {
+            _playing = playing;
+            if (playing) _autoAdvancing = false;
+          });
+        }
         _syncWatchClock();
         _updatePrefetch();
       }),
@@ -1219,6 +1235,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         // paging gesture delays it. Each snapshot settles only new watch time.
         // Note: .agents/notes/implemented/bug-fix/2026-09-17-persistent-data-and-web-cancellation.md
         unawaited(_persistProgress(completed: true));
+        if (widget.shortSeries && _index + 1 >= widget.eps.length) {
+          // Some backends stop before reporting completion, others after.
+          setState(() {
+            _autoAdvancing = false;
+            _playing = false;
+          });
+          _syncWatchClock();
+          return;
+        }
         if (_paging) {
           _pendingCompletion = generation;
           return;
@@ -1289,7 +1314,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     unawaited(_loadHotComments());
     // _loadVideo invalidates prior work synchronously; no network or history
     // operation may delay recording the user's newest target.
-    return _loadVideo();
+    return _loadVideo(autoAdvance: expectedGeneration != null);
   }
 
   @override
@@ -1327,6 +1352,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       playingIndex: _activeIndex,
       duration: _duration,
       playing: _playing,
+      // Snapshot the intent here: the old and new widgets can share the same
+      // mutable player. A decoder stall is not a request to show controls.
+      transientPlaybackGap:
+          widget.shortSeries &&
+          !_playing &&
+          (_autoAdvancing ||
+              (_player?.playWhenReady == true &&
+                  (_player?.completed != true ||
+                      _index + 1 < widget.eps.length))),
       shortSeries: widget.shortSeries,
       currentEpisodeVertical: widget.eps.isEmpty
           ? null

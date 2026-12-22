@@ -7,7 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fqapp/models/media_item.dart';
+import 'package:fqapp/models/playlet_comment.dart';
+import 'package:fqapp/models/series_detail.dart';
 import 'package:fqapp/pages/player_page.dart';
+import 'package:fqapp/services/desktop_platform.dart';
 import 'package:fqapp/services/pip_service.dart';
 import 'package:fqapp/services/player_style_config.dart';
 import 'package:fqapp/widgets/video_player_chrome.dart';
@@ -44,6 +47,79 @@ void main() {
         );
   });
 
+  for (final platform in [
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+    TargetPlatform.windows,
+  ]) {
+    testWidgets('fullscreen handoff keeps hidden controls on $platform', (
+      tester,
+    ) async {
+      final windows = platform == TargetPlatform.windows;
+      if (platform == TargetPlatform.iOS) {
+        const events = MethodChannel('fqapp/audio_session/events');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(events, (_) async => null);
+        addTearDown(() => messenger.setMockMethodCallHandler(events, null));
+      }
+      debugDefaultTargetPlatformOverride = platform;
+      DesktopPlatform.fullscreen.value = windows;
+      addTearDown(() {
+        DesktopPlatform.fullscreen.value = false;
+        debugDefaultTargetPlatformOverride = null;
+      });
+      final session = _Session(fullscreen: true);
+      await _mount(tester, session);
+      await _waitForPlaying(tester, 0);
+      final controls = windows
+          ? find.byTooltip('播放 / 暂停（空格）').hitTestable()
+          : find.byKey(const ValueKey('landscape-controls-layer'));
+      expect(controls, findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(controls, findsNothing);
+
+      final first = session.players.first;
+      first.emitBuffering(true);
+      first.isPlaying = false;
+      first.playingEvents.add(false);
+      await tester.pump();
+      expect(controls, findsNothing, reason: 'buffering before completion');
+      final released = first.releaseGate = Completer<void>();
+      addTearDown(() {
+        if (!released.isCompleted) released.complete();
+      });
+      first.emitCompleted();
+      await _flush(tester);
+      expect(_chrome(tester).enabled, isFalse);
+      expect(controls, findsNothing, reason: 'waiting for decoder release');
+      released.complete();
+      await _waitForPlaying(tester, 1);
+      expect(controls, findsNothing, reason: 'next episode started');
+
+      final second = session.players.last;
+      second.isPlaying = false;
+      second.playingEvents.add(false);
+      await tester.pump();
+      await second.pause();
+      await _flush(tester);
+      expect(controls, findsOneWidget, reason: 'pause during buffering');
+      await second.play();
+      await _flush(tester);
+      await tester.pump(const Duration(seconds: 4));
+      expect(controls, findsNothing);
+      unawaited(_chrome(tester).onSelectEpisode(2));
+      await _waitForPlaying(tester, 2);
+      expect(controls, findsOneWidget, reason: 'manual selection');
+      await tester.pump(const Duration(seconds: 4));
+      expect(controls, findsNothing);
+      session.players.last.emitCompleted();
+      await _flush(tester);
+      expect(controls, findsOneWidget, reason: 'end of series');
+      await _unmount(tester);
+    });
+  }
+
   testWidgets('automatic next episode remains enabled by default', (
     tester,
   ) async {
@@ -60,6 +136,31 @@ void main() {
       hasLength(1),
     );
     await _unmount(tester);
+  });
+
+  testWidgets('portrait fullscreen keeps the timeline hidden until a tap', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final session = _Session(fullscreen: true);
+    await _mount(tester, session, portrait: true);
+    await _waitForPlaying(tester, 0);
+    final timeline = find.byKey(const ValueKey('video-seek-layer'));
+    expect(timeline, findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(timeline, findsNothing);
+    session.players.first.emitCompleted();
+    await _waitForPlaying(tester, 1);
+    expect(timeline, findsNothing);
+    await tester.tapAt(const Offset(200, 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(timeline, findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    session.players.last.errors.add(StateError('stream stopped'));
+    await _flush(tester);
+    expect(find.byKey(const ValueKey('player-error')), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
   });
 
   testWidgets('a stale saved stop-at-end preference is ignored', (
@@ -329,6 +430,19 @@ void main() {
 VideoPlayerChrome _chrome(WidgetTester tester) =>
     tester.widget<VideoPlayerChrome>(find.byType(VideoPlayerChrome));
 
+Future<void> _waitForPlaying(WidgetTester tester, int index) async {
+  // Decoder release and stream cancellation may finish on the real event loop.
+  for (var i = 0; i < 40; i++) {
+    final chrome = _chrome(tester);
+    if (chrome.currentIndex == index && chrome.enabled && chrome.playing) {
+      return;
+    }
+    await tester.pump(const Duration(milliseconds: 25));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  }
+  fail('Episode $index did not start');
+}
+
 /// 切集后新播放器要等创建+首帧，`_ready` 才为真、运输条才挂载；直接 tap 会在
 /// 加载窗口里找不到按钮。
 Future<void> _tapNext(WidgetTester tester) async {
@@ -349,8 +463,16 @@ Future<void> _flush(WidgetTester tester) async {
   await tester.pump();
 }
 
-Future<void> _mount(WidgetTester tester, _Session session) async {
-  await tester.binding.setSurfaceSize(const Size(400, 800));
+Future<void> _mount(
+  WidgetTester tester,
+  _Session session, {
+  bool portrait = false,
+}) async {
+  await tester.binding.setSurfaceSize(
+    session.fullscreen && !portrait
+        ? const Size(900, 420)
+        : const Size(400, 800),
+  );
   addTearDown(() async {
     await _unmount(tester);
     await tester.binding.setSurfaceSize(null);
@@ -366,6 +488,8 @@ Future<void> _unmount(WidgetTester tester) async {
 }
 
 class _Session {
+  _Session({this.fullscreen = false});
+  final bool fullscreen;
   final players = <ControlledNativePlayer>[];
   final store = MemoryReaderStore();
 
@@ -373,6 +497,11 @@ class _Session {
     home: PlayerPage(
       bookId: 'series-controls',
       title: '测试短剧',
+      shortSeries: fullscreen,
+      openFullScreen: fullscreen,
+      initialSeriesDetail: SeriesDetail.empty,
+      danmakuFetcher: (_) async => const PlayletCommentPage(),
+      hotCommentsLoader: (_, _) async => const PlayletCommentPage(),
       eps: List.generate(
         3,
         (index) => Chapter(

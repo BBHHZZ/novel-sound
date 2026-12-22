@@ -86,7 +86,8 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
       }),
     );
     _volume = c.defaultMute ? 0 : PlayerPanelPreferences.volumeLevel;
-    DesktopPlatform.fullscreen.addListener(_syncCleanScreenShell);
+    DesktopPlatform.fullscreen.addListener(_fullscreenChanged);
+    if (_windowsHongguo && DesktopPlatform.fullscreen.value) _scheduleHide();
     DesktopPlatform.miniWindowMode.addListener(_syncCleanScreenShell);
   }
 
@@ -109,6 +110,16 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     if (oldWidget.configuration.currentIndex != c.currentIndex) {
       _ensureCatalogCurrentVisible();
     }
+    final previous = oldWidget.configuration;
+    if (_windowsHongguo &&
+        DesktopPlatform.fullscreen.value &&
+        (previous.playing != c.playing ||
+            previous.enabled != c.enabled ||
+            previous.transientPlaybackGap != c.transientPlaybackGap ||
+            previous.player != c.player)) {
+      if (!c.playing && !c.transientPlaybackGap) _visible = true;
+      if (_visible && c.playing) _scheduleHide();
+    }
     if (oldWidget.routeVisible != widget.routeVisible ||
         oldWidget.configuration.seriesTitle != c.seriesTitle ||
         oldWidget.configuration.title != c.title) {
@@ -127,6 +138,11 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
     return _windowsHongguo
         ? (c.currentEpisodeVertical == false ? 16 / 9 : 9 / 16)
         : 16 / 9;
+  }
+
+  void _fullscreenChanged() {
+    _syncCleanScreenShell();
+    if (_windowsHongguo && DesktopPlatform.fullscreen.value) _show();
   }
 
   void _syncCleanScreenShell() {
@@ -178,7 +194,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
 
   @override
   void dispose() {
-    DesktopPlatform.fullscreen.removeListener(_syncCleanScreenShell);
+    DesktopPlatform.fullscreen.removeListener(_fullscreenChanged);
     DesktopPlatform.miniWindowMode.removeListener(_syncCleanScreenShell);
     DesktopShellState.clearPlayerCleanScreen(_cleanScreenOwner);
     _hide?.cancel();
@@ -195,8 +211,12 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
   }
 
   void _show() {
-    _hide?.cancel();
     if (!_visible) setState(() => _visible = true);
+    _scheduleHide();
+  }
+
+  void _scheduleHide() {
+    _hide?.cancel();
     _hide = Timer(const Duration(seconds: 3), () {
       if (mounted && c.playing && _scrub == null) {
         setState(() => _visible = false);
@@ -657,6 +677,7 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                     onChangeEnd: (value) {
                       unawaited(_seek(Duration(milliseconds: value.round())));
                       setState(() => _scrub = null);
+                      _show();
                     },
                   ),
                 ),
@@ -1811,7 +1832,18 @@ class _DesktopVideoChromeState extends State<DesktopVideoChrome> {
                                             left: 0,
                                             right: 0,
                                             bottom: 0,
-                                            child: transport,
+                                            child: _windowsHongguo
+                                                ? IgnorePointer(
+                                                    ignoring: !_visible,
+                                                    child: AnimatedOpacity(
+                                                      opacity: _visible ? 1 : 0,
+                                                      duration: const Duration(
+                                                        milliseconds: 150,
+                                                      ),
+                                                      child: transport,
+                                                    ),
+                                                  )
+                                                : transport,
                                           ),
                                         ],
                                       )

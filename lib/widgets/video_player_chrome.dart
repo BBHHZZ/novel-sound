@@ -79,6 +79,9 @@ class VideoPlayerChrome extends StatefulWidget {
   final bool playing;
   final bool enabled;
 
+  /// Automatic episode handoff or buffering with playback still requested.
+  final bool transientPlaybackGap;
+
   /// System PiP state for the full-page Android player. The video subtree stays
   /// mounted while all Flutter controls and overlays are removed in PiP.
   final ValueListenable<bool>? pictureInPictureMode;
@@ -245,6 +248,7 @@ class VideoPlayerChrome extends StatefulWidget {
     this.playingIndex,
     required this.duration,
     required this.playing,
+    this.transientPlaybackGap = false,
     this.enabled = true,
     this.pictureInPictureMode,
     this.showPictureInPictureButton = false,
@@ -319,6 +323,7 @@ class VideoPlayerChrome extends StatefulWidget {
     int? playingIndex,
     required Duration duration,
     required bool playing,
+    bool transientPlaybackGap = false,
     bool enabled = true,
     bool interactionBlocked = false,
     required Widget child,
@@ -353,6 +358,7 @@ class VideoPlayerChrome extends StatefulWidget {
     playingIndex: playingIndex,
     duration: duration,
     playing: playing,
+    transientPlaybackGap: transientPlaybackGap,
     enabled: enabled,
     pictureInPictureMode: pip.mode,
     showPictureInPictureButton: pip.showButton,
@@ -876,8 +882,15 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     }
     if (oldWidget.enabled != widget.enabled ||
         oldWidget.playing != widget.playing ||
+        oldWidget.transientPlaybackGap != widget.transientPlaybackGap ||
         oldWidget.player != widget.player) {
-      if ((!widget.playing && !_seeking) || !widget.enabled) _visible = true;
+      final keepVisibility =
+          widget.transientPlaybackGap &&
+          (_fullScreen || (_windowLandscape && !_splitActive));
+      if (!keepVisibility &&
+          ((!widget.playing && !_seeking) || !widget.enabled)) {
+        _visible = true;
+      }
       _scheduleHide();
     }
     if (oldWidget.enabled && !widget.enabled) {
