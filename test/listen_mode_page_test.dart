@@ -1,3 +1,4 @@
+import 'package:fqapp/services/desktop_listening_volume.dart';
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:fqapp/services/desktop_platform.dart';
@@ -36,6 +37,29 @@ void main() {
     SharedPreferences.setMockInitialValues({'player_playback_rate': 1.0});
     AudioPreferences.instance.resetForTest();
   });
+
+  testWidgets(
+    'desktop listen mode restores the listening level before each episode',
+    (tester) async {
+      DesktopListeningVolume.resetForTest();
+      addTearDown(DesktopListeningVolume.resetForTest);
+      DesktopListeningVolume.select(.32);
+      final created = <FakeNativePlayer>[];
+      await _pump(tester, created: created);
+      expect(created.first.calls, containsAllInOrder(['volume:0.32', 'play']));
+      await tester.tap(find.byKey(const ValueKey('desktop-volume-button')));
+      await tester.pumpAndSettle();
+      expect(created.first.volume, 0);
+      created.first.completedEvents.add(true);
+      await tester.pumpAndSettle();
+      expect(created.last.calls, containsAllInOrder(['volume:0.0', 'play']));
+      await tester.tap(find.byKey(const ValueKey('desktop-volume-button')));
+      await tester.pumpAndSettle();
+      expect(created.last.volume, .32);
+      await tester.pump(const Duration(milliseconds: 450));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets(
     'Linux publishes actual playing state and suspend respects manual pause',

@@ -5,6 +5,8 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../../services/audio_playback_choice.dart';
 import '../../services/system_tts.dart';
+import '../../services/desktop_platform.dart';
+import 'desktop_listening_volume_button.dart';
 import '../home/home_design.dart';
 import 'audio_quick_rows.dart';
 import 'audio_sleep_timer.dart';
@@ -254,6 +256,10 @@ class _TtsLiveControlSheetState extends State<_TtsLiveControlSheet> {
                           ),
                         ),
                       ),
+                      if (isMediaDesktop)
+                        DesktopListeningVolumeButton(
+                          apply: tts.applyListeningVolume,
+                        ),
                       IconButton(
                         onPressed: () => Navigator.pop(context),
                         icon: const Icon(LucideIcons.x, size: 18),

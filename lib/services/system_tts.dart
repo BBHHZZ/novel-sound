@@ -1,6 +1,7 @@
 import 'platform_channel.dart';
 import 'platform_capabilities.dart';
 import 'desktop_platform.dart';
+import 'desktop_listening_volume.dart';
 import 'linux_platform.dart';
 
 import 'dart:async';
@@ -516,6 +517,18 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   bool get sleepAtChapterEnd => _sleepChoice.endOfChapter;
   bool get isHttpTts => httpRule != null;
   NativePlayer? get httpPlayer => _httpPlayer;
+
+  Future<void> applyListeningVolume() async {
+    if (!isMediaDesktop || closed) return;
+    if (isHttpTts) return DesktopListeningVolume.apply(_httpPlayer);
+    if (!_ready) return;
+    try {
+      await SystemTts.setVolume(DesktopListeningVolume.level.value);
+    } catch (_) {
+      // Voice engines can be replaced while their control sheet is open.
+    }
+  }
+
   Duration? get sleepRemaining {
     final deadline = _sleepDeadline;
     if (deadline == null) return null;
@@ -784,6 +797,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           if (player == null) throw StateError('HTTP 朗读播放器尚未就绪');
           if (property == 'Volume') {
             await player.setVolume(value);
+            if (isMediaDesktop && !closed && identical(player, _httpPlayer)) {
+              DesktopListeningVolume.select(value);
+            }
             return value;
           }
           await player.setRate(value);
@@ -795,8 +811,13 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         );
         if (closed) throw StateError('Closed TTS');
         final settings = await SystemTts._call<Map>('getPlaybackSettings');
-        return (settings![property == 'Volume' ? 'volume' : 'rate'] as num)
-            .toDouble();
+        final actual =
+            (settings![property == 'Volume' ? 'volume' : 'rate'] as num)
+                .toDouble();
+        if (isMediaDesktop && property == 'Volume' && !closed) {
+          DesktopListeningVolume.select(actual);
+        }
+        return actual;
       },
       onAction: (action) {
         if (closed) return;
@@ -987,6 +1008,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         if (!_current(token)) return;
       }
       _ready = true;
+      if (isMediaDesktop && !isHttpTts && DesktopListeningVolume.hasSelection) {
+        await applyListeningVolume();
+        if (!_current(token)) return;
+      }
     }
     loading = false;
     _resetQueue(_offset);
@@ -1114,6 +1139,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       }
       await player.setRate(_rate);
       if (!_current(token) || request.isCancelled) return;
+      if (isMediaDesktop) {
+        await DesktopListeningVolume.apply(player);
+        if (!_current(token) || request.isCancelled) return;
+      }
       await player.play();
       if (!_current(token) || request.isCancelled) return;
       loading = false;

@@ -1,5 +1,7 @@
 import 'dart:async';
 import '../services/desktop_platform.dart';
+import '../services/desktop_listening_volume.dart';
+import '../widgets/audio/desktop_listening_volume_button.dart';
 import '../services/linux_platform.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -105,6 +107,9 @@ class _ListenModePageState extends State<ListenModePage>
         }
         if (!mounted || !identical(player, _player)) {
           throw StateError('Stale player');
+        }
+        if (isMediaDesktop && property == 'Volume') {
+          DesktopListeningVolume.select(value);
         }
         if (property == 'Rate') setState(() => _rate = value);
         return value;
@@ -254,6 +259,10 @@ class _ListenModePageState extends State<ListenModePage>
         created = player;
         await player.create(url, keyHex);
         await player.setRate(_rate);
+        if (isMediaDesktop) {
+          await DesktopListeningVolume.apply(player);
+          if (!mounted || _popped) return;
+        }
         if (autoplay) unawaited(player.play());
         _completedSub?.cancel();
         _completedSub = player.completedStream.listen((completed) {
@@ -412,6 +421,13 @@ class _ListenModePageState extends State<ListenModePage>
           backgroundColor: Colors.transparent,
           foregroundColor: colors.foreground,
           elevation: 0,
+          actions: [
+            if (isMediaDesktop)
+              DesktopListeningVolumeButton(
+                color: colors.foreground,
+                apply: () => DesktopListeningVolume.apply(_player),
+              ),
+          ],
           leading: IconButton(
             key: const ValueKey('listen-page-back'),
             onPressed: _exitWithResult,

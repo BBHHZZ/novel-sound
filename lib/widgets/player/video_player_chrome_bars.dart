@@ -115,6 +115,22 @@ extension _VideoPlayerChromeBars on _VideoPlayerChromeState {
                       ),
                     ),
             ),
+            if (isMediaDesktop)
+              DesktopVideoVolumeButton(
+                muted: widget.defaultMute,
+                onChanged:
+                    widget.onPlaybackVolumeChanged ??
+                    (value) async => widget.player?.setVolume(value),
+                onOpenChanged: (open) {
+                  if (!mounted) return;
+                  _desktopVolumeOpen = open;
+                  if (open) {
+                    _hideTimer?.cancel();
+                  } else {
+                    _scheduleHide();
+                  }
+                },
+              ),
             if (widget.showPictureInPictureButton) ...[
               IconButton(
                 key: const ValueKey('player-pip-button'),

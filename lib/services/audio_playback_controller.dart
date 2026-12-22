@@ -335,6 +335,9 @@ class _AudioPlaybackController extends ChangeNotifier
           await player.setRate(value);
         }
         if (!_current(generation, player)) throw StateError('Stale player');
+        if (isMediaDesktop && property == 'Volume') {
+          DesktopListeningVolume.select(value);
+        }
         if (property == 'Rate') _update(() => _rate = value);
         return value;
       },
@@ -1982,6 +1985,16 @@ class _AudioPlaybackController extends ChangeNotifier
     return true;
   }
 
+  // A voice change can play its candidate before it replaces the old player.
+  Future<void> _applyListeningVolume() async {
+    final candidate = _stagedSelection?.player;
+    await Future.wait([
+      DesktopListeningVolume.apply(_player),
+      if (candidate != null && candidate != _player)
+        DesktopListeningVolume.apply(candidate),
+    ]);
+  }
+
   Future<void> _play(NativePlayer player, int generation) async {
     if (!_current(generation, player) || !_wantPlay) return;
     if (isMediaDesktop || isIOSPlatform) {
@@ -1991,6 +2004,10 @@ class _AudioPlaybackController extends ChangeNotifier
     if (!_appActive && !AudioPreferences.instance.backgroundPlayback.value) {
       await _pauseForOtherMedia();
       return;
+    }
+    if (isMediaDesktop) {
+      await DesktopListeningVolume.apply(player);
+      if (!_current(generation, player) || !_wantPlay) return;
     }
     await player.play();
     if (!_current(generation, player)) return;

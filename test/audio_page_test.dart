@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
+import 'package:fqapp/services/desktop_listening_volume.dart';
+import 'package:fqapp/services/player_panel_preferences.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +22,83 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     AudioPreferences.instance.resetForTest();
   });
+
+  testWidgets(
+    'desktop listening keeps a separate volume through mute, chapter handoff and reopening',
+    (tester) async {
+      DesktopListeningVolume.resetForTest();
+      PlayerPanelPreferences.resetVolumeForTesting();
+      addTearDown(DesktopListeningVolume.resetForTest);
+      addTearDown(PlayerPanelPreferences.resetVolumeForTesting);
+      PlayerPanelPreferences.selectVolume(.3);
+      final session = _Session();
+      await _mount(tester, session, size: const Size(1100, 800));
+      final button = find.byKey(const ValueKey('desktop-volume-button'));
+      expect(button.hitTestable(), findsOneWidget);
+      final first = session.players.first;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await _flush(tester);
+      expect(first.calls, contains('volume:0.95'));
+      await tester.tap(button);
+      await _flush(tester);
+      expect(first.calls, contains('volume:0.0'));
+      first.emitCompleted();
+      await _flush(tester);
+      final second = session.players.last;
+      expect(second, isNot(same(first)));
+      expect(second.calls, containsAllInOrder(['volume:0.0', 'play']));
+      await tester.tap(button);
+      await _flush(tester);
+      expect(second.calls, contains('volume:0.95'));
+      expect(PlayerPanelPreferences.playbackVolume, .3);
+      await tester.pump(const Duration(milliseconds: 450));
+      await _unmount(tester);
+      DesktopListeningVolume.resetForTest();
+      await DesktopListeningVolume.load();
+      expect(DesktopListeningVolume.level.value, .95);
+      final again = _Session();
+      await tester.pumpWidget(again.app());
+      await _flush(tester);
+      expect(
+        again.players.first.calls,
+        containsAllInOrder(['volume:0.95', 'play']),
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+      TargetPlatform.macOS,
+    }),
+  );
+
+  testWidgets('narrow desktop volume survives a voice change', (tester) async {
+    DesktopListeningVolume.resetForTest();
+    addTearDown(DesktopListeningVolume.resetForTest);
+    final session = _Session(
+      store: ControlledReaderStore(
+        entry: {'id': 'book', 'kind': 'audio', 'chapterId': '1', 'toneId': '2'},
+      ),
+      voices: () async => const [
+        AudioVoice(id: '2', label: '温柔女声'),
+        AudioVoice(id: '3', label: '清亮男声'),
+      ],
+    );
+    await _mount(tester, session);
+    await tester.tap(find.byKey(const ValueKey('desktop-volume-button')));
+    await _flush(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('audio-voice')));
+    await tester.tap(find.byKey(const ValueKey('audio-voice')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清亮男声'));
+    await _flush(tester);
+    expect(session.requests.last, '1:3');
+    session.players.last.emitPosition(const Duration(seconds: 1));
+    await _flush(tester);
+    expect(
+      session.players.last.calls,
+      containsAllInOrder(['volume:0.0', 'play']),
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets(
     'plays a plain URL and exposes pause, seek, and 15 second controls',
@@ -1203,8 +1283,9 @@ Future<void> _mount(
   WidgetTester tester,
   _Session session, {
   ThemeData? theme,
+  Size size = const Size(430, 932),
 }) async {
-  await tester.binding.setSurfaceSize(const Size(430, 932));
+  await tester.binding.setSurfaceSize(size);
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   addTearDown(() async {
     await _unmount(tester);

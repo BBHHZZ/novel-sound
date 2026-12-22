@@ -1,3 +1,4 @@
+import 'desktop_volume_control.dart';
 import '../services/desktop_platform.dart';
 import 'desktop_video_chrome.dart';
 
@@ -489,6 +490,7 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
   /// 双击按下的位置：官方双击的中带判定需要 y 坐标
   /// （`jq3/x$q.onDoubleTap` 的 44dp..屏高-240dp）。
   Offset? _doubleTapDownPosition;
+  bool _desktopVolumeOpen = false;
   bool _visible = true;
   bool _seeking = false;
   bool _resumeAfterSeek = false;
@@ -1130,7 +1132,16 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
       systemNavigationBarColor: Colors.black,
       systemNavigationBarIconBrightness: Brightness.light,
     ),
-    child: _buildChrome(context),
+    child: isMediaDesktop
+        ? MouseRegion(
+            onHover: (_) {
+              if (_locked || _clearScreen || _desktopVolumeOpen) return;
+              if (!_visible) setState(() => _visible = true);
+              _scheduleHide();
+            },
+            child: _buildChrome(context),
+          )
+        : _buildChrome(context),
   );
 
   Widget _buildChrome(BuildContext context) {

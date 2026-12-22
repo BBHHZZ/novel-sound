@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +15,7 @@ import 'package:fqapp/services/audio_playback_choice.dart';
 import 'package:fqapp/services/audio_preferences.dart';
 import 'package:fqapp/services/backend_transport.dart';
 import 'package:fqapp/services/chapter_text_formatter.dart';
+import 'package:fqapp/services/desktop_listening_volume.dart';
 import 'package:fqapp/services/legado_http_tts_rule.dart';
 import 'package:fqapp/services/legado_http_tts_synthesizer.dart';
 import 'package:fqapp/services/listening_session.dart';
@@ -300,6 +303,106 @@ void main() {
       expect(calls.where((c) => c.method == 'speak'), isEmpty);
     },
   );
+
+  for (final http in [false, true]) {
+    test(
+      'desktop speech applies listening volume before output and during playback (http=$http)',
+      () async {
+        debugDefaultTargetPlatformOverride = http
+            ? TargetPlatform.windows
+            : TargetPlatform.macOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        DesktopListeningVolume.resetForTest();
+        addTearDown(DesktopListeningVolume.resetForTest);
+        DesktopListeningVolume.select(.34);
+        const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+        messenger.setMockMethodCallHandler(
+          pathChannel,
+          (_) async => Directory.systemTemp.path,
+        );
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(pathChannel, null),
+        );
+        final players = <ControlledNativePlayer>[];
+        final playback = SystemTtsPlayback(
+          SystemTtsBook(
+            bookId: 'desktop-speech',
+            title: '音量测试',
+            chapters: [Chapter(itemId: 'ch-1', title: '第一章', volumeName: '')],
+            startIndex: 0,
+            initialContent: ChapterContent.fromCacheText('第二句。'),
+            historyStore: MemoryReaderStore(),
+          ),
+          httpRule: http
+              ? const LegadoHttpTtsRule(
+                  id: '1',
+                  name: 'mock',
+                  urlRule: 'https://example.invalid',
+                )
+              : null,
+          httpSynthesizer: _TestSynthesizer(),
+          httpPlayerFactory: () {
+            final player = ControlledNativePlayer();
+            players.add(player);
+            return player;
+          },
+          beforePlay: () async {},
+          onStop: () {},
+        );
+        addTearDown(playback.close);
+        playback.start();
+        Future<void> until(bool Function() ready) async {
+          final watch = Stopwatch()..start();
+          while (!ready() &&
+              playback.error == null &&
+              watch.elapsed < const Duration(seconds: 5)) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+          expect(playback.error, isNull);
+          expect(ready(), isTrue);
+        }
+
+        await until(
+          () => http
+              ? players.isNotEmpty && players.first.isPlaying
+              : calls.any((c) => c.method == 'speak'),
+        );
+        if (http) {
+          expect(
+            players.first.calls,
+            containsAllInOrder(['volume:0.34', 'play']),
+          );
+        } else {
+          expect(
+            calls.map((c) => c.method),
+            containsAllInOrder(['initialize', 'setVolume', 'speak']),
+          );
+          expect(
+            calls
+                .firstWhere((c) => c.method == 'setVolume')
+                .arguments['volume'],
+            .34,
+          );
+        }
+        DesktopListeningVolume.select(.21);
+        await playback.applyListeningVolume();
+        if (http) {
+          expect(players.first.calls, contains('volume:0.21'));
+          players.first.emitCompleted();
+          await until(() => players.length == 2 && players.last.isPlaying);
+          expect(
+            players.last.calls,
+            containsAllInOrder(['volume:0.21', 'play']),
+          );
+        } else {
+          expect(
+            calls.lastWhere((c) => c.method == 'setVolume').arguments['volume'],
+            .21,
+          );
+        }
+      },
+    );
+  }
 
   for (final http in [false, true]) {
     for (final chapterCount in [2, 3]) {
