@@ -52,7 +52,6 @@ import 'plugin_manager_page.dart';
 import 'api_service_page.dart';
 import 'lan_web_transfer_page.dart';
 import 'proxy_settings_page.dart';
-import 'vps_fallback_settings_page.dart';
 import 'boss_key_settings_page.dart';
 import 'playback_hotkey_settings_page.dart';
 import 'cached_library_page.dart';
@@ -622,8 +621,8 @@ class _SettingsPageState extends State<SettingsPage> {
         icon: SettingsCategoryIcons.service,
         title: l10n.settingsNetworkTitle,
         subtitle: (isWindowsDesktop || isLinuxDesktop)
-            ? '代理、后端线路与接口服务'
-            : '后端线路、局域网传书与接口',
+            ? '线路与接口、代理设置、局域网传书'
+            : '线路与接口、局域网传书',
         group: SettingsCategoryGroup.dataAndExtensions,
         keywords: const [
           '网络设置',
@@ -645,16 +644,25 @@ class _SettingsPageState extends State<SettingsPage> {
             items: [
               SettingsItem(
                 icon: CupertinoIcons.arrow_branch,
-                title: '后端线路',
-                subtitle: '本地核心与 VPS 兜底后端自动切换',
-                keywords: const ['VPS', '兜底', '后端', '线路', '切换', '域名'],
+                title: '线路与接口',
+                subtitle: '本地核心、远程线路、接口共享与运行日志',
+                keywords: const [
+                  '后端线路',
+                  'VPS',
+                  '兜底',
+                  '切换',
+                  '域名',
+                  'HMAC',
+                  '接口服务',
+                  '本地接口',
+                  'API',
+                  '端口',
+                  '局域网共享',
+                  '调试',
+                ],
                 trailingBuilder: (_) => const _BackendRouteTrailing(),
-                onTap: (context, _) => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const VpsFallbackSettingsPage(),
-                  ),
-                ),
+                onTap: (context, _) =>
+                    Navigator.push(context, ApiServicePage.route()),
               ),
               if (isWindowsDesktop || isLinuxDesktop)
                 SettingsItem(
@@ -677,16 +685,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: (context, _) => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const LanWebTransferPage()),
-                ),
-              ),
-              SettingsItem(
-                icon: SettingsCategoryIcons.service,
-                title: '接口服务',
-                subtitle: '本地接口地址、可用端点与运行日志',
-                keywords: const ['API', '端口', '运行日志', '调试'],
-                onTap: (context, _) => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const ApiServicePage()),
                 ),
               ),
             ],
