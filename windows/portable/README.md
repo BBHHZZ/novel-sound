@@ -37,7 +37,9 @@
 
 首次运行前必须由维护者在 GitHub 仓库设置里建好 Environment `windows-signing`：开启 required reviewers、部署分支只允许 `master` 和 `v*` tag，并把 RSA-3072 私钥 XML **仅**存为该 Environment 的 secret `WINDOWS_PORTABLE_SIGNING_KEY`。该 secret 名刻意区别于仓库级旧 secret `WINDOWS_UPDATE_SIGNING_KEY` 以免误读旧密钥；因为 GitHub Actions 在 Environment 缺少同名 secret 时会回退到仓库/组织级同名 secret，所以严禁在仓库级或组织级创建 `WINDOWS_PORTABLE_SIGNING_KEY`。私钥迁入 Environment 后应删除仓库级旧 secret `WINDOWS_UPDATE_SIGNING_KEY`。注意：Environment 不存在时首次运行会被 GitHub 自动创建且无保护规则，所以必须先建好再触发。
 
-滚动预览每次刷新会重建 `preview` Release，先前手动签好上传的便携 ZIP 会随之消失，需要等 `release.yml` 刷新完毕后按新 windows run 重新 `pack`；自动把签名并入预览组装要等 Environment 建好后再做。
+滚动预览仍会重建 `preview` Release。普通 Windows ZIP 摘要不变时，`release.yml` 只从刷新前的当前预览页取便携包，核对公钥签名、预览频道、实际 Windows 提交、版本和普通包摘要。已有 `.zip.signed` 必须同时匹配清单、整个 ZIP 的摘要和大小，才会原样保留。撤销许可时删除预览页上的 `.zip.signed` 即可。刷新不会从历史任务找回许可，也不会新增升级来源。
+
+只剩手动安装包时，内层清单不覆盖根启动器，因此还要用最近一次成功的 master 签包任务的 `windows-portable-packed` 核对整个 ZIP。历史产物只作比对，过期、缺失或不匹配就跳过。普通包按原清单发布并通过核验后才上传可选资产，先 ZIP 后许可。核验失败、发布中断或上传失败可能需要重新手动 `pack`，如需升级仍须单独 `approve`。正式发布不走复用流程。
 
 ## 验收
 
