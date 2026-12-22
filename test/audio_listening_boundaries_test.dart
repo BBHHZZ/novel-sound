@@ -279,6 +279,55 @@ void main() {
     expect(requests, ['1']);
   }, variant: TargetPlatformVariant({TargetPlatform.linux}));
 
+  testWidgets(
+    'Linux should stay paused after sleep timer expiry while locked',
+    (tester) async {
+      final session = DesktopSystemSession.instance;
+      addTearDown(() {
+        session.accept({'type': 'locked', 'value': false});
+        session.accept({'type': 'suspend', 'value': false});
+      });
+      final player = _NativeEndingPlayer();
+      final requests = <String>[];
+      await _mount(
+        tester,
+        player: player,
+        sourceRequests: requests,
+        surfaceSize: const Size(1000, 800),
+      );
+      await AudioPreferences.instance.setBackgroundPlayback(false);
+      expect(player.isPlaying, isTrue);
+      await tester.tap(find.byTooltip('定时'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('自定义时长'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('sleep_custom_value')),
+        '1',
+      );
+      await tester.pump();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      session.accept({'type': 'locked', 'value': true});
+      await _flush(tester);
+      expect(player.isPlaying, isFalse);
+      await tester.pump(const Duration(minutes: 1, seconds: 1));
+      await _flush(tester);
+      session.accept({'type': 'suspend', 'value': true});
+      await _flush(tester);
+      expect(player.isPlaying, isFalse);
+      session.accept({'type': 'suspend', 'value': false});
+      await _flush(tester);
+      expect(player.isPlaying, isFalse);
+      session.accept({'type': 'locked', 'value': false});
+      await _flush(tester);
+      expect(player.isPlaying, isFalse);
+      expect(player.disposed, isFalse);
+      expect(requests, ['1']);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.linux}),
+  );
+
   testWidgets('closing while the next source is loading prevents playback', (
     tester,
   ) async {

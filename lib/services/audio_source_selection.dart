@@ -660,6 +660,7 @@ extension _AudioSourceSelection on _AudioPlaybackController {
           .load(choice.bookId)
           .catchError((Object _) => null);
       final source = await _selectionSource(choice, chapterId);
+      if (!current()) throw StateError('声音切换已取消');
       _AudioPlaybackController._validateAudioSource(source, chapterId);
       final track = await _selectionTrack(choice, chapterId, source.toneId);
       if (!current()) throw StateError('声音切换已取消');

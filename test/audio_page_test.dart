@@ -1077,6 +1077,75 @@ void main() {
     expect(session.store.entry?['inShelf'], false);
   });
 
+  for (final stopNow in [true, false]) {
+    testWidgets('chapter ends during voice switch (timer expires=$stopNow)', (
+      tester,
+    ) async {
+      final source = Completer<AudioSource>();
+      final session = _Session(
+        loader: (id, {toneId}) async =>
+            toneId == '3' ? source.future : _source(id, toneId),
+        store: ControlledReaderStore(
+          entry: {
+            'id': 'book',
+            'kind': 'audio',
+            'chapterId': '1',
+            'position': 45,
+            'toneId': '2',
+            'rate': 1.5,
+          },
+        ),
+        voices: () async => const [
+          AudioVoice(id: '2', label: '温柔女声'),
+          AudioVoice(id: '3', label: '清亮男声'),
+        ],
+      );
+      await _mount(tester, session);
+      final p = session.players.single;
+      await tester.tap(find.byKey(const Key('audio_sleep')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(stopNow ? '听完本章' : '听完 2 章'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const ValueKey('audio-voice')));
+      await tester.tap(find.byKey(const ValueKey('audio-voice')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清亮男声'));
+      await _flush(tester);
+      expect(session.requests, ['1:2', '1:3']);
+      p.isPlaying = false;
+      p.playingEvents.add(false);
+      p.emitCompleted();
+      p.emitCompleted(); // 同一播放器重复上报也只计一次。
+      await _flush(tester);
+
+      if (stopNow) {
+        source.complete(_source('1', '3'));
+      } else {
+        source.completeError(StateError('网络中断'));
+      }
+      await _flush(tester);
+      await tester.pumpAndSettle();
+      if (stopNow) {
+        expect(session.requests, ['1:2', '1:3']);
+        expect(session.players, hasLength(1));
+        expect(p.isPlaying, isFalse);
+        expect(find.text('剩余本章'), findsNothing);
+      } else {
+        expect(find.text('剩余本章'), findsOneWidget);
+        final second = session.players.last;
+        expect(second.isPlaying, isTrue);
+        second.isPlaying = false;
+        second.playingEvents.add(false);
+        second.emitCompleted();
+        await _flush(tester);
+        expect(session.requests, ['1:2', '1:3', '2:2']);
+        expect(second.isPlaying, isFalse);
+        expect(find.text('剩余本章'), findsNothing);
+      }
+    });
+  }
+
   testWidgets('the sleep timer pauses playback when it elapses', (
     tester,
   ) async {

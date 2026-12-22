@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,6 +17,7 @@ class AudioSleepTimerOptions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = HomePalette.of(context);
+    final selectedFill = HomePalette.accentStrongOf(context);
 
     Widget option(
       String text,
@@ -26,35 +26,37 @@ class AudioSleepTimerOptions extends StatelessWidget {
       bool edit = false,
     }) {
       final color = selected ? palette.onAccent : palette.ink;
-      return Semantics(
-        selected: selected,
-        child: TextButton(
-          style: TextButton.styleFrom(
-            minimumSize: const Size(0, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-            foregroundColor: color,
-            backgroundColor: selected ? palette.accentFill : palette.soft,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(palette.isArchive ? 6 : 12),
-              side: palette.eink
-                  ? BorderSide(color: palette.ink)
-                  : BorderSide.none,
+      return MergeSemantics(
+        child: Semantics(
+          selected: selected,
+          child: TextButton(
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+              foregroundColor: color,
+              backgroundColor: selected ? selectedFill : palette.soft,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(palette.isArchive ? 6 : 12),
+                side: palette.eink
+                    ? BorderSide(color: palette.ink)
+                    : BorderSide.none,
+              ),
             ),
-          ),
-          onPressed: onTap,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (selected || edit) ...[
-                Icon(
-                  edit ? LucideIcons.pencil : LucideIcons.check,
-                  color: selected ? color : palette.muted,
-                  size: 16,
-                ),
-                const SizedBox(width: 6),
+            onPressed: onTap,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (selected || edit) ...[
+                  Icon(
+                    edit ? LucideIcons.pencil : LucideIcons.check,
+                    color: selected ? color : palette.muted,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Flexible(child: Text(text, textAlign: TextAlign.center)),
               ],
-              Flexible(child: Text(text, textAlign: TextAlign.center)),
-            ],
+            ),
           ),
         ),
       );
@@ -210,69 +212,98 @@ class _CustomTimerDialogState extends State<_CustomTimerDialog> {
     final chapters = widget.chapters;
     final limit = chapters ? 999 : 1440;
     final unit = chapters ? '章' : '分钟';
+    final title = chapters ? '自定义章数' : '自定义时长';
+    final size = MediaQuery.sizeOf(context);
+    final availableHeight =
+        size.height - MediaQuery.viewInsetsOf(context).bottom;
+    final compact = availableHeight < 240 && size.width >= 460;
+
+    // 输入法可能在下一次 build 前送达完成动作。提交和按钮共用校验，
+    // 始终从控制器读取最后一次编辑后的文本。
+    int? parse(String text) {
+      if (!RegExp(r'^[0-9]+$').hasMatch(text)) return null;
+      final value = int.tryParse(text);
+      return value != null && value >= 1 && value <= limit ? value : null;
+    }
+
+    void submit() {
+      final count = parse(_input.text);
+      if (count == null) return;
+      Navigator.pop(
+        context,
+        chapters
+            ? SleepTimerChoice.chapters(count)
+            : SleepTimerChoice.minutes(count),
+      );
+    }
+
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: _input,
       builder: (context, value, _) {
-        final n = int.tryParse(value.text) ?? 0;
-        final valid = n >= 1 && n <= limit;
-        void submit() {
-          if (!valid) return;
-          Navigator.pop(
-            context,
-            chapters
-                ? SleepTimerChoice.chapters(n)
-                : SleepTimerChoice.minutes(n),
-          );
-        }
-
+        final n = parse(value.text);
+        final valid = n != null;
+        final field = TextField(
+          key: const ValueKey('sleep_custom_value'),
+          controller: _input,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.done,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+          onSubmitted: (_) => submit(),
+          decoration: InputDecoration(
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            labelText: chapters ? '章数' : '分钟',
+            helperMaxLines: 2,
+            errorMaxLines: 2,
+            helperText: chapters ? '1–999 章，含当前章' : '1–1440 分钟后停止播放',
+            errorText: valid ? null : '请输入 1–$limit $unit',
+            prefixIcon: IconButton(
+              tooltip: '减少一$unit',
+              onPressed: valid && n > 1 ? () => _step(n - 1) : null,
+              icon: const Icon(LucideIcons.minus, size: 20),
+            ),
+            suffixIcon: IconButton(
+              tooltip: '增加一$unit',
+              onPressed: valid && n < limit ? () => _step(n + 1) : null,
+              icon: const Icon(LucideIcons.plus, size: 20),
+            ),
+          ),
+        );
+        final actions = <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: valid ? submit : null,
+            child: const Text('确定'),
+          ),
+        ];
+        // 横屏键盘只留下很窄的一条空间时，让编辑框与操作并排。
+        // 保持输入框在同一层级，键盘弹出或收起时不重建焦点。
         return AlertDialog(
           scrollable: true,
-          insetPadding: const EdgeInsets.symmetric(
+          semanticLabel: title,
+          insetPadding: EdgeInsets.symmetric(
             horizontal: 20,
-            vertical: 16,
+            vertical: compact ? 4 : 16,
           ),
-          title: Text(chapters ? '自定义章数' : '自定义时长'),
-          content: TextField(
-            key: const ValueKey('sleep_custom_value'),
-            controller: _input,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            textInputAction: TextInputAction.done,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            onSubmitted: (_) => submit(),
-            decoration: InputDecoration(
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              labelText: chapters ? '章数' : '分钟',
-              helperMaxLines: 2,
-              errorMaxLines: 2,
-              helperText: chapters ? '1–999 章，含当前章' : '1–1440 分钟后停止播放',
-              errorText: valid ? null : '请输入 1–$limit $unit',
-              prefixIcon: IconButton(
-                tooltip: '减少一$unit',
-                onPressed: valid && n > 1 ? () => _step(n - 1) : null,
-                icon: const Icon(LucideIcons.minus, size: 20),
-              ),
-              suffixIcon: IconButton(
-                tooltip: '增加一$unit',
-                onPressed: valid && n < limit ? () => _step(n + 1) : null,
-                icon: const Icon(LucideIcons.plus, size: 20),
-              ),
+          titlePadding: compact ? EdgeInsets.zero : null,
+          title: compact ? const SizedBox.shrink() : Text(title),
+          contentPadding: compact
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+              : null,
+          content: SizedBox(
+            width: compact ? 480 : 232,
+            child: Row(
+              children: [
+                Expanded(child: field),
+                if (compact) ...[const SizedBox(width: 8), ...actions],
+              ],
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: valid ? submit : null,
-              child: const Text('确定'),
-            ),
-          ],
+          actions: compact ? null : actions,
         );
       },
     );

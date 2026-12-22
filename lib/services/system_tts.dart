@@ -1288,21 +1288,16 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _advance(int token) async {
     if (!_current(token)) return;
-    if (_sleepChoice.chapters != null) {
-      _sleepChoice = _sleepChoice.afterChapter(
-        isLast: index + 1 >= _chapters.length,
-      );
-      if (_sleepChoice.isOff) {
-        await pause();
-        return;
-      }
-    }
-    if (index + 1 < _chapters.length) {
-      await openChapter(index + 1);
-    } else {
+    final last = index + 1 >= _chapters.length;
+    final counting = _sleepChoice.chapters != null;
+    _sleepChoice = _sleepChoice.afterChapter(isLast: last);
+    if (last || (counting && _sleepChoice.isOff)) {
+      // 记住句队列已耗尽，避免手动继续时在章末空转。
       completed = true;
       await pause();
+      return;
     }
+    await openChapter(index + 1);
   }
 
   void _event(dynamic value) {
@@ -1384,6 +1379,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     if (closed || wantPlay || !_allowed) return;
     _pendingFocusResume = false;
     _resumeOnFocusGain = false;
+    if (completed && index + 1 < _chapters.length) {
+      await openChapter(index + 1);
+      return;
+    }
     if (_text.isEmpty) {
       await openChapter(index, offset: _offset);
       return;

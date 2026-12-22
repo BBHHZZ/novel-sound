@@ -25,23 +25,13 @@ void _applySleepTimerChoice(_AudioPlaybackController c, SleepTimerChoice next) {
     c._sleepTimer = null;
     c._sleepTimerTick?.cancel();
     if (c._closed) return;
+    // 到期也要撤销锁屏、挂起和音频中断留下的自动恢复意图。
+    unawaited(c._pauseForOtherMedia());
     c._update(() {
       c._sleepChoice = const SleepTimerChoice.off();
       c._sleepRemaining = null;
-      c._wantPlay = false;
     });
-    c._stagedSelection?.paused();
-    final candidate = c._stagedSelection?.player;
-    if (candidate != null &&
-        !identical(candidate, c._player) &&
-        candidate.isCreated) {
-      unawaited(candidate.pause());
-    }
     c._publishMoreState();
-    final player = c._player;
-    if (player != null && player.isCreated) {
-      unawaited(c._pause(player, c._generation));
-    }
   });
   _startSleepTicker(c);
 }
@@ -211,6 +201,8 @@ void _onChapterFinished(
   if (c._sleepChoice.chapters != null) {
     final next = c._sleepChoice.afterChapter(isLast: c.atLastChapter);
     if (next.isOff) {
+      c._visibilityResumeGeneration = null;
+      IosAudioSession.cancelInterruption(c._mediaOwner);
       _applySleepTimerChoice(c, next);
       unawaited(c._pause(player, generation));
       return;
@@ -242,9 +234,13 @@ void _handleChapterCompleted(
   int generation,
 ) {
   if (c._closed || c._completed) return;
-  if (c._stagedSelection != null && !c._stagedSelection!.installed) {
-    if (c._sleepChoice.endOfChapter) unawaited(c._pauseForOtherMedia());
-    return;
+  final pending = c._stagedSelection;
+  if (pending != null && !pending.installed) {
+    if (c._sleepChoice.chapters == null) return;
+    // 在新音色就绪前，旧播放器仍持有当前章。它的章末只结算一次，
+    // 同时撤销为该章准备的候选，防止迟到的安装或回滚重新起播。
+    if (!identical(pending.oldPlayer, player)) return;
+    unawaited(c._cancelSourceSelection());
   }
   AppLog.d(
     'audio',
