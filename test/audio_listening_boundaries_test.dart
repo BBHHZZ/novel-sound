@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +13,7 @@ import 'package:fqapp/services/audio_preferences.dart';
 import 'package:fqapp/services/desktop_platform.dart';
 import 'package:fqapp/services/listening_session.dart';
 import 'package:fqapp/services/native_player.dart';
+import 'package:fqapp/services/platform_channel.dart';
 import 'package:fqapp/widgets/audio/audio_control_rows.dart';
 
 import 'support/controlled_player.dart';
@@ -25,6 +27,65 @@ void main() {
     );
     ListeningSession.instance.clear();
   });
+
+  testWidgets(
+    'Android audiobook lock-screen seek updates the paused chapter at its saved speed',
+    (tester) async {
+      const channel = MethodChannel('fqapp/native_player');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final updates = <Map>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'startListenForeground') {
+          updates.add(call.arguments as Map);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final player = ControlledNativePlayer();
+      await _mount(tester, player: player, savedRate: 1.5);
+      player.emitDuration(const Duration(minutes: 10));
+      await _flush(tester);
+      final active = updates.last;
+      expect(active['playing'], isTrue);
+      expect(active['durationMs'], 600000);
+      expect(active['seekSupported'], isTrue);
+      await PlatformChannels.notify(channel.name, 'onNotificationAction', {
+        'action': 'pause',
+      });
+      await _flush(tester);
+      expect(updates.last['playing'], isFalse);
+      await PlatformChannels.notify(channel.name, 'onNotificationAction', {
+        'action': 'seekTo',
+        'owner': active['owner'],
+        'chapterId': active['chapterId'],
+        'positionMs': 180000,
+      });
+      await _flush(tester);
+      expect(player.calls, contains('seek:180000ms'));
+      expect(updates.last['episode'], '第一章');
+      expect(updates.last['positionMs'], 180000);
+      expect(updates.last['speed'], 1.5);
+      expect(updates.last['playing'], isFalse);
+      // A second media page took the controls and then closed. Resume the
+      // existing book from its own UI, without constructing a new controller.
+      final other = NativePlayer.allocateRemoteOwner();
+      NativePlayer.setRemoteCommandHandler(owner: other);
+      NativePlayer.clearRemoteCommandHandler(owner: other);
+      updates.clear();
+      await tester.tap(find.byKey(const Key('audio_play')));
+      await _flush(tester);
+      expect(player.isPlaying, isTrue);
+      expect(NativePlayer.ownsRemoteOwner(active['owner'] as String), isTrue);
+      expect(updates.last['playing'], isTrue);
+      expect(updates.last['owner'], active['owner']);
+      await PlatformChannels.notify(channel.name, 'onNotificationAction', {
+        'action': 'pause',
+      });
+      await _flush(tester);
+      expect(player.isPlaying, isFalse);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   for (final savedRate in <double?>[null, 1.25]) {
     for (final initialRate in <double?>[null, 2.5]) {

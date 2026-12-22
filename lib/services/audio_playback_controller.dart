@@ -784,6 +784,8 @@ class _AudioPlaybackController extends ChangeNotifier
         // 通知大图 / 媒体卡封面用的是当前书籍封面，不是应用图标。
         coverUrl: _cover,
         playing: isPlaying,
+        playWhenReady:
+            _wantPlay && !_completed && (player?.playWhenReady ?? false),
         hasPrev: _index > 0,
         hasNext: _index < _chapters.length - 1,
         // 位置 + 倍速交给系统外推，媒体卡片的进度条才会动；总时长是两侧时间的来源。
@@ -2010,6 +2012,7 @@ class _AudioPlaybackController extends ChangeNotifier
       await _pauseForOtherMedia();
       return;
     }
+    if (isAndroidPlatform) NativePlayer.claimRemoteOwner(_mediaOwner);
     if (isMediaDesktop) {
       await DesktopListeningVolume.apply(player);
       if (!_current(generation, player) || !_wantPlay) return;

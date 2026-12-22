@@ -185,82 +185,140 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 
-  testWidgets('Linux rejects seeks for stale same-title chapters', (
-    tester,
-  ) async {
-    final calls = <MethodCall>[];
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('fqapp/native_player'),
-      (call) async {
-        calls.add(call);
-        return null;
-      },
-    );
-    addTearDown(
-      () => messenger.setMockMethodCallHandler(
+  testWidgets(
+    'remote seek rejects stale owners and same-title chapters',
+    (tester) async {
+      final calls = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
         const MethodChannel('fqapp/native_player'),
-        null,
-      ),
-    );
-    final created = <FakeNativePlayer>[];
-    await _pump(
-      tester,
-      created: created,
-      createPlayer: ControlledNativePlayer.new,
-      episodes: [
-        Chapter(itemId: 'ep1', title: '同名章节', volumeName: ''),
-        Chapter(itemId: 'ep2', title: '同名章节', volumeName: ''),
-      ],
-    );
-    await tester.pumpAndSettle();
-    final first = created.single as ControlledNativePlayer;
-    first.seekGate = Completer<void>();
-    final firstMetadata =
-        calls.lastWhere((c) => c.method == 'startListenForeground').arguments
-            as Map;
-    Future<void> seek(String chapterId, int positionMs) =>
-        PlatformChannels.notify('fqapp/native_player', 'onNotificationAction', {
-          'owner': firstMetadata['owner'],
-          'chapterId': chapterId,
-          'episode': firstMetadata['episode'],
-          'action': 'seekTo',
-          'positionMs': positionMs,
-        });
-    await seek('ep1', 5000);
-    await tester.pump();
-    expect(first.calls, contains('seek:5000ms'));
-    await tester.tap(find.byIcon(LucideIcons.skip_forward));
-    await tester.pumpAndSettle();
-    expect(created, hasLength(2));
-    final secondMetadata =
-        calls.lastWhere((c) => c.method == 'startListenForeground').arguments
-            as Map;
-    calls.clear();
-    first.seekGate!.complete();
-    await tester.pumpAndSettle();
-    expect(
-      calls.where(
-        (c) =>
-            c.method == 'startListenForeground' &&
-            (c.arguments as Map)['seeked'] == true,
-      ),
-      isEmpty,
-    );
-    final second = created.last;
-    await seek('ep1', 5000);
-    await seek('ep2', 7000);
-    await tester.pumpAndSettle();
-    expect(second.calls.where((call) => call.startsWith('seek:')), [
-      'seek:7000ms',
-    ]);
-    expect(firstMetadata['chapterId'], 'ep1');
-    expect(secondMetadata['chapterId'], 'ep2');
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpAndSettle();
-    NativePlayer.clearRemoteCommandHandler();
-  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+        (call) async {
+          calls.add(call);
+          return null;
+        },
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(
+          const MethodChannel('fqapp/native_player'),
+          null,
+        ),
+      );
+      final created = <FakeNativePlayer>[];
+      await _pump(
+        tester,
+        created: created,
+        createPlayer: ControlledNativePlayer.new,
+        episodes: [
+          Chapter(itemId: 'ep1', title: '同名章节', volumeName: ''),
+          Chapter(itemId: 'ep2', title: '同名章节', volumeName: ''),
+        ],
+      );
+      await tester.pumpAndSettle();
+      final first = created.single as ControlledNativePlayer;
+      first.emitDuration(const Duration(seconds: 90));
+      await tester.pump();
+      first.seekGate = Completer<void>();
+      final firstMetadata =
+          calls.lastWhere((c) => c.method == 'startListenForeground').arguments
+              as Map;
+      expect(firstMetadata['seekSupported'], isTrue);
+      if (isAndroidPlatform) expect(firstMetadata['durationMs'], 90000);
+      Future<void> seek(String chapterId, int positionMs, {String? owner}) =>
+          PlatformChannels.notify(
+            'fqapp/native_player',
+            'onNotificationAction',
+            {
+              'owner': owner ?? firstMetadata['owner'],
+              'chapterId': chapterId,
+              'episode': firstMetadata['episode'],
+              'action': 'seekTo',
+              'positionMs': positionMs,
+            },
+          );
+      await seek('ep1', 4000, owner: 'stale');
+      expect(first.calls, isNot(contains('seek:4000ms')));
+      await seek('ep1', 5000);
+      await tester.pump();
+      expect(first.calls, contains('seek:5000ms'));
+      await tester.tap(find.byIcon(LucideIcons.skip_forward));
+      await tester.pumpAndSettle();
+      expect(created, hasLength(2));
+      final secondMetadata =
+          calls.lastWhere((c) => c.method == 'startListenForeground').arguments
+              as Map;
+      calls.clear();
+      first.seekGate!.complete();
+      await tester.pumpAndSettle();
+      expect(
+        calls.where(
+          (c) =>
+              c.method == 'startListenForeground' &&
+              (c.arguments as Map)['seeked'] == true,
+        ),
+        isEmpty,
+      );
+      final second = created.last as ControlledNativePlayer;
+      await seek('ep1', 5000);
+      await seek('ep2', 7000);
+      await tester.pumpAndSettle();
+      expect(second.calls.where((call) => call.startsWith('seek:')), [
+        'seek:7000ms',
+      ]);
+      expect(firstMetadata['chapterId'], 'ep1');
+      expect(secondMetadata['chapterId'], 'ep2');
+      expect((calls.last.arguments as Map)['positionMs'], 7000);
+      if (isAndroidPlatform) {
+        second.isPlaying = false;
+        second.playingEvents.add(false);
+        await tester.pump();
+        final buffering = calls.last.arguments as Map;
+        expect(buffering['playing'], isFalse);
+        expect(buffering['playWhenReady'], isTrue);
+        Future<void> command(String action) async {
+          await PlatformChannels.notify(
+            'fqapp/native_player',
+            'onNotificationAction',
+            {'action': action},
+          );
+          await tester.pump();
+        }
+
+        await command('play');
+        expect(second.playWhenReady, isTrue);
+        await command('pause');
+        await command('pause');
+        expect(second.playWhenReady, isFalse);
+        expect((calls.last.arguments as Map)['playWhenReady'], isFalse);
+        await command('play');
+        expect(second.playWhenReady, isTrue);
+        await PlatformChannels.notify(
+          'fqapp/native_player',
+          'onNotificationAction',
+          {'action': 'stop'},
+        );
+        await tester.pump();
+        expect(calls.last.method, 'stopListenForeground');
+        calls.clear();
+        second.playingEvents.add(false);
+        second.emitDuration(const Duration(minutes: 3));
+        await seek('ep2', 8000);
+        await tester.pump();
+        expect(second.calls, isNot(contains('seek:8000ms')));
+        expect(
+          calls.where((call) => call.method == 'startListenForeground'),
+          isEmpty,
+        );
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      NativePlayer.clearRemoteCommandHandler();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.android,
+    }),
+  );
 
   // issue #123：后台媒体控件的大图必须是当前作品封面。
   _coverChannelTests();
@@ -667,6 +725,9 @@ void _coverChannelTests() {
     // 封面之外，标题与集名也不能丢。
     expect(args['title'], '测试剧');
     expect(args['episode'], '第一集');
-    expect(args.containsKey('chapterId'), isFalse);
+    // Android now needs the chapter identity to reject delayed lock-screen seeks.
+    expect(args['chapterId'], 'ep1');
+    expect(args['seekSupported'], isTrue);
+    expect(args.containsKey('transportV2'), isFalse);
   });
 }

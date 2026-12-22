@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
@@ -457,7 +458,15 @@ void main() {
         'resume after two timed chapters (http=$http, chapters=$chapterCount)',
         () async {
           const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+          final notices = <Map>[];
+          final bodyGate = Completer<void>();
           if (http) {
+            messenger.setMockMethodCallHandler(_playerMethods, (call) async {
+              if (call.method == 'startListenForeground') {
+                notices.add(call.arguments as Map);
+              }
+              return null;
+            });
             messenger.setMockMethodCallHandler(
               pathChannel,
               (_) async => Directory.systemTemp.path,
@@ -487,7 +496,7 @@ void main() {
                     urlRule: 'https://example.invalid',
                   )
                 : null,
-            httpSynthesizer: _TestSynthesizer(),
+            httpSynthesizer: _TestSynthesizer(bodyGate.future),
             httpPlayerFactory: () {
               final player = ControlledNativePlayer();
               players.add(player);
@@ -497,6 +506,9 @@ void main() {
             onStop: () {},
           );
           addTearDown(playback.close);
+          addTearDown(() {
+            if (!bodyGate.isCompleted) bodyGate.complete();
+          });
           playback.start();
           playback.setSleepTimer(const SleepTimerChoice.chapters(2));
 
@@ -523,7 +535,16 @@ void main() {
           for (var i = 0; i < 4; i++) {
             await waitForAudio(i);
             if (http) {
+              notices.clear();
               players[i].emitCompleted();
+              if (i == 0) {
+                // Title finished. Keep the next HTTP request pending.
+                await waitFor(() => playback.loading && notices.isNotEmpty);
+                expect(notices.last['playing'], isFalse);
+                expect(notices.last['playWhenReady'], isTrue);
+                expect(notices.last['textProgressPercent'], 50);
+                bodyGate.complete();
+              }
             } else {
               final id = spoken.elementAt(i).arguments['id'];
               await emitTtsEvent({'type': 'start', 'id': id});
@@ -672,14 +693,20 @@ void main() {
 }
 
 class _TestSynthesizer extends LegadoHttpTtsSynthesizer {
+  _TestSynthesizer([this.bodyGate]);
+  final Future<void>? bodyGate;
+
   @override
   Future<LegadoHttpTtsAudio> synthesize({
     required LegadoHttpTtsRule rule,
     required String text,
     required double rate,
     BackendRequest? cancellation,
-  }) async => LegadoHttpTtsAudio(
-    bytes: Uint8List.fromList([1, 2, 3]),
-    contentType: 'audio/mpeg',
-  );
+  }) async {
+    if (text == '第一段。') await bodyGate;
+    return LegadoHttpTtsAudio(
+      bytes: Uint8List.fromList([1, 2, 3]),
+      contentType: 'audio/mpeg',
+    );
+  }
 }

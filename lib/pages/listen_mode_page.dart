@@ -86,6 +86,7 @@ class _ListenModePageState extends State<ListenModePage>
   }
 
   final String _mediaOwner = NativePlayer.allocateRemoteOwner();
+  bool _foregroundActive = false;
 
   @override
   void initState() {
@@ -259,18 +260,20 @@ class _ListenModePageState extends State<ListenModePage>
         created = player;
         await player.create(url, keyHex);
         await player.setRate(_rate);
-        if (isMediaDesktop) {
-          await DesktopListeningVolume.apply(player);
-          if (!mounted || _popped) return;
+        if (isMediaDesktop) await DesktopListeningVolume.apply(player);
+        if (!mounted || _popped) return;
+        if (autoplay) {
+          if (isAndroidPlatform) NativePlayer.claimRemoteOwner(_mediaOwner);
+          unawaited(player.play());
         }
-        if (autoplay) unawaited(player.play());
         _completedSub?.cancel();
         _completedSub = player.completedStream.listen((completed) {
           if (completed) _onEpisodeEnded();
         });
         _playingSub?.cancel();
-        if (isLinuxDesktop) {
+        if (isLinuxDesktop || isAndroidPlatform) {
           _playingSub = player.playingStream.listen((_) {
+            if (isAndroidPlatform && !_foregroundActive) return;
             if (mounted && !_switching && identical(player, _player)) {
               unawaited(_startForeground());
             }
@@ -282,7 +285,11 @@ class _ListenModePageState extends State<ListenModePage>
         });
         _durationSub?.cancel();
         _durationSub = player.durationStream.listen((duration) {
-          if (mounted && !_switching) _duration.value = duration;
+          if (!mounted || _switching || !identical(player, _player)) return;
+          _duration.value = duration;
+          if (isAndroidPlatform && _foregroundActive) {
+            unawaited(_startForeground());
+          }
         });
         if (!mounted) return;
         setState(() {
@@ -325,6 +332,7 @@ class _ListenModePageState extends State<ListenModePage>
       await player.pause();
       await _startForeground();
     } else {
+      if (isAndroidPlatform) NativePlayer.claimRemoteOwner(_mediaOwner);
       await player.play();
       await _startForeground();
     }
@@ -355,6 +363,7 @@ class _ListenModePageState extends State<ListenModePage>
       return _stopForeground();
     }
     final player = _player;
+    _foregroundActive = true;
     return NativePlayer.startListenForeground(
       owner: _mediaOwner,
       seeked: seeked,
@@ -367,9 +376,11 @@ class _ListenModePageState extends State<ListenModePage>
       chapterId: widget.episodes[_index].itemId,
       // 通知左上角与系统媒体卡片显示的就是这张封面（对齐官方）。
       coverUrl: widget.coverUrl,
-      playing: isLinuxDesktop
+      playing: isLinuxDesktop || isAndroidPlatform
           ? (player?.playing ?? false) && (player?.playWhenReady ?? false)
           : player?.playWhenReady ?? true,
+      playWhenReady:
+          player != null && player.playWhenReady && !player.completed,
       hasPrev: _index > 0,
       hasNext: _index < widget.episodes.length - 1,
       // 位置 + 倍速交给系统外推；总时长决定媒体卡片两侧的时间。
@@ -379,8 +390,10 @@ class _ListenModePageState extends State<ListenModePage>
     );
   }
 
-  Future<void> _stopForeground() =>
-      NativePlayer.stopListenForeground(owner: _mediaOwner);
+  Future<void> _stopForeground() {
+    _foregroundActive = false;
+    return NativePlayer.stopListenForeground(owner: _mediaOwner);
+  }
 
   Future<void> _remoteSeek(int ms) async {
     final player = _player;
@@ -403,6 +416,7 @@ class _ListenModePageState extends State<ListenModePage>
     await player.seek(target);
     if (!mounted ||
         _popped ||
+        (isAndroidPlatform && !_foregroundActive) ||
         !identical(player, _player) ||
         chapter != _index ||
         generation != _seekGeneration ||
