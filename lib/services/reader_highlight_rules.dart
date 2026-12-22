@@ -294,12 +294,20 @@ class ReaderHighlightRuleStore extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> _preparing = Future<void>.value();
+  Future<void>? _preparing;
 
   Future<void> _prepareAssets() {
-    final next = _preparing.then((_) => _prepareSnapshot(List.of(_rules)));
-    _preparing = next.catchError((Object _) {});
-    return next;
+    // A layout can first access the singleton in a different zone from the
+    // one that loads assets. Chain only overlapping work, never an idle Future.
+    Future<void> prepare() => _prepareSnapshot(List.of(_rules));
+    final previous = _preparing;
+    final next = previous == null
+        ? prepare()
+        : previous.catchError((Object _) {}).then((_) => prepare());
+    _preparing = next;
+    return next.whenComplete(() {
+      if (identical(_preparing, next)) _preparing = null;
+    });
   }
 
   Future<void> _prepareSnapshot(List<ReaderHighlightRule> rules) async {
