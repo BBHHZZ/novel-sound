@@ -191,6 +191,7 @@ extension _ReaderPageContent on _ReaderPageState {
                                 onPageChanged: _onPageChanged,
                                 onBoundary: _pageBoundary,
                                 onDragStart: _hideControlsOnDrag,
+                                onTurnStart: _dismissPageBoundaryNotice,
                                 autoReadProgress:
                                     _autoRead.isActive && !_autoRead.eink
                                     ? _autoReadProgress

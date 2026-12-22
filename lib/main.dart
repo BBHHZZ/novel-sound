@@ -9,6 +9,7 @@ import 'widgets/desktop_app_frame.dart';
 import 'widgets/desktop_shell_scope.dart';
 import 'services/native_player.dart';
 import 'services/desktop_platform.dart';
+import 'services/desktop_listening_volume.dart';
 import 'services/platform_capabilities.dart';
 import 'services/platform_channel.dart';
 
@@ -37,7 +38,6 @@ import 'pages/library_page.dart';
 import 'pages/mine_page.dart';
 import 'pages/plugin_source_pages.dart';
 import 'pages/theme_page.dart';
-import 'pages/vps_fallback_settings_page.dart';
 import 'services/app_log.dart';
 import 'services/chinese_render_binding.dart';
 import 'services/logging/application_exit_info.dart';
@@ -58,6 +58,7 @@ import 'services/audio_floating_routes.dart';
 import 'services/drama_cache_preferences.dart';
 import 'services/audio_preferences.dart';
 import 'services/drama_feature_preferences.dart';
+import 'services/drama_orientation.dart';
 import 'services/player_panel_preferences.dart';
 import 'services/player_preferences.dart';
 import 'services/pip_service.dart';
@@ -355,6 +356,7 @@ Future<void> _loadLocalData() async {
     optional(DecoderPreferenceCache.load),
     // 播放器独立音量同理：起播与解除静音直接读内存里的档位。
     optional(PlayerPanelPreferences.loadVolumeLevel),
+    if (isMediaDesktop) optional(DesktopListeningVolume.load),
     // 书源/插件是启动后同步分发路径的输入（自动打开上次阅读、书架条目
     // 分类），必须等 init 完成再挂载 RootShell，避免首帧按空列表误判。
     optional(PluginManager.instance.init),
@@ -419,6 +421,7 @@ Future<void> _loadLocalData() async {
   await StartupFailure.run(StartupStage.sharedPreferences, () {
     // Apply the saved visibility before any shell pages mount.
     DramaFeaturePreferences.instance.load(sp);
+    DramaOrientation.load(sp);
     // Load startup default page & auto-resume after drama visibility so hidden
     // entry fallback resolves cleanly on the very first shell frame.
     StartupPreferences.instance.load(sp);
@@ -448,7 +451,7 @@ Future<void> _loadLocalData() async {
     // 短剧分区上次停在哪个频道（官方 SP `last_tab_type`）：同样只读一次，
     // 页面在 initState 同步取用，首帧不会先闪「推荐」。
     DramaChannelPreferences.load(sp);
-    // VPS 兜底后端线路配置：同步加载避免首帧请求读到默认值。
+    // 远程线路配置：同步加载避免首帧请求读到默认值。
     VpsFallbackPreferences.instance.loadFrom(sp);
   });
   if (VpsFallbackPreferences.instance.hasCustomSecretHint) {
@@ -1589,10 +1592,8 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                   child: const Text('重试'),
                 ),
                 TextButton.icon(
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const ApiServicePage()),
-                  ),
+                  onPressed: () =>
+                      Navigator.push(context, ApiServicePage.route()),
                   icon: const Icon(LucideIcons.settings),
                   label: const Text('服务面板'),
                 ),
@@ -1600,16 +1601,14 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                   onPressed: () async {
                     await Navigator.push(
                       context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => const VpsFallbackSettingsPage(),
-                      ),
+                      ApiServicePage.route(openVpsConfig: true),
                     );
                     if (mounted && VpsFallbackPreferences.instance.isVpsReady) {
                       unawaited(_startBackend());
                     }
                   },
                   icon: const Icon(LucideIcons.server),
-                  label: const Text('配置 VPS 兜底后端'),
+                  label: const Text('配置远程线路'),
                 ),
                 if (isWindowsDesktop || isLinuxDesktop)
                   TextButton(

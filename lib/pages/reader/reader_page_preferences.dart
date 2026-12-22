@@ -161,7 +161,7 @@ extension _ReaderPagePreferences on _ReaderPageState {
     _clearLocationHighlight();
     _takeOverListening();
     _pauseAutoTurn();
-    unawaited(_turnPage(direction));
+    unawaited(_turnPage(direction, fromKey: true));
   }
 
   /// 根据当前状态同步原生是否拦截音量键：当阅读页是当前路由、未显示控制栏、
@@ -397,7 +397,12 @@ extension _ReaderPagePreferences on _ReaderPageState {
     }
   }
 
-  void _showMessage(String message) {
+  void _dismissPageBoundaryNotice() {
+    if (_pageBoundaryNotice) _dismissReaderNotice();
+  }
+
+  void _showMessage(String message, {bool pageBoundary = false}) {
+    _pageBoundaryNotice = pageBoundary;
     // Only the solid panel spans the viewport. The enclosing controls Column
     // also contains the right-hand listen/video buttons and their empty space.
     final classic = AppUiScope.isClassic(context);
@@ -415,6 +420,7 @@ extension _ReaderPagePreferences on _ReaderPageState {
         _setState(() {
           _readerToastMessage = null;
           _readerNoticeClassic = null;
+          _pageBoundaryNotice = false;
         });
       });
       return;
@@ -451,6 +457,7 @@ extension _ReaderPagePreferences on _ReaderPageState {
         if (identical(_readerNotice, notice)) {
           _readerNotice = null;
           _readerNoticeClassic = null;
+          _pageBoundaryNotice = false;
         }
       }),
     );
@@ -467,6 +474,7 @@ extension _ReaderPagePreferences on _ReaderPageState {
     _readerToastImmediateDismiss = true;
     _readerToastMessage = null;
     _readerNoticeClassic = null;
+    _pageBoundaryNotice = false;
     if (hadToast && mounted) {
       // didChangeDependencies is also a caller. Its own rebuild already
       // schedules this element; setState here only marks the changed overlay.
@@ -763,7 +771,10 @@ extension _ReaderPagePreferences on _ReaderPageState {
         return;
       }
       _settingsPreviewSourceOffset = null;
-      _captureScrollProgress(updateTextOffset: true);
+      // A cached layout may already be installed while the scroll controller
+      // still holds pixels from the previous font size. Keep the text anchor
+      // from the preview and let the pending restore save it after the jump.
+      if (!_progressReady || _layoutInTransition) return;
       unawaited(_persistProgress());
     });
     WidgetsBinding.instance.ensureVisualUpdate();
