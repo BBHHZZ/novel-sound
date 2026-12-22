@@ -3098,7 +3098,9 @@ class _DetailPageState extends State<DetailPage> {
         historyStore: widget.readerStore,
         chapters: _allChapters,
         startIndex: startIndex,
-        resumeSession: false,
+        // Only the explicit history shortcut should reuse an active session
+        // or restore seconds. Manual chapter picks still start at the beginning.
+        resumeSession: replace && widget.resumePlayback,
       ),
       'manga' => ComicReaderPage(
         bookId: _contentId,
@@ -3130,6 +3132,8 @@ class _DetailPageState extends State<DetailPage> {
 
   Future<void> _push(Widget page, {bool replace = false}) async {
     if (replace) {
+      // A popped route remains mounted during its reverse animation.
+      if (ModalRoute.isCurrentOf(context) != true) return;
       // 直接进入阅读：顶掉详情页，阅读器返回时回到点书的页面，而不是详情页。
       await Navigator.pushReplacement(
         context,
@@ -3211,7 +3215,11 @@ Future<void> openBookDetail(
     return;
   }
   if (LegadoReaderBridge.isLegadoItem(item)) {
-    await LegadoReaderBridge.openFromShelfOrHistory(context, item);
+    await LegadoReaderBridge.openFromShelfOrHistory(
+      context,
+      item,
+      resume: resume,
+    );
     return;
   }
   // 书旗条目走自己的详情页：它的 bookId 是另一套命名空间，番茄的 DetailPage
@@ -3219,7 +3227,10 @@ Future<void> openBookDetail(
   if (isShuqiItem(item)) {
     final preferences = BookOpenPreferences.instance;
     await preferences.load();
-    if (!context.mounted) return;
+    if (!context.mounted ||
+        (resume && ModalRoute.isCurrentOf(context) == false)) {
+      return;
+    }
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
@@ -3293,6 +3304,7 @@ Future<void> openBookDetail(
           initialTitle: item.title,
           initialItem: discoverItem,
           channelId: channelId,
+          autoOpenReader: resume,
         ),
       ),
     );
@@ -3300,7 +3312,9 @@ Future<void> openBookDetail(
   }
   final preferences = BookOpenPreferences.instance;
   await preferences.load();
-  if (!context.mounted || !DramaFeaturePreferences.allowsKind(item.kind)) {
+  if (!context.mounted ||
+      !DramaFeaturePreferences.allowsKind(item.kind) ||
+      (resume && ModalRoute.isCurrentOf(context) == false)) {
     return;
   }
   await Navigator.push(

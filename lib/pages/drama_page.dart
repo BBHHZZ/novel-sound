@@ -1,3 +1,4 @@
+import '../widgets/desktop_volume_control.dart';
 import '../widgets/tablet_layout.dart';
 import '../widgets/video_player_chrome.dart';
 import '../widgets/windows_hongguo_home.dart';
@@ -53,6 +54,7 @@ import '../widgets/drama_pull_refresh_hint.dart';
 import '../widgets/home/classic_home_tab_bar.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/home/home_media_card.dart';
+import '../widgets/player/drama_feed_orientation.dart';
 import '../widgets/player/playlet_comment_panel.dart';
 import '../widgets/player/playlet_danmaku_layer.dart';
 import '../widgets/player/playlet_danmaku_loader.dart';
@@ -1943,7 +1945,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
     // 图标亮度跟着页面走。
     final isVideoFlow = channel.playsInline;
     final lightPage = !isVideoFlow;
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final content = AnnotatedRegion<SystemUiOverlayStyle>(
       // 深色外观下浅色页也是深色画布，状态栏图标要跟着换成浅色。
       value:
           (lightPage && !palette.dark
@@ -2145,6 +2147,13 @@ class _DramaPageState extends ConsumerState<DramaPage>
           ],
         ),
       ),
+    );
+    return DramaFeedOrientation(
+      // The feed still owns the screen while the catalogue loads. The route
+      // animation hands orientation over when the player is actually pushed.
+      enabled: isVideoFlow,
+      shellIndex: widget.shellIndex,
+      child: content,
     );
   }
 
@@ -2616,6 +2625,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
     return ListenableBuilder(
       listenable: Listenable.merge([
         _inline.textureId,
+        _inline.muted,
         _inline.playing,
         _inline.duration,
         _inline.videoSize,
@@ -2657,6 +2667,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
                   currentIndex: _inline.activeEpisodeIndex ?? 0,
                   duration: _inline.duration.value,
                   playing: _inline.playing.value,
+                  transientPlaybackGap: _inline.autoAdvancing,
                   enabled: _inline.player?.isCreated ?? false,
                   shortSeries: true,
                   onSelectEpisode: (index) =>
@@ -3758,8 +3769,20 @@ class _DramaFeedCard extends StatelessWidget {
         if (playback != null && !clearScreen)
           Positioned(
             left: 12,
-            bottom: bottomInset + 120,
-            child: _MuteHint(playback: playback!),
+            bottom: bottomInset + (isMediaDesktop ? 164 : 120),
+            child: isMediaDesktop
+                ? ValueListenableBuilder<bool>(
+                    valueListenable: playback!.muted,
+                    builder: (_, muted, _) => Material(
+                      color: Colors.black54,
+                      shape: const CircleBorder(),
+                      child: DesktopVideoVolumeButton(
+                        muted: muted,
+                        onChanged: playback!.setVolume,
+                      ),
+                    ),
+                  )
+                : _MuteHint(playback: playback!),
           ),
         // 官方倍速提示（`cjx.xml`）：高 83dp、16sp bold 白字
         // `@string/ec6`=「2倍速快进中」，长按期间显示。

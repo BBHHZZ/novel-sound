@@ -126,15 +126,14 @@ class _AudioPlaybackController extends ChangeNotifier
   final _moreState = ValueNotifier<_MoreSnapshot>((
     loading: true,
     autoAdvance: true,
-    sleepMinutes: null,
-    sleepAtChapterEnd: false,
+    sleepRemaining: null,
+    sleepChoice: const SleepTimerChoice.off(),
     skipPoints: AudioSkipPoints.none,
   ));
   Timer? _sleepTimer;
   Duration? _sleepRemaining;
 
-  /// 睡眠定时选的是「听完本章」而不是分钟档（官方 `cip`）。
-  bool _sleepAtChapterEnd = false;
+  SleepTimerChoice _sleepChoice = const SleepTimerChoice.off();
 
   /// 跳过片头/片尾（按书，打开章节时读入）。
   AudioSkipPoints _skipPoints = AudioSkipPoints.none;
@@ -179,7 +178,7 @@ class _AudioPlaybackController extends ChangeNotifier
         request.sourceLoader != null ||
         !_autoAdvance ||
         _position.value < const Duration(seconds: 1) ||
-        _sleepAtChapterEnd ||
+        _sleepChoice.endOfChapter ||
         _index + 1 >= _chapters.length ||
         _nextAudio != null) {
       return;
@@ -336,6 +335,9 @@ class _AudioPlaybackController extends ChangeNotifier
           await player.setRate(value);
         }
         if (!_current(generation, player)) throw StateError('Stale player');
+        if (isMediaDesktop && property == 'Volume') {
+          DesktopListeningVolume.select(value);
+        }
         if (property == 'Rate') _update(() => _rate = value);
         return value;
       },
@@ -775,6 +777,7 @@ class _AudioPlaybackController extends ChangeNotifier
         owner: _mediaOwner,
         seeked: seeked,
         linuxPlayerId: player?.playerId,
+        linuxVolumeFallback: DesktopListeningVolume.level.value,
         title: _title,
         episode: _chapters[_index].title,
         chapterId: _chapters[_index].itemId,
@@ -1586,8 +1589,8 @@ class _AudioPlaybackController extends ChangeNotifier
     _moreState.value = (
       loading: _loading,
       autoAdvance: _autoAdvance,
-      sleepMinutes: _sleepRemaining?.inMinutes,
-      sleepAtChapterEnd: _sleepAtChapterEnd,
+      sleepRemaining: _sleepRemaining,
+      sleepChoice: _sleepChoice,
       skipPoints: _skipPoints,
     );
   }
@@ -1983,6 +1986,20 @@ class _AudioPlaybackController extends ChangeNotifier
     return true;
   }
 
+  // A voice change can play its candidate before it replaces the old player.
+  Future<void> _applyListeningVolume() async {
+    final player = _player;
+    final candidate = _stagedSelection?.player;
+    await Future.wait([
+      DesktopListeningVolume.apply(player),
+      if (candidate != null && candidate != _player)
+        DesktopListeningVolume.apply(candidate),
+    ]);
+    if (isLinuxDesktop && player != null && identical(player, _player)) {
+      _syncForeground();
+    }
+  }
+
   Future<void> _play(NativePlayer player, int generation) async {
     if (!_current(generation, player) || !_wantPlay) return;
     if (isMediaDesktop || isIOSPlatform) {
@@ -1992,6 +2009,10 @@ class _AudioPlaybackController extends ChangeNotifier
     if (!_appActive && !AudioPreferences.instance.backgroundPlayback.value) {
       await _pauseForOtherMedia();
       return;
+    }
+    if (isMediaDesktop) {
+      await DesktopListeningVolume.apply(player);
+      if (!_current(generation, player) || !_wantPlay) return;
     }
     await player.play();
     if (!_current(generation, player)) return;
