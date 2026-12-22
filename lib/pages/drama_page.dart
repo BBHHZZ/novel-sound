@@ -1,3 +1,4 @@
+import '../widgets/desktop_volume_control.dart';
 import '../widgets/tablet_layout.dart';
 import '../widgets/video_player_chrome.dart';
 import '../widgets/windows_hongguo_home.dart';
@@ -2616,6 +2617,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
     return ListenableBuilder(
       listenable: Listenable.merge([
         _inline.textureId,
+        _inline.muted,
         _inline.playing,
         _inline.duration,
         _inline.videoSize,
@@ -3759,8 +3761,20 @@ class _DramaFeedCard extends StatelessWidget {
         if (playback != null && !clearScreen)
           Positioned(
             left: 12,
-            bottom: bottomInset + 120,
-            child: _MuteHint(playback: playback!),
+            bottom: bottomInset + (isMediaDesktop ? 164 : 120),
+            child: isMediaDesktop
+                ? ValueListenableBuilder<bool>(
+                    valueListenable: playback!.muted,
+                    builder: (_, muted, _) => Material(
+                      color: Colors.black54,
+                      shape: const CircleBorder(),
+                      child: DesktopVideoVolumeButton(
+                        muted: muted,
+                        onChanged: playback!.setVolume,
+                      ),
+                    ),
+                  )
+                : _MuteHint(playback: playback!),
           ),
         // 官方倍速提示（`cjx.xml`）：高 83dp、16sp bold 白字
         // `@string/ec6`=「2倍速快进中」，长按期间显示。

@@ -1,5 +1,7 @@
 import '../widgets/tablet_layout.dart';
 import '../services/desktop_platform.dart';
+import '../services/desktop_listening_volume.dart';
+import '../widgets/audio/desktop_listening_volume_button.dart';
 import '../services/linux_platform.dart';
 import '../widgets/desktop_chapter_sidebar.dart';
 
@@ -836,6 +838,11 @@ class _AudioPageState extends State<AudioPage> {
               : AudioPageTheme.fallback)
           .withOled(palette.oled && pageDark);
 
+  Widget _listeningVolume(Color color) => DesktopListeningVolumeButton(
+    color: color,
+    apply: c._applyListeningVolume,
+  );
+
   Widget _desktopAudio(
     HomePalette palette,
     Chapter chapter,
@@ -1208,7 +1215,8 @@ class _AudioPageState extends State<AudioPage> {
     // 收缩，避免 RenderFlex 溢出，同时保持播放键居中。
     return LayoutBuilder(
       builder: (context, constraints) {
-        final gap = ((constraints.maxWidth - 252) / 3).clamp(8.0, 40.0);
+        final gap = ((constraints.maxWidth - (isMediaDesktop ? 292 : 252)) / 3)
+            .clamp(8.0, 40.0);
         return Row(
           children: [
             _TransportButton(
@@ -1217,6 +1225,8 @@ class _AudioPageState extends State<AudioPage> {
               label: '目录',
               onTap: _showCatalog,
             ),
+            if (isMediaDesktop && constraints.maxWidth >= 420)
+              const SizedBox(width: 40),
             const Spacer(),
             _TransportButton(
               icon: LucideIcons.skip_back,
@@ -1263,6 +1273,7 @@ class _AudioPageState extends State<AudioPage> {
                   : null,
             ),
             const Spacer(),
+            if (isMediaDesktop) _listeningVolume(palette.ink),
             _TransportButton(
               icon: LucideIcons.alarm_clock,
               tooltip: '定时',
