@@ -92,11 +92,10 @@ class _ReadingWeek extends StatelessWidget {
       (i) =>
           DateTime(today.year, today.month, today.day - today.weekday + 1 + i),
     );
-    final activities = [
-      ReadingActivity.reading,
-      ReadingActivity.listening,
-      if (DramaFeaturePreferences.visible) ReadingActivity.watching,
-    ];
+    // Hiding drama changes the visible category, not historical time.
+    // Keep the bars and tooltips in sync with the heatmap and daily totals.
+    final showDrama = DramaFeaturePreferences.visible;
+    const activities = ReadingActivity.values;
     final amounts = [
       for (final day in days)
         [
@@ -104,7 +103,13 @@ class _ReadingWeek extends StatelessWidget {
             day.isAfter(today) ? 0.0 : stats.activityMinutesOn(day, activity),
         ],
     ];
-    final totals = [for (final day in amounts) day.reduce((a, b) => a + b)];
+    final totals = [
+      for (final day in days) day.isAfter(today) ? 0.0 : stats.minutesOn(day),
+    ];
+    final weekly = [
+      for (final activity in activities)
+        amounts.fold<double>(0, (sum, day) => sum + day[activity.index]),
+    ];
     final peak = totals.reduce((a, b) => a > b ? a : b);
     final colors = palette.eink
         ? const [Colors.black, Color(0xff777777), Color(0xffaaaaaa)]
@@ -114,7 +119,11 @@ class _ReadingWeek extends StatelessWidget {
                     ? const Color(0xffdcb68d)
                     : const Color(0xff926843)),
             palette.dark ? const Color(0xff89bcb1) : const Color(0xff62968c),
-            palette.dark ? const Color(0xffa1b5d0) : const Color(0xff8095b1),
+            !showDrama
+                ? palette.muted
+                : palette.dark
+                ? const Color(0xffa1b5d0)
+                : const Color(0xff8095b1),
           ];
     final label = TextStyle(
       fontSize: 13,
@@ -205,18 +214,23 @@ class _ReadingWeek extends StatelessWidget {
                 spacing: 8,
                 children: [
                   for (final (index, activity) in activities.indexed)
-                    Expanded(
-                      child: _WeekTotal(
-                        activity: activity,
-                        color: colors[index],
-                        minutes: amounts
-                            .fold<double>(0, (sum, day) => sum + day[index])
-                            .round(),
-                        stacked: largeType,
-                        label: label,
-                        title: title,
+                    if (activity != ReadingActivity.watching ||
+                        showDrama ||
+                        weekly[index] > 0)
+                      Expanded(
+                        child: _WeekTotal(
+                          name: switch (activity) {
+                            ReadingActivity.reading => '读',
+                            ReadingActivity.listening => '听',
+                            ReadingActivity.watching => showDrama ? '看' : '其他',
+                          },
+                          color: colors[index],
+                          minutes: weekly[index].round(),
+                          stacked: largeType,
+                          label: label,
+                          title: title,
+                        ),
                       ),
-                    ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -262,14 +276,14 @@ class _ReadingWeek extends StatelessWidget {
 
 class _WeekTotal extends StatelessWidget {
   const _WeekTotal({
-    required this.activity,
+    required this.name,
     required this.color,
     required this.minutes,
     required this.stacked,
     required this.label,
     required this.title,
   });
-  final ReadingActivity activity;
+  final String name;
   final Color color;
   final int minutes;
   final bool stacked;
@@ -278,11 +292,6 @@ class _WeekTotal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = switch (activity) {
-      ReadingActivity.reading => '读',
-      ReadingActivity.listening => '听',
-      ReadingActivity.watching => '看',
-    };
     return Semantics(
       label: '$name$minutes分钟',
       container: true,

@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:fqapp/models/reading_stats.dart';
+import 'package:fqapp/services/drama_feature_preferences.dart';
 import 'package:fqapp/pages/mine_page.dart';
 import 'package:fqapp/pages/settings_page.dart';
 import 'package:fqapp/pages/theme_page.dart';
@@ -243,6 +245,64 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
   });
+
+  testWidgets(
+    'weekly chart keeps recorded totals when drama visibility changes',
+    (tester) async {
+      final enabled = DramaFeaturePreferences.instance.enabled;
+      final original = enabled.value;
+      addTearDown(() => enabled.value = original);
+      final today = DateTime(2026, 12, 23);
+      final stats = ReadingStats.from(
+        history: [],
+        readTime: {
+          'video': {'2026-12-23': 600},
+          'manju': {'2026-12-22': 120},
+          'book': {'2026-12-22': 180},
+        },
+        readTimeKinds: {'video': 'video', 'manju': 'manju'},
+      );
+      for (final visible in [true, false, true]) {
+        enabled.value = visible;
+        await tester.pumpWidget(
+          _app(
+            Scaffold(
+              body: ClassicMineSummary(
+                stats: stats,
+                today: today,
+                onOpenStatistics: () {},
+              ),
+            ),
+          ),
+        );
+        for (final (index, minutes) in [(1, 5), (2, 10)]) {
+          final tooltip = tester.widget<Tooltip>(
+            find.descendant(
+              of: find.byKey(ValueKey('mine-week-day-$index')),
+              matching: find.byType(Tooltip),
+            ),
+          );
+          expect(tooltip.message, endsWith(' · $minutes分钟'));
+        }
+        expect(
+          tester
+              .widget<Text>(find.byKey(const ValueKey('mine-today-minutes')))
+              .data,
+          '10分钟',
+        );
+        expect(find.text('15分钟'), findsOneWidget);
+        expect(find.text('2天'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('看12分钟'),
+          visible ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.bySemanticsLabel('其他12分钟'),
+          visible ? findsNothing : findsOneWidget,
+        );
+      }
+    },
+  );
 
   group('classic personal page', () {
     late Directory directory;

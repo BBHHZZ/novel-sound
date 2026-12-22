@@ -3,6 +3,40 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/models/reading_stats.dart';
 
 void main() {
+  test('brief previews never create estimated minutes or rank entries', () {
+    final day = DateTime(2026, 12, 23);
+    final history = [
+      for (final kind in ['video', 'manju'])
+        {
+          'id': kind,
+          'kind': kind,
+          'time': day.millisecondsSinceEpoch,
+          'quickPreview': true,
+          'position': 2.0,
+        },
+    ];
+    final previews = ReadingStats.from(history: history, readTime: {});
+    expect(previews.dayMinutes, isEmpty);
+    expect(previews.rank, isEmpty);
+    expect(previews.streakDays(day), 0);
+
+    final mixed = ReadingStats.from(
+      history: [
+        ...history,
+        {'id': 'old', 'kind': 'video', 'time': day.millisecondsSinceEpoch},
+      ],
+      readTime: {
+        'video': {'2026-12-23': 120},
+      },
+    );
+    expect(
+      mixed.activityMinutesOn(day, ReadingActivity.watching),
+      2 + flatBookMinutes,
+    );
+    expect(mixed.totalMinutes, 2 + flatBookMinutes);
+    expect(mixed.rank.map((row) => row.entry['id']), ['old', 'video']);
+  });
+
   test(
     'weekly categories share measured, retained and estimated time with the heatmap',
     () {

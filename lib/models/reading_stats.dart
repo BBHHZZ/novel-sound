@@ -242,7 +242,9 @@ List<ReadingRankItem> _aggregate(
   for (final entry in history) {
     if (historySource(entry) == shuqiSourceId) continue;
     final id = historyStatisticsId(entry);
-    if (readTime.containsKey(id)) continue;
+    // Feed swipes have a known short duration. Don't apply the legacy
+    // ten-minute estimate. Measured time was already counted above.
+    if (readTime.containsKey(id) || entry['quickPreview'] == true) continue;
     final time = (entry['time'] as num?)?.toInt() ?? 0;
     record(
       readingDayKey(DateTime.fromMillisecondsSinceEpoch(time)),
