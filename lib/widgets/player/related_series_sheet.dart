@@ -221,7 +221,13 @@ class _RelatedSeriesBlockState extends State<RelatedSeriesBlock> {
     var message = '已添加到新剧日历';
     try {
       await DramaCalendar.instance.reserve(
-        DramaRelease(item.id, item.title, date, kind: item.kind),
+        DramaRelease(
+          item.id,
+          item.title,
+          date,
+          kind: item.kind,
+          cover: item.cover,
+        ),
       );
     } catch (_) {
       message = '预约失败，请检查排期时间和日历容量';

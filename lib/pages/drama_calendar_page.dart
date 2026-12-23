@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/drama_artwork.dart';
+import '../widgets/home/home_design.dart';
 import '../services/drama_calendar.dart';
 import '../services/drama_feature_preferences.dart';
 import 'series_detail_page.dart';
@@ -102,85 +104,448 @@ class DramaCalendarPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final store = DramaCalendar.instance;
+    final p = HomePalette.of(context);
     return Scaffold(
+      backgroundColor: p.canvas,
       appBar: AppBar(
+        backgroundColor: p.canvas,
+        centerTitle: true,
         title: const Text('新剧日历'),
         actions: [
-          TextButton(
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: p.accentText),
+            icon: const Icon(Icons.add_rounded, size: 20),
             onPressed: () => _import(context),
-            child: const Text('导入排期'),
+            label: const Text('导入排期'),
           ),
         ],
       ),
       body: SafeArea(
-        child: ListenableBuilder(
-          listenable: store,
-          builder: (context, _) {
-            final entries = store.entries;
-            return ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                const Text(
-                  '排期来自同系列剧预约或本机导入，时间按本地时区显示。预约后会在应用内提醒，离开应用时将在下次打开时提示。',
-                ),
-                if (entries.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 64),
-                    child: Center(child: Text('暂无排期，可从同系列剧预约或导入排期')),
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: _Schedule(
+              onChange: (task) => _update(context, task),
+              onImport: () => _import(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Schedule extends StatefulWidget {
+  const _Schedule({required this.onChange, required this.onImport});
+  final Future<void> Function(Future<void> Function()) onChange;
+  final VoidCallback onImport;
+  @override
+  State<_Schedule> createState() => _ScheduleState();
+}
+
+class _ScheduleState extends State<_Schedule> {
+  final store = DramaCalendar.instance;
+  DateTime? _day;
+  bool _onlyReserved = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(store.load());
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) {
+      final p = HomePalette.of(context);
+      final entries = store.entries;
+      final days = entries
+          .map((e) => DateUtils.dateOnly(e.date))
+          .toSet()
+          .toList();
+      final selected = days.contains(_day) ? _day : null;
+      final visible = entries
+          .where(
+            (e) =>
+                (!_onlyReserved || e.remind) &&
+                (selected == null || DateUtils.isSameDay(e.date, selected)),
+          )
+          .toList();
+      final reserved = entries.where((e) => e.remind).length;
+      return ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        itemCount: visible.length + 2,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            if (entries.isEmpty) return _empty(p, true);
+            return _header(p, days, selected, reserved);
+          }
+          if (index == visible.length + 1) {
+            if (entries.isEmpty) return const SizedBox.shrink();
+            if (visible.isEmpty) return _empty(p, false);
+            return Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Text(
+                '时间按本地时区显示，离开应用后将在下次打开时提醒。',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: p.muted, fontSize: 12, height: 1.6),
+              ),
+            );
+          }
+          final release = visible[index - 1];
+          final first =
+              index == 1 ||
+              !DateUtils.isSameDay(release.date, visible[index - 2].date);
+          final last =
+              index == visible.length ||
+              !DateUtils.isSameDay(release.date, visible[index].date);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (first)
+                Padding(
+                  padding: const EdgeInsets.only(top: 21, bottom: 11),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 4,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          color: p.accentFill,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          MaterialLocalizations.of(
+                            context,
+                          ).formatFullDate(release.date),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: p.ink,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                for (final (i, e) in entries.indexed) ...[
-                  if (i == 0 ||
-                      !DateUtils.isSameDay(entries[i - 1].date, e.date))
-                    Padding(
-                      padding: const EdgeInsets.only(top: 20, bottom: 6),
-                      child: Text(
-                        MaterialLocalizations.of(
-                          context,
-                        ).formatFullDate(e.date),
-                        style: Theme.of(context).textTheme.titleMedium,
+                ),
+              _releaseRow(p, release, first, last),
+            ],
+          );
+        },
+      );
+    },
+  );
+
+  Widget _empty(HomePalette p, bool empty) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 60, horizontal: 16),
+    child: Column(
+      children: [
+        Icon(Icons.calendar_month_outlined, size: 50, color: p.accentText),
+        const SizedBox(height: 18),
+        Text(
+          empty ? '暂无排期' : '暂无符合条件的预约',
+          style: TextStyle(
+            color: p.ink,
+            fontWeight: FontWeight.w600,
+            fontSize: 18,
+          ),
+        ),
+        if (empty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('从同系列剧预约，或导入本机排期。', style: TextStyle(color: p.muted)),
+          ),
+        const SizedBox(height: 16),
+        OutlinedButton(
+          onPressed: empty
+              ? widget.onImport
+              : () => setState(() {
+                  _onlyReserved = false;
+                  _day = null;
+                }),
+          child: Text(empty ? '导入新剧排期' : '查看全部'),
+        ),
+      ],
+    ),
+  );
+
+  Widget _header(
+    HomePalette p,
+    List<DateTime> days,
+    DateTime? selected,
+    int count,
+  ) {
+    final current = selected ?? days.first;
+    final multiMonth =
+        days.first.month != days.last.month ||
+        days.first.year != days.last.year;
+    final scaler = MediaQuery.textScalerOf(context);
+    final reduced =
+        MediaQuery.sizeOf(context).width < 360 || scaler.scale(14) > 18;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: Stack(
+        children: [
+          const Positioned.fill(child: DramaArtwork(banner: true)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Text(
+                      multiMonth && selected == null
+                          ? '全部排期'
+                          : MaterialLocalizations.of(
+                              context,
+                            ).formatMonthYear(current),
+                      style: TextStyle(
+                        color: p.ink,
+                        fontSize: reduced ? 18 : 22,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(e.title),
-                    subtitle: Text(
-                      TimeOfDay.fromDateTime(e.date).format(context),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        foregroundColor: _onlyReserved
+                            ? p.onAccent
+                            : p.accentText,
+                        backgroundColor: _onlyReserved
+                            ? p.accentFill
+                            : p.surface.withValues(alpha: .88),
+                      ),
+                      onPressed: () =>
+                          setState(() => _onlyReserved = !_onlyReserved),
+                      icon: Icon(
+                        _onlyReserved
+                            ? Icons.notifications_active_rounded
+                            : Icons.notifications_none_rounded,
+                        size: 17,
+                      ),
+                      label: Text(
+                        '已预约 $count',
+                        style: const TextStyle(fontSize: 13),
+                      ),
                     ),
-                    onTap: () {
-                      if (!DramaFeaturePreferences.visible) return;
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => SeriesDetailPage(
-                            seriesId: e.id,
-                            title: e.title,
-                            kind: e.kind,
-                          ),
-                        ),
-                      );
-                    },
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
+                  ],
+                ),
+                const SizedBox(height: 10),
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final minWidth = multiMonth
+                        ? scaler.scale(15) * 5 + 6
+                        : scaler.scale(20) * 2 + 6;
+                    final n = days.length + 1;
+                    final width = ((box.maxWidth - 8 * (n - 1)) / n).clamp(
+                      minWidth,
+                      minWidth > 86 ? minWidth : 86.0,
+                    );
+                    return SizedBox(
+                      height: (scaler.scale(20) + scaler.scale(12)) * 1.5 + 17,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: n,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, i) {
+                          final date = i == 0 ? null : days[i - 1];
+                          final active = date == selected;
+                          final color = active ? p.onAccent : p.ink;
+                          return SizedBox(
+                            width: width,
+                            child: Material(
+                              color: active
+                                  ? p.accentFill
+                                  : p.surface.withValues(alpha: .8),
+                              borderRadius: BorderRadius.circular(14),
+                              clipBehavior: Clip.antiAlias,
+                              child: Semantics(
+                                selected: active,
+                                button: true,
+                                child: InkWell(
+                                  onTap: () => setState(() => _day = date),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      if (date == null) ...[
+                                        Icon(
+                                          Icons.calendar_month_outlined,
+                                          size: 19,
+                                          color: color,
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          '全部',
+                                          style: TextStyle(
+                                            color: color,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ] else ...[
+                                        Text(
+                                          [
+                                            '周一',
+                                            '周二',
+                                            '周三',
+                                            '周四',
+                                            '周五',
+                                            '周六',
+                                            '周日',
+                                          ][date.weekday - 1],
+                                          style: TextStyle(
+                                            color: active ? color : p.muted,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          multiMonth
+                                              ? '${date.month}/${date.day}'
+                                              : date.day.toString().padLeft(
+                                                  2,
+                                                  '0',
+                                                ),
+                                          style: TextStyle(
+                                            fontSize: multiMonth ? 15 : 20,
+                                            fontWeight: FontWeight.w700,
+                                            color: color,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _releaseRow(HomePalette p, DramaRelease e, bool first, bool last) {
+    final canRemind = e.date.isAfter(DateTime.now()) || e.remind;
+    final tight =
+        MediaQuery.sizeOf(context).width < 355 ||
+        MediaQuery.textScalerOf(context).scale(14) > 18;
+    final time = TimeOfDay.fromDateTime(e.date).format(context);
+    final shape = BorderRadius.vertical(
+      top: Radius.circular(first ? 16 : 0),
+      bottom: Radius.circular(last ? 16 : 0),
+    );
+    final action = TextButton.icon(
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        foregroundColor: e.remind ? p.muted : p.accentText,
+        backgroundColor: e.remind
+            ? p.soft
+            : p.accentFill.withValues(alpha: .10),
+      ),
+      onPressed: () => widget.onChange(() => store.toggle(e.id)),
+      icon: Icon(
+        e.remind ? Icons.check_rounded : Icons.notifications_none_rounded,
+        size: 16,
+      ),
+      label: Text(
+        e.remind ? '已预约' : '预约',
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
+    );
+    return Material(
+      key: ValueKey(e.id),
+      color: p.surface,
+      borderRadius: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          if (!DramaFeaturePreferences.visible) return;
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => SeriesDetailPage(
+                seriesId: e.id,
+                title: e.title,
+                kind: e.kind,
+                cover: e.cover,
+              ),
+            ),
+          );
+        },
+        child: Column(
+          children: [
+            if (!first)
+              Divider(indent: 78, endIndent: 14, height: 1, color: p.line),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(13, 12, 0, 12),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      width: 50,
+                      height: 66,
+                      child: DramaArtwork(seed: e.title, url: e.cover),
+                    ),
+                  ),
+                  const SizedBox(width: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (e.date.isAfter(DateTime.now()) || e.remind)
-                          TextButton(
-                            onPressed: () =>
-                                _update(context, () => store.toggle(e.id)),
-                            child: Text(e.remind ? '取消提醒' : '预约'),
+                        Text(
+                          e.title,
+                          style: TextStyle(
+                            color: p.ink,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15,
+                            height: 1.45,
                           ),
-                        IconButton(
-                          tooltip: '移除排期',
-                          icon: const Icon(Icons.close),
-                          onPressed: () =>
-                              _update(context, () => store.remove(e.id)),
                         ),
+                        const SizedBox(height: 5),
+                        Text(
+                          '$time  ·  ${e.kind == "manju" ? "漫剧" : "短剧"}',
+                          style: TextStyle(color: p.muted, fontSize: 12),
+                        ),
+                        if (tight && canRemind) action,
                       ],
                     ),
                   ),
+                  if (!tight && canRemind) action,
+                  PopupMenuButton<String>(
+                    tooltip: '更多排期操作',
+                    icon: Icon(
+                      Icons.more_vert_rounded,
+                      color: p.muted,
+                      size: 19,
+                    ),
+                    onSelected: (_) =>
+                        widget.onChange(() => store.remove(e.id)),
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'remove', child: Text('移除排期')),
+                    ],
+                  ),
                 ],
-              ],
-            );
-          },
+              ),
+            ),
+          ],
         ),
       ),
     );

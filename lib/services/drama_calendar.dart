@@ -11,22 +11,27 @@ class DramaRelease {
     this.date, {
     this.remind = false,
     this.kind = 'video',
+    this.cover = '',
   });
   final String id;
   final String title;
   final DateTime date;
   final bool remind;
   final String kind;
+  final String cover;
   DramaRelease withReminder(bool value) =>
-      DramaRelease(id, title, date, remind: value, kind: kind);
+      DramaRelease(id, title, date, remind: value, kind: kind, cover: cover);
 
   Map<String, dynamic> toJson() => {
     'series_id': id,
     'kind': kind,
+    if (cover.isNotEmpty) 'cover': cover,
     'title': title,
     'publish_at': date.toUtc().toIso8601String(),
     'remind': remind,
   };
+
+  static const _maxLength = 512000;
 
   static DateTime? _date(Object? value) {
     if (value == null) return null;
@@ -47,7 +52,7 @@ class DramaRelease {
     bool restore = false,
     Map<String, DramaRelease> existing = const {},
   }) {
-    if (source.length > 512000) throw const FormatException();
+    if (source.length > _maxLength) throw const FormatException();
     final parsed = jsonDecode(source);
     final data = parsed is Map ? parsed['data'] ?? parsed : parsed;
     final rows = data is Map ? data['items'] ?? data['subscribe_items'] : data;
@@ -84,6 +89,11 @@ class DramaRelease {
         title.trim(),
         date,
         kind: kind,
+        // Use artwork supplied by the series page. Imported schedules cannot
+        // initiate image requests to arbitrary hosts.
+        cover: restore && row['cover'] is String
+            ? row['cover'] as String
+            : existing[id]?.cover ?? '',
         remind: restore && row['remind'] == true,
       );
     }
@@ -119,7 +129,17 @@ class DramaCalendar extends ChangeNotifier {
       await load();
       final next = update();
       final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(_key, jsonEncode(next))) {
+      // Long signed poster URLs must not make a saved schedule unreadable.
+      var encoded = jsonEncode(next);
+      if (encoded.length > DramaRelease._maxLength) {
+        encoded = jsonEncode([
+          for (final e in next) e.toJson()..remove('cover'),
+        ]);
+        if (encoded.length > DramaRelease._maxLength) {
+          throw const FormatException();
+        }
+      }
+      if (!await prefs.setString(_key, encoded)) {
         throw StateError('保存失败');
       }
       _entries = next;
