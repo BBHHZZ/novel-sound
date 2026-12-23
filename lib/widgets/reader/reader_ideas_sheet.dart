@@ -17,6 +17,7 @@ import '../comment_byline.dart';
 import '../comment_emoji.dart';
 import '../comment_images.dart';
 import '../system_insets_scope.dart';
+import 'reader_panel_scroll_anchor.dart';
 import 'reader_theme.dart';
 import 'heif_illustration_provider.dart';
 
@@ -24,7 +25,7 @@ import 'heif_illustration_provider.dart';
 /// uses the same chapter, version and paragraph key as the docked sheet.
 class ReaderIdeasMemory {
   BookCommentPage? _page;
-  double _offset = 0;
+  final _position = ReaderPanelScrollMemory();
   final _threads = <String, ({CommentReplyPage page, bool collapsed})>{};
   final _expandedText = <String>{};
 }
@@ -109,6 +110,10 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
   late String _authorId = widget.authorId;
   late bool _hideImages = widget.hideImages;
   late final ScrollController _scroll;
+  ReaderPanelScrollAnchor? _anchor;
+  List<String> _rowIds = const [];
+  (double, bool, TextScaler)? _listLayout;
+  bool _capturePending = false;
 
   Color get _textColor => widget.preset.isDark
       ? widget.preset.paletteOf(context).textColor
@@ -125,7 +130,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
     super.initState();
     final memory = widget.memory;
     _scroll = ScrollController(
-      initialScrollOffset: memory?._offset ?? 0,
+      initialScrollOffset: memory?._position.initialOffset ?? 0,
       keepScrollOffset: memory == null,
     );
     final paragraphs = widget.ideas.withIdeas;
@@ -135,6 +140,9 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
       orElse: () => paragraphs.first,
     );
     _page = memory?._page;
+    if (memory != null) {
+      _anchor = ReaderPanelScrollAnchor(_scroll, memory: memory._position);
+    }
     if (_page == null) unawaited(_load());
     final loader = widget.loadAuthorId;
     if (_authorId.isEmpty && loader != null) unawaited(_loadAuthor(loader));
@@ -166,8 +174,19 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
 
   @override
   void dispose() {
+    _anchor?.cancel();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _capturePosition() {
+    final anchor = _anchor;
+    if (anchor == null || _capturePending || anchor.isRestoring) return;
+    _capturePending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _capturePending = false;
+      if (mounted) anchor.capture();
+    });
   }
 
   /// Pagination runs on scroll notifications only. The request goes out as soon
@@ -176,10 +195,16 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
   /// out twenty fresh rows mid-fling shows up as a dropped frame (measured
   /// 28-41ms in the frame-cost test).
   bool _onScrollNotification(ScrollNotification notification) {
-    if (notification.depth == 0) {
-      widget.memory?._offset = notification.metrics.pixels
-          .clamp(0.0, notification.metrics.maxScrollExtent)
-          .toDouble();
+    if (notification.depth == 0 && _anchor != null) {
+      // Searching for an unmounted row must not load more pages. A real
+      // scroll takes precedence over any remaining correction frames.
+      if (notification is UserScrollNotification ||
+          notification is ScrollStartNotification &&
+              notification.dragDetails != null) {
+        _anchor!.cancel();
+      }
+      if (_anchor!.isRestoring) return false;
+      _capturePosition();
     }
     if (notification is ScrollEndNotification) {
       unawaited(_settleAfterScroll());
@@ -556,7 +581,19 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
         accentColor: widget.preset.paletteOf(context).accentColor,
       );
     }
-    return NotificationListener<ScrollNotification>(
+    // Pagination only appends. Derive stable keys once per loaded page, with
+    // a distinct positional fallback for blank or repeated backend ids.
+    if (_anchor != null && _rowIds.length != comments.length) {
+      final seen = <String>{};
+      _rowIds = [
+        for (final (i, comment) in comments.indexed)
+          if (comment.id.isNotEmpty && seen.add(comment.id))
+            'id:${comment.id}'
+          else
+            'row:$i',
+      ];
+    }
+    final list = NotificationListener<ScrollNotification>(
       onNotification: _onScrollNotification,
       child: ListView.builder(
         key: const Key('reader-ideas-comments'),
@@ -571,7 +608,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
           if (index >= comments.length) {
             return _moreFooter();
           }
-          return _CommentRow(
+          final row = _CommentRow(
             key: ValueKey((index, comments[index].id)),
             comment: comments[index],
             memory: widget.memory,
@@ -587,8 +624,37 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
             replyLoader: widget.replyLoader,
             pagedReplyLoader: widget.pagedReplyLoader,
           );
+          final anchor = _anchor;
+          if (anchor == null) return row;
+          return KeyedSubtree(
+            key: anchor.keyFor(_rowIds[index], index: index),
+            child: SizeChangedLayoutNotifier(child: row),
+          );
         },
       ),
+    );
+    if (_anchor == null) return list;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final layout = (
+          bounds.maxWidth,
+          _hideImages,
+          MediaQuery.textScalerOf(context),
+        );
+        if (_listLayout != layout) {
+          _listLayout = layout;
+          _anchor!.restore(rowIds: _rowIds);
+        }
+        // Expanding or collapsing replies can change the first visible row
+        // without a scroll event. Capture after layout, never during restore.
+        return NotificationListener<SizeChangedLayoutNotification>(
+          onNotification: (_) {
+            _capturePosition();
+            return false;
+          },
+          child: list,
+        );
+      },
     );
   }
 
@@ -1232,6 +1298,7 @@ class _CommentRowState extends State<_CommentRow>
                   CommentImages(
                     imageUrls: comment.imageUrls,
                     docked: widget.docked,
+                    desktopGallery: true,
                   ),
                 ],
                 if (bodyVisible && _failed) ...[
@@ -1540,7 +1607,11 @@ class _ReplyTile extends StatelessWidget {
                 if (reply.imageUrls.isNotEmpty &&
                     (!hideImages || imagesRevealed)) ...[
                   const SizedBox(height: 6),
-                  CommentImages(imageUrls: reply.imageUrls, docked: docked),
+                  CommentImages(
+                    imageUrls: reply.imageUrls,
+                    docked: docked,
+                    desktopGallery: true,
+                  ),
                 ],
                 ?imageToggle,
               ],
