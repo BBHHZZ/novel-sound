@@ -2,6 +2,7 @@ package com.fqapp.fqapp
 
 import android.support.v4.media.session.PlaybackStateCompat
 import kotlin.math.ceil
+import kotlin.math.floor
 
 /** A playback snapshot anchored to the same monotonic clock as PlaybackState. */
 internal class ListenProgress @JvmOverloads constructor(
@@ -40,11 +41,13 @@ internal class ListenProgress @JvmOverloads constructor(
     fun nextUpdateDelayMs(nowMs: Long): Long? {
         val position = positionAt(nowMs)
         if (!advancing || position >= durationMs) return null
-        val nextPercent = (percentAt(nowMs)!! + 1) * durationMs.toDouble() / 100
-        val untilPercent = (nextPercent - position) / speed
-        val untilMinute = (durationMs - position) / speed.toDouble() -
-            (remainingMinutesAt(nowMs) - 1) * 60_000.0
-        return ceil(minOf(untilPercent, untilMinute)).toLong().coerceIn(1_000L, 60_000L)
+        // positionAt truncates fractional milliseconds. Target the first
+        // integer position with a new label, anchored to the original clock.
+        val nextPercent = ceil((percentAt(nowMs)!! + 1) * durationMs.toDouble() / 100)
+        val nextMinute = durationMs - floor((remainingMinutesAt(nowMs) - 1) * 60_000.0 * speed)
+        val due = ceil((minOf(nextPercent, nextMinute) - positionMs) / speed).toLong()
+        val elapsed = (nowMs - updatedAtMs).coerceAtLeast(0)
+        return (due - elapsed).coerceIn(1_000L, 60_000L)
     }
 
     fun remainingMinutesAt(nowMs: Long): Long =

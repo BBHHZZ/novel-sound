@@ -15,6 +15,7 @@ import 'package:fqapp/services/platform_capabilities.dart';
 import 'package:fqapp/services/native_player.dart';
 import 'package:fqapp/services/text_replacement_store.dart';
 import 'package:fqapp/models/text_replacement_rule.dart';
+import 'package:fqapp/widgets/reader/reader_player_pill.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _methods = MethodChannel('fqapp/system_tts');
@@ -131,6 +132,7 @@ void main() {
       );
 
   SystemTtsPlayback session({
+    Future<void> Function()? gate,
     String text = '正文。',
     String chapterTitle = '第一章',
     Future<String> Function(Chapter)? loader,
@@ -149,7 +151,7 @@ void main() {
       textLoader: loader,
       replacementStore: replacements,
     ),
-    beforePlay: () async {},
+    beforePlay: gate ?? () async {},
     onStop: () {},
   );
 
@@ -256,6 +258,349 @@ void main() {
       }
     },
   );
+
+  group('Android speech notifications', () {
+    final notices = <Map>[];
+    Completer<void>? pendingNotice;
+    setUp(() {
+      notices.clear();
+      pendingNotice = null;
+      messenger.setMockMethodCallHandler(_playerMethods, (call) async {
+        if (call.method == 'startListenForeground') {
+          notices.add(call.arguments as Map);
+          await pendingNotice?.future;
+        }
+        return null;
+      });
+    });
+    Future<void> action(String name, {Map? from, double fraction = 0.5}) async {
+      final notice = from ?? notices.last;
+      await messenger.handlePlatformMessage(
+        _playerMethods.name,
+        _codec.encodeMethodCall(
+          MethodCall('onNotificationAction', {
+            'action': name,
+            'owner': notice['owner'],
+            'chapterId': notice['chapterId'],
+            if (name == 'seekTo')
+              'positionMs': ((notice['durationMs'] as int) * fraction).round(),
+          }),
+        ),
+        (_) {},
+      );
+    }
+
+    testWidgets('initialization uses only the latest seek when speech starts', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      initialization = Completer<int>();
+      final playback = session(text: '甲乙丙丁戊己');
+      try {
+        playback.start();
+        await tester.pump();
+        final init = notices.last;
+        expect(init['durationMs'], greaterThan(0));
+        expect(init['seekSupported'], isTrue);
+        await action('seekTo', fraction: .7);
+        await action('seekTo');
+        await tester.pump();
+        expect(spoken(), isEmpty);
+        initialization!.complete(4000);
+        await tester.pump();
+        expect(playback.progress, .5);
+        expect((spoken().first.arguments as Map)['text'], '乙丙丁戊己');
+      } finally {
+        await playback.close();
+        await tester.pump();
+      }
+    });
+    testWidgets('speech errors disable seeking until retry', (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final playback = session(text: '甲乙丙丁戊己');
+      try {
+        playback.start();
+        await tester.pump();
+        await event({
+          'type': 'error',
+          'id': (spoken().first.arguments as Map)['id'],
+        });
+        await tester.pump();
+        final notice = notices.last;
+        expect(notice['seekSupported'], isFalse);
+        final offset = playback.progress;
+        await action('seekTo');
+        await tester.pump();
+        expect(playback.progress, offset);
+        expect(playback.wantPlay, isFalse);
+        await playback.resume();
+        await tester.pump();
+        expect(notices.last['seekSupported'], isTrue);
+      } finally {
+        await playback.close();
+        await tester.pump();
+      }
+    });
+    testWidgets('seeking waits for beforePlay during resume', (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      Completer<void>? gate;
+      final playback = session(
+        text: '甲乙丙丁戊己',
+        gate: () async {
+          await gate?.future;
+        },
+      );
+      try {
+        playback.start();
+        await tester.pump();
+        await playback.pause();
+        await tester.pump();
+        final n = spoken().length;
+        gate = Completer<void>();
+        await action('play');
+        await tester.pump();
+        expect(spoken(), hasLength(n));
+        await action('seekTo');
+        await tester.pump();
+        expect(spoken(), hasLength(n));
+        gate.complete();
+        await tester.pump();
+        expect((spoken()[n].arguments as Map)['text'], '乙丙丁戊己');
+        expect(playback.progress, .5);
+      } finally {
+        if (gate != null && !gate.isCompleted) gate.complete();
+        await playback.close();
+        await tester.pump();
+      }
+    });
+    testWidgets('pause cancels a pending resume without losing its seek', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      Completer<void>? gate;
+      final playback = session(
+        text: '甲乙丙丁戊己',
+        gate: () async {
+          await gate?.future;
+        },
+      );
+      try {
+        playback.start();
+        await tester.pump();
+        await playback.pause();
+        await tester.pump();
+        final count = spoken().length;
+        gate = Completer<void>();
+        final pending = playback.resume();
+        await action('seekTo');
+        await playback.pause();
+        gate.complete();
+        await pending;
+        await tester.pump();
+        expect(spoken(), hasLength(count));
+        expect(playback.wantPlay, isFalse);
+        expect(playback.progress, .5);
+        await playback.resume();
+        await tester.pump();
+        expect((spoken()[count].arguments as Map)['text'], '乙丙丁戊己');
+      } finally {
+        if (gate != null && !gate.isCompleted) gate.complete();
+        await playback.close();
+        await tester.pump();
+      }
+    });
+    testWidgets('rapid seeks then pause and resume respect latest', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final playback = session(text: '甲乙丙丁戊己');
+      try {
+        playback.start();
+        await tester.pump();
+        final stale = spoken();
+        pendingNotice = Completer<void>();
+        await action('seekTo', fraction: .6);
+        await tester.pump();
+        await action('seekTo', fraction: .7);
+        await action('pause');
+        await action('seekTo', fraction: .8);
+        pendingNotice!.complete();
+        await tester.pump();
+        for (final call in stale) {
+          for (final name in ['range', 'done', 'error']) {
+            await event({
+              'type': name,
+              'id': (call.arguments as Map)['id'],
+              'start': 1,
+            });
+          }
+        }
+        await tester.pump();
+        expect(spoken(), hasLength(stale.length));
+        expect(playback.progress, .8);
+        expect(playback.wantPlay, isFalse);
+        expect(playback.error, isNull);
+        await playback.resume();
+        await tester.pump();
+        expect((spoken().last.arguments as Map)['text'], '戊己');
+      } finally {
+        await playback.close();
+        await tester.pump();
+      }
+    });
+    testWidgets(
+      'a late seek cannot move the next chapter while a notice is pending',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final playback = session(text: '甲乙丙丁戊己', loader: (c) async => '天地玄黄宇宙');
+        try {
+          playback.start();
+          await tester.pump();
+          final old = notices.last;
+          pendingNotice = Completer<void>();
+          await playback.pause();
+          await tester.pump();
+          final next = playback.openChapter(1);
+          await tester.pump();
+          await action('seekTo', from: old);
+          pendingNotice!.complete();
+          await tester.pump();
+          await next;
+          expect(playback.progress, 0);
+        } finally {
+          await playback.close();
+          await tester.pump();
+        }
+      },
+    );
+    testWidgets(
+      'minute changes refresh the notification within the same percent',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final playback = session(text: '甲' * 8200, chapterTitle: '');
+        try {
+          playback.start();
+          await tester.pump();
+          expect(notices.last['durationMs'], 1804000);
+          notices.clear();
+          await event({
+            'type': 'range',
+            'id': (spoken().first.arguments as Map)['id'],
+            'start': 22,
+          });
+          await tester.pump(const Duration(milliseconds: 900));
+          expect(notices, isEmpty);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(notices.single['positionMs'], 4840);
+          expect(notices.last['textProgressPercent'], 0);
+          final remaining =
+              ((notices.last['durationMs'] - notices.last['positionMs']) /
+                      60000)
+                  .ceil();
+          expect(remaining, 30);
+        } finally {
+          await playback.close();
+          await tester.pump();
+        }
+      },
+    );
+    testWidgets('minute changes use the Android float playback rate', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await const SystemTtsPreferences(rate: 1.3).save();
+      // 858000 ms is exactly 11 minutes at 1.3, but slightly more at 1.3f.
+      final playback = session(text: '甲' * 3900, chapterTitle: '');
+      try {
+        playback.start();
+        await tester.pump();
+        expect(notices.last['speed'], 1.3);
+        expect(notices.last['durationMs'], 858000);
+        notices.clear();
+        await event({
+          'type': 'range',
+          'id': (spoken().first.arguments as Map)['id'],
+          'start': 1,
+        });
+        await tester.pump(const Duration(seconds: 1));
+        expect(notices.single['positionMs'], 220);
+        expect(notices.single['textProgressPercent'], 0);
+      } finally {
+        await playback.close();
+        await tester.pump();
+      }
+    });
+    testWidgets(
+      'seeking back after completion restores the paused reader controls',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final playback = session(text: '甲乙丙丁。', loader: (_) async => '末章正文。');
+        final viewport = ChangeNotifier();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ReaderPlayerPillHost(
+                bookId: 'local:book',
+                viewportChanges: viewport,
+                highlightOnScreen: () => true,
+                animate: false,
+                child: const SizedBox(),
+              ),
+            ),
+          ),
+        );
+        try {
+          playback.start();
+          await tester.pump();
+          await tester.pumpAndSettle();
+          expect(find.text('暂停播放'), findsOneWidget);
+          // Both chapters have a title and one sentence each.
+          for (var i = 0; i < 4; ++i) {
+            final id = (spoken()[i].arguments as Map)['id'];
+            await event({'type': 'done', 'id': id});
+            await tester.pump();
+          }
+          final reader = ListeningSession.instance;
+          expect(playback.completed, isTrue);
+          expect(reader.completed, isTrue);
+          expect(notices.last['chapterId'], 'c2');
+          expect(notices.last['seekSupported'], isTrue);
+          expect(notices.last['textProgressPercent'], 100);
+          expect(notices.last['playing'], isFalse);
+
+          await tester.pumpAndSettle();
+          expect(find.text('继续播放'), findsNothing);
+          await action('seekTo', fraction: .6);
+          await tester.pumpAndSettle();
+          expect(spoken(), hasLength(4));
+          expect(playback.completed, isFalse);
+          expect(playback.wantPlay, isFalse);
+          expect(notices.last['playing'], isFalse);
+          expect(notices.last['textProgressPercent'], 55);
+          expect(reader.playing, isFalse);
+          expect(reader.progress, closeTo(5 / 9, 1e-6));
+          expect(find.text('继续播放'), findsOneWidget);
+          expect(
+            reader.completed,
+            isFalse,
+            reason:
+                'ReaderPlayerPillHost hides the paused play control while this flag is true.',
+          );
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          viewport.dispose();
+          await playback.close();
+          await tester.pump();
+        }
+      },
+    );
+  });
 
   testWidgets('Android speech seeking replaces the queue and respects pause', (
     tester,

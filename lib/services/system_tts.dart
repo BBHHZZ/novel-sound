@@ -6,6 +6,7 @@ import 'linux_platform.dart';
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data' show Float32List;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -804,6 +805,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _notificationQueue = Future<void>.value();
   Timer? _progressNotification;
   int? _publishedPercent;
+  int? _publishedMinutes;
+  late final _androidRate = Float32List(1);
   Future<void> _pumps = Future<void>.value();
   Future<void> _engineQueue = Future<void>.value();
   Future<void>? _closeFuture;
@@ -966,6 +969,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     final target = _chapters[next];
     unawaited(_persistProgress());
     final token = ++_generation;
+    _estimatedDurationMs = 0;
     _loadRequest?.cancel();
     _replacementCancellation?.cancel();
     final cancellation = _replacementCancellation =
@@ -981,7 +985,6 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     error = null;
     index = next;
     _text = '';
-    _estimatedDurationMs = 0;
     _spokenTitleLength = 0;
     _displayContent = null;
     // The old piece belongs to the previous chapter's coordinates; keeping it
@@ -1038,6 +1041,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _begin(int token) async {
+    // A seek during audio handoff or engine initialization changes the
+    // starting offset. Only this generation may start speech once ready.
+    if (isAndroidPlatform && !isHttpTts) loading = true;
     await beforePlay();
     if (!_current(token)) return;
     if (isMediaDesktop || isAndroidPlatform) {
@@ -1090,30 +1096,30 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   bool _current(int token) =>
       !closed && token == _generation && wantPlay && _allowed;
 
+  bool get _canSeekSpeech =>
+      !closed && _allowed && error == null && _estimatedDurationMs > 0;
+
   void _seekSpeech(int milliseconds) {
-    if (closed ||
-        loading ||
-        !_allowed ||
-        error != null ||
-        (wantPlay && !_ready) ||
-        _estimatedDurationMs == 0) {
+    // The previous chapter can still be on the platform while a notification
+    // is in flight, even after the next chapter's text has loaded.
+    if (!_canSeekSpeech ||
+        !NativePlayer.ownsRemoteChapter(_mediaOwner, chapter.itemId)) {
       return;
     }
     // Leave a playable character at the end. A whitespace-only suffix never
     // produces an utterance, so there would be no completion callback.
     final last = _text.trimRight().length - 1;
     final target = (milliseconds / _estimatedDurationMs * _text.length).round();
-    final token = ++_generation;
     _offset = _safeOffset(target.clamp(0, last));
     _resetQueue(_offset);
     _rangeSeen = false;
     _pieceStart = _pieceEnd = _offset;
     completed = false;
-    if (wantPlay) {
+    if (wantPlay && !loading) {
       // The first utterance flushes both the playing and queued sentences.
-      _schedulePump(token);
+      _schedulePump(++_generation);
     } else {
-      _publish();
+      _publish(seeked: true);
     }
     unawaited(_persistProgress());
   }
@@ -1786,7 +1792,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     return (start: mappedStart, end: mappedEnd);
   }
 
-  void _publish({bool notification = true}) {
+  void _publish({bool notification = true, bool seeked = false}) {
     if (closed) return;
     final spokenRange = sentenceHighlightRange(
       _text,
@@ -1802,6 +1808,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       position: Duration.zero,
       duration: Duration.zero,
       playing: wantPlay && !loading && error == null,
+      seeked: seeked,
       textProgress: progress,
       textReplacementRevision: book.replacementSnapshot.revision,
       sentenceRange: spokenRange,
@@ -1812,7 +1819,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     if (notification) {
       _syncNotification();
-    } else if (isAndroidPlatform && _textPercent != _publishedPercent) {
+    } else if (isAndroidPlatform &&
+        (_textPercent != _publishedPercent ||
+            _estimatedRemainingMinutes != _publishedMinutes)) {
       // Range callbacks can arrive on every word. Coalesce them and send the
       // latest offset unless a pause, chapter or sentence update gets there first.
       _progressNotification ??= Timer(
@@ -1824,10 +1833,22 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   int? get _textPercent => _text.isEmpty ? null : (progress * 100).floor();
 
+  int get _estimatedPositionMs => (progress * _estimatedDurationMs).round();
+
+  int? get _estimatedRemainingMinutes {
+    if (_estimatedDurationMs == 0) return null;
+    // Android passes the rate to ListenProgress as a Float. Rounding it the
+    // same way matters at exact minute boundaries (e.g. 1.3x).
+    _androidRate[0] = _rate;
+    final remaining = _estimatedDurationMs - _estimatedPositionMs;
+    return (remaining / (60000 * _androidRate[0])).ceil();
+  }
+
   void _syncNotification() {
     _progressNotification?.cancel();
     _progressNotification = null;
     _publishedPercent = _textPercent;
+    _publishedMinutes = _estimatedRemainingMinutes;
     _notificationQueue = _notificationQueue.then((_) async {
       if (closed) return;
       if (!isLinuxDesktop &&
@@ -1846,7 +1867,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           episode: _estimatedDurationMs > 0
               ? '系统朗读（估时） · ${chapter.title}'
               : '系统朗读 · ${chapter.title}',
-          positionMs: (progress * _estimatedDurationMs).round(),
+          positionMs: _estimatedPositionMs,
+          seekEnabled: !isAndroidPlatform || isHttpTts || _canSeekSpeech,
           durationMs: _estimatedDurationMs,
           speed: _estimatedDurationMs > 0 ? _rate : 1.0,
           chapterId: chapter.itemId,
