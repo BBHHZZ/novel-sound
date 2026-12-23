@@ -45,7 +45,7 @@ void main() {
     'cold reads and subsequent writes avoid decoding unrelated bodies',
     () async {
       var reads = 0;
-      Hive.registerAdapter(_BodyMarkerAdapter(() => reads++));
+      Hive.registerAdapter(_BodyMarkerAdapter(() => reads++), override: true);
       final store = ChapterCacheStore();
       await _write(store, 'other', 'a', '另一章正文');
       await _write(store, 'download', 'p', '离线正文', pinned: true);
@@ -82,6 +82,101 @@ void main() {
       expect(await reopened.read(bookId: 'download', chapterId: 'p'), '离线正文');
     },
   );
+
+  for (final mode in ['stale', 'interrupted', 'legacy']) {
+    test(
+      'repair automatic byte budget after same-key replacement ($mode)',
+      () async {
+        final store = ChapterCacheStore(maxBytes: 8);
+        await _write(store, 'a', '1', 'a');
+        await _write(store, 'manual', '1', 'manual', pinned: true);
+        final catalog = Hive.box<dynamic>('chapter_cache_catalog_v1');
+        final before = catalog.get('book:a');
+        await _write(store, 'a', '1', '12345678');
+        // Simulate an old catalogue surviving the replacement of the body.
+        await catalog.put('book:a', before);
+        if (mode == 'interrupted') await catalog.put('size:a', -1);
+        if (mode == 'legacy') await catalog.delete('size:a');
+        await Hive.close();
+
+        final reopened = ChapterCacheStore(maxBytes: 8);
+        await _write(reopened, 'a', '2', 'abc');
+        expect(await reopened.read(bookId: 'a', chapterId: '1'), isNull);
+        expect(await reopened.read(bookId: 'a', chapterId: '2'), 'abc');
+        expect((await reopened.stats(bookId: 'a')).byteCount, 3);
+        expect(await reopened.cachedChapterIds('a'), {'2'});
+        expect(await reopened.read(bookId: 'manual', chapterId: '1'), 'manual');
+        await reopened.clear(bookId: 'a');
+        expect(
+          Hive.box('chapter_cache_catalog_v1').containsKey('size:a'),
+          isFalse,
+        );
+      },
+    );
+  }
+
+  test('budget recovery is scoped to the affected automatic book', () async {
+    var reads = 0;
+    Hive.registerAdapter(_BodyMarkerAdapter(() => reads++), override: true);
+    final store = ChapterCacheStore();
+    await _write(store, 'other', '1', 'healthy');
+    await _write(store, 'manual', '1', 'manual', pinned: true);
+    await _write(store, 'stale', '1', 'a');
+    final catalog = Hive.box('chapter_cache_catalog_v1');
+    await catalog.put('size:stale', -1);
+    final data = Hive.lazyBox('chapter_cache_v1');
+    for (final key in data.keys.toList()) {
+      final body = await data.get(key) as Map;
+      await data.put(key, {
+        ...body,
+        if (body['bookId'] == 'stale') ...{
+          'bytes': 8,
+          'text': '12345678',
+        } else
+          'marker': _BodyMarker(),
+      });
+    }
+    await Hive.close();
+    reads = 0;
+    final reopened = ChapterCacheStore();
+    await _write(reopened, 'new', '1', 'abc');
+    expect((await reopened.stats(bookId: 'stale')).byteCount, 8);
+    expect(reads, 0);
+    expect(await reopened.read(bookId: 'manual', chapterId: '1'), 'manual');
+    expect(reads, 1);
+  });
+
+  test('one invalid chapter does not trigger repeated full scans', () async {
+    var reads = 0;
+    Hive.registerAdapter(_BodyMarkerAdapter(() => reads++), override: true);
+    final store = ChapterCacheStore();
+    for (var i = 0; i < 4; i++) {
+      await _write(store, 'b$i', '1', 'text', pinned: true);
+    }
+    await Hive.close();
+    final seed = await Hive.openBox<dynamic>('chapter_cache_v1');
+    for (final key in seed.keys.toList()) {
+      await seed.put(key, {...seed.get(key) as Map, 'marker': _BodyMarker()});
+    }
+    await seed.put('chapter:["b0","invalid"]', {'text': 42});
+    await Hive.close();
+
+    final reopened = ChapterCacheStore();
+    await reopened.read(bookId: 'b0', chapterId: '1');
+    final books = await reopened.verifiedBooks();
+    expect(books, hasLength(4));
+    reads = 0;
+    for (final summary in books) {
+      expect(summary.verifiedChapterIds, {'1'});
+      expect(await reopened.cachedChapterIds(summary.book.id), {'1'});
+    }
+    expect(reads, 0);
+    // A valid replacement must immediately count towards coverage again.
+    await _write(reopened, 'b0', 'invalid', 'fixed', pinned: true);
+    expect(await reopened.cachedChapterIds('b0'), {'1', 'invalid'});
+    expect((await reopened.stats()).chapterCount, 5);
+    expect(reads, 0);
+  });
 
   test('refreshing a pinned chapter keeps its persisted pin state', () async {
     final store = ChapterCacheStore(maxEntries: 1);

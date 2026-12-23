@@ -175,7 +175,15 @@ class CachedBookSummary {
   final ChapterCacheStats stats;
   final bool pinned;
 
-  const CachedBookSummary(this.book, this.stats, {this.pinned = false});
+  /// IDs from the same scan as [stats], excluding catalogue-only chapters.
+  final Set<String>? verifiedChapterIds;
+
+  const CachedBookSummary(
+    this.book,
+    this.stats, {
+    this.pinned = false,
+    this.verifiedChapterIds,
+  });
 }
 
 /// Stores chapter text and a small per-book catalogue.
@@ -237,6 +245,10 @@ class ChapterCacheStore
   // Only retain eviction metadata, never chapter text. Once the automatic
   // cache is full, each newly fetched chapter would otherwise re-read up to
   // maxEntries bodies from disk. The metadata lives with the open box.
+  bool _budgetChecked = false;
+  // A damaged value retains a valid Hive key. Ignore it in subsequent
+  // coverage checks until it is rewritten, removed, or the box is reopened.
+  final _invalidChapterKeys = <String>{};
   final _trimMetadata = <String, ({int bytes, int accessedAt})>{};
   final Map<String, Map<String, int>> _pendingWordCounts = {};
   final Map<String, Future<void>> _wordCountFlushes = {};
@@ -304,7 +316,11 @@ class ChapterCacheStore
   Future<LazyBox<dynamic>> _box() async {
     // Legacy catalogue migration temporarily owns the body box.
     await _catalogBox();
-    if (_opening == null) _trimMetadata.clear();
+    if (_opening == null) {
+      _trimMetadata.clear();
+      _invalidChapterKeys.clear();
+      _budgetChecked = false;
+    }
     final box = await (_opening ??= _hive.openLazyBox<dynamic>(
       _boxName,
       compactionStrategy: (entries, deleted) =>
@@ -502,12 +518,27 @@ class ChapterCacheStore
     final bytes = utf8.encode(text).length;
     if (bytes > maxBytes) throw StateError('该章节超过缓存容量上限');
     final key = _key(bookId, chapterId);
+    if (!pinned && !_budgetChecked) {
+      await _repairAutomaticBudget(box);
+      if (token != null && !_isWriteTokenCurrent(token)) return false;
+    }
     final hadPrevious = box.containsKey(key);
     final previous = await box.get(key);
     if (token != null && !_isWriteTokenCurrent(token)) return false;
     final previousValid = _isChapter(previous);
     final previousBytes = previousValid ? _bytes(previous as Map) : 0;
     final keepPinned = pinned || (previous is Map && _isPinned(previous));
+    // Replacing a value leaves the key count unchanged. Invalidate the
+    // independent size check before touching the body, including a promotion
+    // of an automatic chapter to a manual download.
+    if (previousValid &&
+        !_isPinned(previous as Map) &&
+        (previousBytes != bytes || keepPinned)) {
+      final catalog = await _catalogBox();
+      await catalog.put('size:$bookId', -1);
+      _budgetChecked = false;
+      if (token != null && !_isWriteTokenCurrent(token)) return false;
+    }
     _trimMetadata.remove(key);
     final previousAccessTime = _accessTimes[key];
     final accessedAt = _touch(key);
@@ -525,6 +556,7 @@ class ChapterCacheStore
       _restoreAccessTime(key, previousAccessTime);
       rethrow;
     }
+    _invalidChapterKeys.remove(key);
     if (token != null && !_isWriteTokenCurrent(token)) return false;
     try {
       await _updateCatalogueAfterWrite(
@@ -694,7 +726,50 @@ class ChapterCacheStore
         {'itemId': chapterId, 'title': title, 'volumeName': '', 'version': ''},
       ];
     }
-    await box.put('book:$bookId', record);
+    await _storeCounts(box, bookId, record);
+  }
+
+  // Only automatic chapters spend this budget. Commit their independent
+  // byte count alongside the catalogue, never in the chapter payload.
+  Future<void> _storeCounts(
+    Box<dynamic> catalog,
+    String id,
+    Map<String, dynamic> record,
+  ) async {
+    if (record['pinned'] == true || record['cachedChapterCount'] == 0) {
+      if (catalog.containsKey('size:$id')) await catalog.delete('size:$id');
+      await catalog.put('book:$id', record);
+      return;
+    }
+    await catalog.putAll({
+      'book:$id': record,
+      'size:$id': record['cachedByteCount'],
+    });
+  }
+
+  // Defer checking old catalogues until an automatic write needs the budget.
+  // Never decode an unrelated whole-book download on a cold read.
+  Future<void> _repairAutomaticBudget(LazyBox<dynamic> data) async {
+    final catalog = await _catalogBox();
+    final suspect = <String>{};
+    for (final key in catalog.keys) {
+      if (key is! String || !key.startsWith('book:')) continue;
+      final raw = catalog.get(key);
+      if (raw is! Map ||
+          raw['pinned'] == true ||
+          raw['cachedChapterCount'] == 0) {
+        continue;
+      }
+      final id = key.substring('book:'.length);
+      final size = catalog.get('size:$id');
+      if (size is! int || size < 0 || size != raw['cachedByteCount']) {
+        suspect.add(id);
+      }
+    }
+    if (suspect.isNotEmpty) {
+      await _rebuildCatalogueFromData(catalog, data, only: suspect);
+    }
+    _budgetChecked = true;
   }
 
   @override
@@ -757,6 +832,7 @@ class ChapterCacheStore
         ? _hive.lazyBox<dynamic>(_boxName)
         : await _hive.openLazyBox<dynamic>(_boxName);
     try {
+      _invalidChapterKeys.clear();
       final chapters = <String, List<Chapter>>{};
       final sizes = <String, int>{};
       for (final key in data.keys.toList()) {
@@ -766,6 +842,7 @@ class ChapterCacheStore
         if (!_isChapter(raw) ||
             raw['bookId'] != parts[0] ||
             raw['chapterId'] != parts[1]) {
+          _invalidChapterKeys.add(key as String);
           continue;
         }
         (chapters[parts[0]] ??= []).add(
@@ -809,13 +886,16 @@ class ChapterCacheStore
           id,
         );
         // Keep catalogue-only records: manga navigation also owns them.
-        await catalog.put('book:$id', record);
+        await _storeCounts(catalog, id, record);
         if (bodies.isNotEmpty) {
           result.add(
             CachedBookSummary(
               book,
               _statsOf(record),
               pinned: record['pinned'] == true,
+              verifiedChapterIds: {
+                for (final chapter in bodies) chapter.itemId,
+              },
             ),
           );
         }
@@ -1008,6 +1088,7 @@ class ChapterCacheStore
         if (bookId == null) {
           await box.clear();
           await catalog.clear();
+          _invalidChapterKeys.clear();
           _accessTimes.clear();
           _pendingWordCounts.clear();
         } else {
@@ -1016,7 +1097,10 @@ class ChapterCacheStore
             for (final key in box.keys)
               if ((_chapterKeyParts(key)?.first ?? '') == bookId) key,
           ]);
-          await catalog.delete('book:$bookId');
+          await catalog.deleteAll(['book:$bookId', 'size:$bookId']);
+          _invalidChapterKeys.removeWhere(
+            (key) => _chapterKeyParts(key)?.first == bookId,
+          );
           _pendingWordCounts.remove(bookId);
           _accessTimes.removeWhere((key, _) {
             final parts = _chapterKeyParts(key);
@@ -1087,7 +1171,7 @@ class ChapterCacheStore
     // get is disk I/O, so avoid a full eviction pass while under budget.
     // Old mixed boxes or incomplete catalogues still take the exact path.
     if (complete &&
-        indexed == box.length &&
+        indexed + _invalidChapterKeys.length == box.length &&
         automaticCount <= maxEntries &&
         automaticBytes <= maxBytes) {
       await _sweepCatalogues(catalog, keepBook: keepBook);
@@ -1102,7 +1186,11 @@ class ChapterCacheStore
       // A large pinned download has no asynchronous gets to yield to the UI.
       if (++scanned % 256 == 0) await Future<void>.delayed(Duration.zero);
       final parts = _chapterKeyParts(key);
-      if (parts == null || pinnedBooks.contains(parts[0])) continue;
+      if (parts == null ||
+          pinnedBooks.contains(parts[0]) ||
+          _invalidChapterKeys.contains(key)) {
+        continue;
+      }
       var meta = _trimMetadata[key];
       if (meta == null) {
         final raw = await box.get(key);
@@ -1163,7 +1251,7 @@ class ChapterCacheStore
       record['cachedChapterCount'] = ids.length;
       record['cachedByteCount'] =
           ((record['cachedByteCount'] as num?)?.toInt() ?? 0) - removedBytes;
-      await box.put('book:${item.key}', record);
+      await _storeCounts(box, item.key, record);
     }
   }
 
@@ -1233,7 +1321,9 @@ class ChapterCacheStore
     }
     var dataCount = 0;
     for (final key in data.keys) {
-      if (_chapterKeyParts(key) != null) dataCount++;
+      if (!_invalidChapterKeys.contains(key) && _chapterKeyParts(key) != null) {
+        dataCount++;
+      }
     }
     if (catalogCount == dataCount) return;
     await _rebuildCatalogueFromData(catalog, data);
@@ -1241,24 +1331,39 @@ class ChapterCacheStore
 
   Future<void> _rebuildCatalogueFromData(
     Box<dynamic> catalog,
-    LazyBox<dynamic> data,
-  ) async {
+    LazyBox<dynamic> data, {
+    Set<String>? only,
+  }) async {
     final records = <String, Map<String, dynamic>>{};
     for (final key in catalog.keys) {
       if (key is! String || !key.startsWith('book:')) continue;
       final raw = catalog.get(key);
-      if (raw is Map) records[key] = _map(raw);
+      if (raw is Map &&
+          (only == null || only.contains(key.substring('book:'.length)))) {
+        records[key] = _map(raw);
+      }
     }
 
-    final counts = <String, int>{};
+    // Include books whose last body was lost or is no longer valid.
+    final counts = {
+      for (final key in records.keys) key.substring('book:'.length): 0,
+    };
     final bytes = <String, int>{};
     final pinned = <String>{};
     final chapters = <String, List<Map<String, dynamic>>>{};
+    var scanned = 0;
     for (final key in data.keys) {
+      if (++scanned % 256 == 0) await Future<void>.delayed(Duration.zero);
       final parts = _chapterKeyParts(key);
-      if (parts == null) continue;
+      if (parts == null || (only != null && !only.contains(parts[0]))) continue;
       final raw = await data.get(key);
-      if (!_isChapter(raw)) continue;
+      if (!_isChapter(raw) ||
+          raw['bookId'] != parts[0] ||
+          raw['chapterId'] != parts[1]) {
+        _invalidChapterKeys.add(key as String);
+        continue;
+      }
+      _invalidChapterKeys.remove(key);
       final bookId = parts[0];
       counts[bookId] = (counts[bookId] ?? 0) + 1;
       bytes[bookId] = (bytes[bookId] ?? 0) + _bytes(raw as Map);
@@ -1291,9 +1396,8 @@ class ChapterCacheStore
       if (record['chapters'] is! List || (record['chapters'] as List).isEmpty) {
         record['chapters'] = chapters[item.key] ?? <Map<String, dynamic>>[];
       }
-      records[key] = record;
+      await _storeCounts(catalog, item.key, record);
     }
-    if (records.isNotEmpty) await catalog.putAll(records);
   }
 
   /// Copies old `book:` records from the monolithic v1 box into the new
