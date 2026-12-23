@@ -172,8 +172,22 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
         for (final entry in books)
           (
             title: entry.item.title,
-            loadCatalog: () =>
-                BookExportSourceResolver.loadCatalog(item: entry.item),
+            hasCache: () async {
+              final item = entry.item;
+              if (ImportedBookStore.isLocalBookId(item.id)) return true;
+              final key = historyStorageKeyFor(
+                item.seriesId ?? item.id,
+                'book',
+                source: item.source,
+              );
+              return (await _cachedLibrary.novels.cachedChapterIds(
+                key,
+              )).isNotEmpty;
+            },
+            loadCatalog: (_) => BookExportSourceResolver.loadCatalog(
+              item: entry.item,
+              cacheStore: _cachedLibrary.novels,
+            ),
           ),
       ],
     );

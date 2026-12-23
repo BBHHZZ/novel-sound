@@ -14,6 +14,7 @@ import 'package:fqapp/services/book_epub_export.dart';
 import 'package:fqapp/services/book_export_service.dart';
 import 'package:fqapp/services/book_txt_export.dart';
 import 'package:fqapp/services/chapter_cache_store.dart';
+import 'package:fqapp/services/cached_library.dart';
 import 'package:fqapp/services/export_directory_preferences.dart';
 import 'package:fqapp/services/library_store.dart';
 import 'package:fqapp/services/reader_underline_store.dart';
@@ -27,8 +28,14 @@ import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _EmptyMediaLibrary extends CachedLibrary {
+  @override
+  Future<CachedLibrarySnapshot> load() async => const CachedLibrarySnapshot([]);
+}
+
 class _TestTxtSink implements TxtSink, ByteTxtSink {
-  _TestTxtSink(this.directory);
+  _TestTxtSink(this.directory, {this.cancel = false});
+  final bool cancel;
 
   final String directory;
   String? savedFileName;
@@ -48,6 +55,7 @@ class _TestTxtSink implements TxtSink, ByteTxtSink {
     required String fileName,
     required Uint8List bytes,
   }) async {
+    if (cancel) throw const ExportWriteException('已取消保存', true);
     savedFileName = fileName;
     savedBytes = bytes;
     return ExportTarget(
@@ -206,7 +214,8 @@ void main() {
           for (final id in ['a', 'bad', 'b'])
             (
               title: '同名书',
-              loadCatalog: () async {
+              hasCache: () async => true,
+              loadCatalog: (_) async {
                 if (id == 'bad') throw StateError('目录失效');
                 return BookExportCatalog(
                   readerId: id,
@@ -250,6 +259,38 @@ void main() {
       await tester.pumpAndSettle();
     });
   }
+  testWidgets('取消系统单本保存只取消当前作品，继续处理后面的书', (tester) async {
+    var writes = 0;
+    await startBatch(
+      tester,
+      [
+        for (final name in ['甲', '乙'])
+          (
+            title: name,
+            hasCache: () async => true,
+            loadCatalog: (_) async => BookExportCatalog(
+              readerId: name,
+              title: name,
+              author: '',
+              cover: '',
+              chapters: sampleChapters,
+              cachedChapterIds: const {'c1'},
+              isLocal: false,
+              offlineFallback: false,
+              chapterLoader: (_, _) async => '测试的小说正文。',
+            ),
+          ),
+      ],
+      BookExportFlowHooks(
+        txtSinkFactory: (_) => _TestTxtSink('/tmp', cancel: writes++ == 0),
+      ),
+    );
+    expect(writes, 2);
+    expect(find.text('成功 1 本 · 失败 0 本 · 已取消 1 本'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('读取目录时取消批量导出不会启动下一本', (tester) async {
     final pending = Completer<BookExportCatalog>();
     var calls = 0;
@@ -257,7 +298,8 @@ void main() {
       for (final name in ['甲', '乙'])
         (
           title: name,
-          loadCatalog: () {
+          hasCache: () async => true,
+          loadCatalog: (_) {
             calls++;
             return pending.future;
           },
@@ -453,6 +495,31 @@ void main() {
     },
   );
 
+  test('全本刷新连载目录，缓存范围保留本地目录，刷新失败标记离线回退', () async {
+    var loads = 0;
+    Future<BookExportCatalog> resolve(bool refresh, {bool offline = false}) =>
+        BookExportSourceResolver.loadCatalog(
+          item: sampleBook,
+          initialChapters: sampleChapters.take(2).toList(),
+          initialCachedChapterIds: const {'c1'},
+          refreshDirectory: refresh,
+          directoryLoader: () async {
+            loads++;
+            if (offline) throw StateError('offline');
+            return sampleChapters;
+          },
+        );
+    expect((await resolve(false)).chapters, hasLength(2));
+    expect(loads, 0);
+    final updated = await resolve(true);
+    expect(updated.chapters, hasLength(4));
+    expect(updated.offlineFallback, isFalse);
+    final offline = await resolve(true, offline: true);
+    expect(offline.chapters, hasLength(2));
+    expect(offline.offlineFallback, isTrue);
+    expect(loads, 2);
+  });
+
   group('bookshelf export entries', () {
     const secureStorage = MethodChannel(
       'plugins.it_nomads.com/flutter_secure_storage',
@@ -507,7 +574,7 @@ void main() {
             Brightness.light,
             style: AppThemeStyle.classic,
           ),
-          home: const LibraryPage(),
+          home: LibraryPage(cachedLibrary: _EmptyMediaLibrary()),
         ),
       );
       await tester.pumpAndSettle();
@@ -517,6 +584,13 @@ void main() {
       await tester.tap(find.byKey(const Key('shelf-export-action')));
       await tester.pumpAndSettle();
       expect(find.text('导出《audio》'), findsOneWidget);
+      expect(find.text('暂无可导出内容'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('export_start_button')))
+            .onPressed,
+        isNull,
+      );
       expect(find.text('音视频文件'), findsOneWidget);
       expect(find.text('TXT'), findsNothing);
       await tester.tap(find.byTooltip('关闭'));
@@ -528,7 +602,8 @@ void main() {
       expect(find.text('已选择 5 项'), findsOneWidget);
       await tester.tap(find.byKey(const Key('shelf-export-action')));
       await tester.pumpAndSettle();
-      expect(find.text('开始导出（5 项）'), findsOneWidget);
+      expect(find.text('可导出 1 项 · 将跳过 4 项'), findsOneWidget);
+      expect(find.text('开始导出（1 项）'), findsOneWidget);
       expect(find.text('漫画格式'), findsOneWidget);
       expect(find.text('音视频文件'), findsOneWidget);
       expect(find.text('小说格式'), findsOneWidget);

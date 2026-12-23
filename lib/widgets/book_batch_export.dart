@@ -3,7 +3,8 @@ part of 'book_export_dialog.dart';
 /// Resolve catalogues one at a time so the queue never retains whole books.
 typedef BatchExportBook = ({
   String title,
-  Future<BookExportCatalog> Function() loadCatalog,
+  Future<bool> Function() hasCache,
+  Future<BookExportCatalog> Function(BookExportRange range) loadCatalog,
 });
 
 /// Returns false if the user closed setup without starting the batch.
@@ -31,7 +32,8 @@ Future<bool> showBatchBookExportFlow(
       clipBehavior: Clip.antiAlias,
       shape: homeSheetShape(palette, top: 24),
       builder: (_) => _BookExportConfigSheet(
-        batchCount: total,
+        books: books,
+        library: library,
         media: media,
         preferCached: preferCached,
         hooks: hooks,
@@ -82,6 +84,7 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
   final _stop = Completer<void>();
   BookExportRunner? _runner;
   bool _done = false;
+  int _cancelledItems = 0;
   String _status = '正在读取缓存…';
   int get _total => widget.books.length + widget.media.length;
   bool get _singleMedia => _total == 1 && widget.media.isNotEmpty;
@@ -118,6 +121,16 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
       if (!mounted || _stop.isCompleted) break;
       final title = _title(i);
       try {
+        final reason = config.skipped[i];
+        if (reason != null) {
+          _results.add((
+            title: title,
+            saved: false,
+            partial: false,
+            detail: reason,
+          ));
+          continue;
+        }
         if (i >= widget.books.length) {
           _status = '正在读取缓存…';
           final result = await exporter.export(
@@ -128,6 +141,7 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
             },
           );
           if (!mounted || (_stop.isCompleted && !result.saved)) break;
+          if (result.cancelled) _cancelledItems++;
           _results.add((
             title: title,
             saved: result.saved,
@@ -140,11 +154,16 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
           continue;
         }
         final book = widget.books[i];
+        setState(() {});
         final catalog = await Future.any<BookExportCatalog?>([
-          book.loadCatalog(),
+          book.loadCatalog(config.range),
           _stop.future.then((_) => null),
         ]);
         if (!mounted || catalog == null || _stop.isCompleted) break;
+        if (config.range.mode == BookExportRangeMode.all &&
+            catalog.offlineFallback) {
+          throw Exception('未能获取最新目录，请联网重试或选择已缓存');
+        }
         final runner = BookExportRunner(
           txtSinkFactory: widget.hooks?.txtSinkFactory,
           epubSinkFactory: widget.hooks?.epubSinkFactory,
@@ -159,7 +178,8 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
           txtOptions: config.txtOptions,
           reserveFileName: _reserveName,
         );
-        if (!mounted || result.cancelled) break;
+        if (!mounted || (result.cancelled && _stop.isCompleted)) break;
+        if (result.cancelled) _cancelledItems++;
         final failed = result.failedChapters.length;
         _results.add((
           title: title,
@@ -208,13 +228,18 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
     final count = _results.length;
     final saved = _results.where((r) => r.saved && !r.partial).length;
     final partial = _results.where((r) => r.partial).length;
+    final skipped = widget.config.skipped.keys.where((i) => i < count).length;
     final runner = _runner;
     return PopScope(
       canPop: _done,
       child: AlertDialog(
         title: Text(
           _done
-              ? (_stop.isCompleted ? '已停止导出' : '$action完成')
+              ? (_stop.isCompleted
+                    ? '已停止导出'
+                    : _cancelledItems == total
+                    ? '已取消导出'
+                    : '$action完成')
               : '$action · ${count + 1}/$total',
         ),
         content: SizedBox(
@@ -224,7 +249,7 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '成功 $saved $unit${partial > 0 ? ' · 部分完成 $partial $unit' : ''} · 失败 ${count - saved - partial} $unit${total > count ? ' · 未完成 ${total - count} $unit' : ''}',
+                      '成功 $saved $unit${partial > 0 ? ' · 部分完成 $partial $unit' : ''} · 失败 ${count - saved - partial - _cancelledItems - skipped} $unit${skipped > 0 ? ' · 已跳过 $skipped $unit' : ''}${_cancelledItems > 0 ? ' · 已取消 $_cancelledItems $unit' : ''}${total > count ? ' · 未完成 ${total - count} $unit' : ''}',
                     ),
                     const SizedBox(height: 12),
                     Flexible(

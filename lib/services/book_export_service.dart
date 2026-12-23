@@ -358,6 +358,8 @@ class BookExportSourceResolver {
     String? authorOverride,
     String? coverOverride,
     List<Chapter>? initialChapters,
+    bool refreshDirectory = false,
+    Future<List<Chapter>> Function()? directoryLoader,
     Set<String>? initialCachedChapterIds,
     ChapterCacheStore? cacheStore,
   }) async {
@@ -394,7 +396,9 @@ class BookExportSourceResolver {
     Map<String, LegadoChapterItem>? legadoChapterMap;
 
     List<Chapter>? chapters =
-        (initialChapters != null && initialChapters.isNotEmpty)
+        (!refreshDirectory &&
+            initialChapters != null &&
+            initialChapters.isNotEmpty)
         ? List<Chapter>.from(initialChapters)
         : null;
     var offlineFallback = false;
@@ -424,7 +428,9 @@ class BookExportSourceResolver {
       }
     } else if (chapters == null) {
       try {
-        if (item.source == shuqiSourceId ||
+        if (directoryLoader != null) {
+          chapters = await directoryLoader();
+        } else if (item.source == shuqiSourceId ||
             shuqiBookIdFromReaderId(readerId) != null) {
           final rawId = shuqiBookIdFromReaderId(readerId) ?? contentId;
           chapters = await loadShuqiDirectory(rawId);
@@ -436,6 +442,12 @@ class BookExportSourceResolver {
       }
     }
 
+    if ((chapters == null || chapters.isEmpty) &&
+        initialChapters != null &&
+        initialChapters.isNotEmpty) {
+      chapters = List.of(initialChapters);
+      offlineFallback = true;
+    }
     if (chapters == null || chapters.isEmpty) {
       final cachedBook =
           await cache.cachedBook(readerId) ??

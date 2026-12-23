@@ -15,6 +15,7 @@ import '../services/reader_chapter_order.dart';
 import '../widgets/book_export_dialog.dart';
 import '../widgets/cache/download_task_card.dart';
 import '../widgets/home/home_design.dart';
+import '../widgets/root_back_coordinator.dart';
 import '../widgets/settings/settings_widgets.dart';
 import '../widgets/shelf/shelf_cover_image.dart';
 import '../widgets/shelf/shelf_empty.dart';
@@ -58,6 +59,8 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
   bool _opening = false;
   bool _clearing = false;
   bool _selecting = false;
+  RootBackCoordinatorController? _backCoordinator;
+  bool _selectionHandlesBack() => _selecting && _visible;
   final _selected = <String>{};
 
   bool _exportable(CachedContent entry) =>
@@ -95,6 +98,12 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final coordinator = RootBackCoordinator.maybeOf(context);
+    if (!identical(coordinator, _backCoordinator)) {
+      _backCoordinator?.removeBlocker(_selectionHandlesBack);
+      _backCoordinator = coordinator;
+      _backCoordinator?.addBlocker(_selectionHandlesBack);
+    }
     if (_pending && _visible) unawaited(_reload());
   }
 
@@ -133,6 +142,7 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
 
   @override
   void dispose() {
+    _backCoordinator?.removeBlocker(_selectionHandlesBack);
     widget.library.changes.removeListener(_changed);
     _downloads.changes.removeListener(_downloadsChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -707,9 +717,9 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
       ),
     );
     return PopScope(
-      canPop: !_selecting,
+      canPop: !_selectionHandlesBack(),
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _selecting) setState(_endSelection);
+        if (!didPop && _selectionHandlesBack()) setState(_endSelection);
       },
       child: Column(
         children: [
@@ -784,7 +794,9 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
           if (entry.item.kind == 'book')
             (
               title: entry.item.title,
-              loadCatalog: () => BookExportSourceResolver.loadCatalog(
+              hasCache: () async => entry.firstCachedIndex >= 0,
+              loadCatalog: (range) => BookExportSourceResolver.loadCatalog(
+                refreshDirectory: range.mode == BookExportRangeMode.all,
                 item: _exportItem(entry),
                 initialChapters: entry.chapters,
                 initialCachedChapterIds: entry.cachedIds,
