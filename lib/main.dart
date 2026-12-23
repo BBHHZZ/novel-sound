@@ -1024,6 +1024,13 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   /// 首页 feed 的滚动控制器，由壳层持有以便底部栏触发回顶部。
   final ScrollController _homeScroll = ScrollController();
 
+  bool _libraryEditing = false;
+
+  void _onLibraryEditingChanged(bool editing) {
+    if (!editing) _dockAutoHide.reveal();
+    setState(() => _libraryEditing = editing);
+  }
+
   /// 底栏滚动自动隐藏状态（对齐 PiliPlus）：body 的用户拖动驱动，
   /// bottomNavigationBar 经 [DockAutoHideSlide] 滑入滑出，切 tab 强制露出。
   ///
@@ -1157,6 +1164,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
         // 空书架上的「去书城找书」切回首页 tab；收藏空态的「找短剧」
         // 切到短剧 tab。
         return LibraryPage(
+          onEditingChanged: _onLibraryEditingChanged,
           onBrowse: () => _selectTab(0),
           onFindDrama: DramaFeaturePreferences.visible
               ? () => _selectTab(1)
@@ -1538,7 +1546,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
           // DockAutoHideSlide 把底栏包成“下滚收起 / 上滑露出”（PiliPlus 同参：
           // 500ms 强调三段曲线）。收起只平移不改变槽位高度（extendBody 下内容
           // 本来就画在 dock 下方），滚动位置与安全区都不因它变化。
-          bottomNavigationBar: tablet
+          bottomNavigationBar: tablet || (_index == 2 && _libraryEditing)
               ? null
               : DockAutoHideSlide(
                   hide: _dockAutoHide,

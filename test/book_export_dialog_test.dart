@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/detail_page.dart';
 import 'package:fqapp/pages/library_page.dart';
+import 'package:fqapp/services/app_theme.dart';
 import 'package:fqapp/services/app_theme_style.dart';
 import 'package:fqapp/services/book_epub_export.dart';
 import 'package:fqapp/services/book_export_service.dart';
@@ -156,6 +157,118 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(downloadsChannel, null);
     ExportDirectoryPreferences.instance.resetForTest();
+  });
+
+  Future<void> startBatch(
+    WidgetTester tester,
+    List<BatchExportBook> books,
+    BookExportFlowHooks hooks, {
+    bool epub = false,
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showBatchBookExportFlow(
+                context,
+                books: books,
+                preferCached: true,
+                hooks: hooks,
+              ),
+              child: const Text('批量导出'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('批量导出'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('export_range_custom')), findsNothing);
+    if (epub) {
+      await tester.tap(find.byKey(const Key('export_format_epub')));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byKey(const Key('export_start_button')));
+    await tester.pumpAndSettle();
+  }
+
+  for (final epub in [false, true]) {
+    testWidgets('${epub ? 'EPUB' : 'TXT'} 批量仅导出缓存，跳过失败目录并为同名书分配独立文件', (
+      tester,
+    ) async {
+      final reads = <String>[];
+      final sinks = <_TestTxtSink>[];
+      final epubSinks = <_TestEpubSink>[];
+      await startBatch(
+        tester,
+        [
+          for (final id in ['a', 'bad', 'b'])
+            (
+              title: '同名书',
+              loadCatalog: () async {
+                if (id == 'bad') throw StateError('目录失效');
+                return BookExportCatalog(
+                  readerId: id,
+                  title: '同名书',
+                  author: '',
+                  cover: '',
+                  chapters: sampleChapters,
+                  cachedChapterIds: const {'c2'},
+                  isLocal: false,
+                  offlineFallback: false,
+                  chapterLoader: (chapter, _) async {
+                    reads.add('$id/${chapter.itemId}');
+                    return '<p>这是测试正文。</p>';
+                  },
+                );
+              },
+            ),
+        ],
+        BookExportFlowHooks(
+          epubSinkFactory: (_) {
+            final sink = _TestEpubSink('/tmp');
+            epubSinks.add(sink);
+            return sink;
+          },
+          txtSinkFactory: (_) {
+            final sink = _TestTxtSink('/tmp');
+            sinks.add(sink);
+            return sink;
+          },
+        ),
+        epub: epub,
+      );
+      expect(reads, ['a/c2', 'b/c2']);
+      final names = epub
+          ? epubSinks.map((e) => e.savedFileName)
+          : sinks.map((e) => e.savedFileName);
+      expect(names.toSet().length, 2);
+      expect(names, everyElement(endsWith(epub ? '.epub' : '.txt')));
+      expect(find.text('成功 2 本 · 失败 1 本'), findsOneWidget);
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+    });
+  }
+  testWidgets('读取目录时取消批量导出不会启动下一本', (tester) async {
+    final pending = Completer<BookExportCatalog>();
+    var calls = 0;
+    await startBatch(tester, [
+      for (final name in ['甲', '乙'])
+        (
+          title: name,
+          loadCatalog: () {
+            calls++;
+            return pending.future;
+          },
+        ),
+    ], const BookExportFlowHooks());
+    await tester.tap(find.text('取消批量导出'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('已停止导出'), findsOneWidget);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
   });
 
   testWidgets(
@@ -378,17 +491,53 @@ void main() {
       } catch (_) {}
     });
 
+    testWidgets('书架全选后可打开批量导出，取消设置保留选择', (tester) async {
+      await tester.runAsync(() async {
+        await ShelfStore.instance.add(
+          sampleBook.copyWith(id: 'other', title: '第二本'),
+        );
+      });
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.createTheme(
+            Brightness.light,
+            style: AppThemeStyle.classic,
+          ),
+          home: const LibraryPage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(
+        find.byKey(const ValueKey('shelf-grid-book:book-export-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('shelf-select-all')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('shelf-export-action')));
+      await tester.pumpAndSettle();
+      expect(find.text('开始导出（2 本）'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选择 2 本'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets(
       'bookshelf long-press exposes export button and quick actions support online novels',
       (tester) async {
-        await tester.binding.setSurfaceSize(const Size(412, 915));
+        await tester.binding.setSurfaceSize(const Size(320, 800));
         addTearDown(() => tester.binding.setSurfaceSize(null));
 
+        final editing = <bool>[];
         final styleStore = AppThemeStyleStore()..value = AppThemeStyle.classic;
         await tester.pumpWidget(
           AppUiScope(
             store: styleStore,
-            child: const MaterialApp(home: LibraryPage()),
+            child: MaterialApp(
+              home: LibraryPage(onEditingChanged: editing.add),
+            ),
           ),
         );
         await tester.pump();
@@ -401,7 +550,26 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.byKey(const Key('shelf-export-action')), findsOneWidget);
+        expect(editing, [true]);
+        expect(find.text('取消全选'), findsOneWidget);
+        final actions = [
+          for (final action in [
+            'pin',
+            'edit-info',
+            'export',
+            'move-category',
+            'remove',
+          ])
+            tester.getRect(find.byKey(Key('shelf-$action-action'))),
+        ];
+        for (final rect in actions) {
+          expect(rect.top, actions.first.top);
+          expect(rect.width, closeTo(actions.first.width, .1));
+          expect(rect.width, greaterThanOrEqualTo(48));
+        }
+        await tester.tap(find.byKey(const Key('shelf-edit-done')));
+        await tester.pump();
+        expect(editing, [true, false]);
 
         // Unmount LibraryPage before switching widget tree so Hive listeners detach cleanly.
         await tester.pumpWidget(const SizedBox.shrink());

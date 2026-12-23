@@ -863,6 +863,7 @@ class BookExportRunner extends ValueNotifier<BookExportProgress> {
     required BookExportRange range,
     required ExportDirectorySelection directory,
     TxtExportOptions txtOptions = const TxtExportOptions(),
+    String Function(String)? reserveFileName,
   }) async {
     final selection = range.selectChapters(
       catalog.chapters,
@@ -892,12 +893,13 @@ class BookExportRunner extends ValueNotifier<BookExportProgress> {
     _cancelSignal = cancelSignal;
     final request = BackendRequest();
     _request = request;
-    final fileName = range.fileNameFor(
+    final suggestedName = range.fileNameFor(
       catalog.title,
       format,
       totalChapters: catalog.chapters.length,
       selectedCount: selection.chapters.length,
     );
+    final fileName = reserveFileName?.call(suggestedName) ?? suggestedName;
 
     if (format == BookExportFormat.txt) {
       return _runTxt(

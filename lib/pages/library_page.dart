@@ -24,6 +24,7 @@ import '../services/app_style_tokens.dart';
 import '../services/app_theme.dart';
 import '../services/theme_package.dart';
 import '../services/book_open_preferences.dart';
+import '../services/book_export_service.dart';
 import '../services/book_updates.dart';
 import '../services/cover_url_expiry.dart';
 import '../services/chapter_cache_store.dart';
@@ -80,7 +81,6 @@ import '../widgets/wenku/src/dock_layout.dart';
 import '../widgets/wenku/wenku_archive.dart';
 import '../widgets/wenku/wenku_feature.dart';
 import '../widgets/wenku/wenku_glass.dart';
-import '../widgets/wenku/wenku_icons.dart';
 import '../widgets/wenku/wenku_loading.dart';
 import '../widgets/wenku/wenku_overlay.dart';
 import '../widgets/wenku/wenku_reveal.dart';
@@ -141,6 +141,7 @@ class LibraryPage extends StatefulWidget {
   /// 空书架上的「去书城找书」要切到首页 tab；由 RootShell 注入，测试里可以为
   /// 空，此时按钮不响应。
   final VoidCallback? onBrowse;
+  final ValueChanged<bool>? onEditingChanged;
 
   /// 收藏 tab 空态上的「找短剧」要切到短剧 tab；由 RootShell 注入，测试里
   /// 可以为空，此时按钮不响应。
@@ -178,6 +179,7 @@ class LibraryPage extends StatefulWidget {
   const LibraryPage({
     super.key,
     this.onBrowse,
+    this.onEditingChanged,
     this.onFindDrama,
     this.cacheStore,
     this.cachedLibrary,
@@ -369,6 +371,13 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
   /// its scroll positions and the edit selection.
   final ValueNotifier<double> _tabProgress = ValueNotifier<double>(0);
   bool _editing = false;
+
+  void _setEditing(bool editing) {
+    if (_editing == editing) return;
+    _editing = editing;
+    widget.onEditingChanged?.call(editing);
+  }
+
   bool _importingBook = false;
   bool _assigningCategory = false;
   final Set<String> _selected = {};
@@ -544,7 +553,7 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
         _shelfKindFilter = null;
       }
       _collectionFilter = null;
-      _editing = false;
+      _setEditing(false);
       _selected.clear();
       _tabProgress.value = 0;
     }
@@ -1235,12 +1244,16 @@ class _LibraryPageState extends State<LibraryPage>
           : inDesktopFrame
           ? Scaffold(
               backgroundColor: HomePalette.of(context).canvas,
-              bottomNavigationBar: _editing ? _editBottomBar(context) : null,
+              bottomNavigationBar: _editing
+                  ? _editBottomBar(HomePalette.of(context))
+                  : null,
               body: ThemeBackdrop(child: archiveContent),
             )
           : WenkuPage(
               header: _header(context),
-              bottomNavigationBar: _editing ? _editBottomBar(context) : null,
+              bottomNavigationBar: _editing
+                  ? _editBottomBar(HomePalette.of(context))
+                  : null,
               child: archiveContent,
             ),
     );

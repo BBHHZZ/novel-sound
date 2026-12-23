@@ -49,7 +49,7 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
     setState(() {
       _tab = tab;
       // 编辑态与选中集合属于当前 tab，切 tab 时回到浏览态。
-      _editing = false;
+      _setEditing(false);
       _selected.clear();
     });
     if (tab == 0) unawaited(_refreshUpdates());
@@ -141,21 +141,31 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
     }
   }
 
-  bool get _canExportSingleSelected {
-    final selected = _selectedShelfEntries;
-    return selected.length == 1 && selected.single.item.kind == 'book';
-  }
+  bool get _canExportSelected =>
+      _selectedShelfEntries.any((entry) => entry.item.kind == 'book');
 
-  Future<void> _exportSelectedBook() async {
+  Future<void> _exportSelectedBooks() async {
     final selected = _selectedShelfEntries;
-    if (selected.length != 1) return;
-    final target = selected.single;
-    if (target.item.kind != 'book') {
-      _showSnack('仅小说书籍支持导出为 TXT 或 EPUB');
+    if (selected.isEmpty) return;
+    if (selected.length == 1) {
+      _exitEdit();
+      await _exportShelfBook(selected.single);
       return;
     }
-    _exitEdit();
-    await _exportShelfBook(target);
+    final books = selected.where((entry) => entry.item.kind == 'book').toList();
+    final started = await showBatchBookExportFlow(
+      context,
+      skipped: selected.length - books.length,
+      books: [
+        for (final entry in books)
+          (
+            title: entry.item.title,
+            loadCatalog: () =>
+                BookExportSourceResolver.loadCatalog(item: entry.item),
+          ),
+      ],
+    );
+    if (started && mounted && _editing) _exitEdit();
   }
 
   Future<void> _editSelectedBookInfo() async {
@@ -1002,14 +1012,14 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
 
   void _enterEdit([_ShelfEntry? entry]) {
     setState(() {
-      _editing = true;
+      _setEditing(true);
       if (entry != null) _selected.add(entry.selectionKey);
     });
   }
 
   void _exitEdit() {
     setState(() {
-      _editing = false;
+      _setEditing(false);
       _selected.clear();
     });
   }

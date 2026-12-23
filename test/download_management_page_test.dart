@@ -398,6 +398,103 @@ void main() {
     expect(engine.value, isEmpty);
   });
 
+  testWidgets('长按缓存小说进入多选，全选只包含小说，返回先退出选择', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    library.replace(
+      CachedLibrarySnapshot([
+        for (final id in ['a', 'b', 'c'])
+          CachedContent(
+            item: MediaItem(
+              id: id,
+              title: id,
+              cover: '',
+              author: '',
+              badge: '',
+              ep: '',
+              kind: id == 'c' ? 'manga' : 'book',
+            ),
+            chapters: [Chapter(itemId: '1', title: '第一章', volumeName: '')],
+            cachedIds: {'1'},
+            bytes: 100,
+          ),
+      ]),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CachedLibraryPage(
+          library: library,
+          downloadManager: makeManager(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byKey(const ValueKey('cached-book:a:')));
+    await tester.pumpAndSettle();
+    expect(find.text('批量导出（1）'), findsOneWidget);
+    expect(find.byTooltip('删除缓存'), findsNothing);
+    await tester.tap(find.byKey(const Key('cache-select-all')));
+    await tester.pumpAndSettle();
+    expect(find.text('批量导出（2）'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('cache-batch-export')));
+    await tester.pumpAndSettle();
+    expect(find.text('开始导出（2 本）'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('cached-book:b:')));
+    await tester.pumpAndSettle();
+    expect(find.text('批量导出（1）'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('cache-batch-export')), findsNothing);
+    expect(find.text('导出'), findsNWidgets(2));
+  });
+
+  testWidgets('下载管理仅为小说提供导出，默认选中已缓存章节', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    library.replace(
+      CachedLibrarySnapshot([
+        for (final kind in ['book', 'manga'])
+          CachedContent(
+            item: MediaItem(
+              id: 'saved',
+              title: '缓存测试',
+              cover: '',
+              author: '',
+              badge: '',
+              ep: '',
+              kind: kind,
+            ),
+            chapters: [
+              Chapter(itemId: 's1', title: '第一章', volumeName: ''),
+              Chapter(itemId: 's2', title: '第二章', volumeName: ''),
+            ],
+            cachedIds: {'s2'},
+            bytes: 128,
+          ),
+      ]),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CachedLibraryPage(
+          library: library,
+          downloadManager: makeManager(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('导出'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('export-cached-book:saved:')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('export_format_epub')), findsOneWidget);
+    expect(find.text('开始导出（1 章）'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('export_range_all')));
+    await tester.pumpAndSettle();
+    expect(find.text('开始导出（2 章）'), findsOneWidget);
+    expect(library.snapshot.entries, hasLength(2));
+  });
+
   testWidgets(
     'cancel removes task and preserves existing cached browsing & clear',
     (tester) async {

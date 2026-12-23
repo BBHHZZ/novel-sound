@@ -9,12 +9,15 @@ import '../models/media_item.dart';
 import '../services/book_epub_export.dart';
 import '../services/book_export_service.dart';
 import '../services/book_txt_export.dart';
+import '../services/chapter_cache_store.dart';
 import '../services/export_directory_preferences.dart';
 import '../services/imported_book_store.dart';
 import '../services/last_read_launcher.dart';
 import '../services/txt_text_pipeline.dart';
 import 'detail/detail_style.dart';
 import 'home/home_design.dart';
+
+part 'book_batch_export.dart';
 
 /// Optional dependency hooks for widget tests.
 class BookExportFlowHooks {
@@ -56,7 +59,7 @@ class _BookExportConfig {
     required this.directory,
   });
 
-  final BookExportCatalog catalog;
+  final BookExportCatalog? catalog;
   final BookExportFormat format;
   final BookExportRange range;
   final TxtExportOptions txtOptions;
@@ -76,6 +79,8 @@ Future<BookExportResult?> showBookExportFlow(
   String? coverOverride,
   List<Chapter>? initialChapters,
   Set<String>? initialCachedChapterIds,
+  ChapterCacheStore? cacheStore,
+  bool preferCached = false,
   BookExportFlowHooks? hooks,
 }) async {
   final navigator = Navigator.maybeOf(context, rootNavigator: true);
@@ -101,10 +106,13 @@ Future<BookExportResult?> showBookExportFlow(
         coverOverride: coverOverride,
         initialChapters: initialChapters,
         initialCachedChapterIds: initialCachedChapterIds,
+        cacheStore: cacheStore,
+        preferCached: preferCached,
         hooks: hooks,
       ),
     );
     if (config == null || !context.mounted) return null;
+    final catalog = config.catalog!;
 
     final runner = BookExportRunner(
       txtSinkFactory: hooks?.txtSinkFactory,
@@ -115,7 +123,7 @@ Future<BookExportResult?> showBookExportFlow(
     unawaited(() async {
       try {
         final result = await runner.run(
-          catalog: config.catalog,
+          catalog: catalog,
           format: config.format,
           range: config.range,
           directory: config.directory,
@@ -131,9 +139,9 @@ Future<BookExportResult?> showBookExportFlow(
               succeeded: false,
               cancelled: false,
               format: config.format,
-              title: config.catalog.title,
+              title: catalog.title,
               exportedCount: 0,
-              totalSelected: config.catalog.chapters.length,
+              totalSelected: catalog.chapters.length,
               failedChapters: const [],
               message: '导出失败：${formatExportFailureReason(error)}',
             ),
@@ -146,7 +154,7 @@ Future<BookExportResult?> showBookExportFlow(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => _BookExportProgressDialog(
-        title: config.catalog.title,
+        title: catalog.title,
         format: config.format,
         runner: runner,
         resultFuture: resultCompleter.future,
@@ -181,19 +189,27 @@ Future<BookExportResult?> showBookExportFlow(
 
 class _BookExportConfigSheet extends StatefulWidget {
   const _BookExportConfigSheet({
-    required this.item,
+    this.item,
+    this.batchCount = 0,
+    this.skipped = 0,
     this.authorOverride,
     this.coverOverride,
     this.initialChapters,
     this.initialCachedChapterIds,
+    this.cacheStore,
+    required this.preferCached,
     this.hooks,
   });
 
-  final MediaItem item;
+  final MediaItem? item;
+  final int batchCount;
+  final int skipped;
   final String? authorOverride;
   final String? coverOverride;
   final List<Chapter>? initialChapters;
   final Set<String>? initialCachedChapterIds;
+  final ChapterCacheStore? cacheStore;
+  final bool preferCached;
   final BookExportFlowHooks? hooks;
 
   @override
@@ -201,6 +217,7 @@ class _BookExportConfigSheet extends StatefulWidget {
 }
 
 class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
+  bool get _batch => widget.batchCount > 0;
   BookExportCatalog? _catalog;
   String? _loadError;
   bool _loadingCatalog = true;
@@ -228,7 +245,12 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
     super.initState();
     _directory = ExportDirectoryPreferences.instance.value;
     unawaited(_loadDefaultDirectory());
-    unawaited(_loadCatalog());
+    if (_batch) {
+      _loadingCatalog = false;
+      if (widget.preferCached) _rangeMode = BookExportRangeMode.cached;
+    } else {
+      unawaited(_loadCatalog());
+    }
   }
 
   @override
@@ -256,11 +278,12 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
       final catalog = widget.hooks?.catalogLoader != null
           ? await widget.hooks!.catalogLoader!()
           : await BookExportSourceResolver.loadCatalog(
-              item: widget.item,
+              item: widget.item!,
               authorOverride: widget.authorOverride,
               coverOverride: widget.coverOverride,
               initialChapters: widget.initialChapters,
               initialCachedChapterIds: widget.initialCachedChapterIds,
+              cacheStore: widget.cacheStore,
             );
       if (!mounted) return;
       final total = catalog.chapters.length;
@@ -269,7 +292,8 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
       setState(() {
         _catalog = catalog;
         _loadingCatalog = false;
-        if (catalog.offlineFallback && catalog.cachedCount > 0) {
+        if ((widget.preferCached || catalog.offlineFallback) &&
+            catalog.cachedCount > 0) {
           _rangeMode = BookExportRangeMode.cached;
         }
       });
@@ -347,13 +371,16 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
 
   void _submit() {
     final catalog = _catalog;
-    if (catalog == null) return;
     final range = _currentRange();
-    final error = range.validate(
-      catalog.chapters.length,
-      cachedCount: catalog.cachedCount,
-    );
-    if (error != null) return;
+    if (!_batch &&
+        (catalog == null ||
+            range.validate(
+                  catalog.chapters.length,
+                  cachedCount: catalog.cachedCount,
+                ) !=
+                null)) {
+      return;
+    }
     Navigator.pop(
       context,
       _BookExportConfig(
@@ -403,7 +430,9 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '导出《${catalog?.title ?? widget.item.title}》',
+                  _batch
+                      ? '批量导出（${widget.batchCount} 本）'
+                      : '导出《${catalog?.title ?? widget.item!.title}》',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -414,7 +443,11 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _loadingCatalog
+                  _batch
+                      ? (widget.skipped == 0
+                            ? '每本小说单独保存为一个文件'
+                            : '每本单独保存，将跳过 ${widget.skipped} 项非小说内容')
+                      : _loadingCatalog
                       ? '正在加载目录与缓存信息…'
                       : _loadError != null
                       ? '目录加载失败'
@@ -542,13 +575,15 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
               _RangeChoiceTile(
                 key: const Key('export_range_all'),
                 title: '全本',
-                subtitle: catalog!.isLocal
+                subtitle: _batch
+                    ? '逐本导出，自动拉取未缓存的章节'
+                    : catalog!.isLocal
                     ? '导出全部 $total 章'
                     : cachedCount == total
                     ? '全部 $total 章均已缓存'
                     : '共 $total 章，未缓存的 ${total - cachedCount} 章将自动拉取',
                 selected: _rangeMode == BookExportRangeMode.all,
-                enabled: total > 0,
+                enabled: _batch || total > 0,
                 palette: palette,
                 accentFill: accentFill,
                 onTap: () =>
@@ -558,31 +593,35 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
               _RangeChoiceTile(
                 key: const Key('export_range_cached'),
                 title: '已缓存',
-                subtitle: cachedCount > 0
+                subtitle: _batch
+                    ? '仅导出各书已缓存的章节，本地书导出全本'
+                    : cachedCount > 0
                     ? '仅导出已缓存的 $cachedCount 章（无需联网）'
                     : '暂无已缓存章节',
                 selected: _rangeMode == BookExportRangeMode.cached,
-                enabled: cachedCount > 0,
+                enabled: _batch || cachedCount > 0,
                 palette: palette,
                 accentFill: accentFill,
                 onTap: () =>
                     setState(() => _rangeMode = BookExportRangeMode.cached),
               ),
-              const SizedBox(height: 8),
-              _RangeChoiceTile(
-                key: const Key('export_range_custom'),
-                title: '自定义起止章',
-                subtitle: '输入起止章节序号（1 ~ $total）',
-                selected: _rangeMode == BookExportRangeMode.custom,
-                enabled: total > 0,
-                palette: palette,
-                accentFill: accentFill,
-                onTap: () =>
-                    setState(() => _rangeMode = BookExportRangeMode.custom),
-              ),
-              if (_rangeMode == BookExportRangeMode.custom) ...[
-                const SizedBox(height: 10),
-                _buildCustomRangeInputs(palette, catalog, rangeError),
+              if (!_batch) ...[
+                const SizedBox(height: 8),
+                _RangeChoiceTile(
+                  key: const Key('export_range_custom'),
+                  title: '自定义起止章',
+                  subtitle: '输入起止章节序号（1 ~ $total）',
+                  selected: _rangeMode == BookExportRangeMode.custom,
+                  enabled: total > 0,
+                  palette: palette,
+                  accentFill: accentFill,
+                  onTap: () =>
+                      setState(() => _rangeMode = BookExportRangeMode.custom),
+                ),
+                if (_rangeMode == BookExportRangeMode.custom) ...[
+                  const SizedBox(height: 10),
+                  _buildCustomRangeInputs(palette, catalog!, rangeError),
+                ],
               ],
               const SizedBox(height: 18),
               _sectionTitle('导出位置', palette),
@@ -621,10 +660,12 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
             child: FilledButton(
               key: const Key('export_start_button'),
               onPressed:
-                  (_loadingCatalog ||
-                      catalog == null ||
-                      rangeError != null ||
-                      selectedCount <= 0)
+                  _pickingDirectory ||
+                      (!_batch &&
+                          (_loadingCatalog ||
+                              catalog == null ||
+                              rangeError != null ||
+                              selectedCount <= 0))
                   ? null
                   : _submit,
               style: FilledButton.styleFrom(
@@ -633,7 +674,9 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
                 minimumSize: const Size.fromHeight(44),
               ),
               child: Text(
-                selectedCount > 0 && rangeError == null
+                _batch
+                    ? '开始导出（${widget.batchCount} 本）'
+                    : selectedCount > 0 && rangeError == null
                     ? '开始导出（$selectedCount 章）'
                     : '开始导出',
               ),
