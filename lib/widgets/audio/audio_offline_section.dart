@@ -89,11 +89,10 @@ class _AudioOfflineSectionState extends State<AudioOfflineSection> {
 
   Future<void> _refresh() async {
     try {
-      final ids = await _store.downloadedIds(
+      final (:ids, :bytes) = await _store.downloadedSummary(
         widget.bookId,
         toneId: widget.toneId,
       );
-      final bytes = await _store.totalBytes();
       if (!mounted) return;
       setState(() {
         _downloaded = ids;

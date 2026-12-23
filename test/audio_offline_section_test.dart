@@ -98,18 +98,22 @@ void main() {
     await Future<void>.delayed(Duration.zero);
   });
 
-  CachedAudioChapter cached(String itemId, {int bytes = 1024}) =>
-      CachedAudioChapter(
-        bookId: 'book',
-        itemId: itemId,
-        toneId: 'toneA',
-        title: '第$itemId章',
-        index: 0,
-        keyHex: '00112233445566778899aabbccddeeff',
-        bytes: bytes,
-        filePath: '${temp.path}${Platform.pathSeparator}$itemId.m4a',
-        cachedAt: 1,
-      );
+  CachedAudioChapter cached(
+    String itemId, {
+    String bookId = 'book',
+    String toneId = 'toneA',
+    int bytes = 1024,
+  }) => CachedAudioChapter(
+    bookId: bookId,
+    itemId: itemId,
+    toneId: toneId,
+    title: '第$itemId章',
+    index: 0,
+    keyHex: '00112233445566778899aabbccddeeff',
+    bytes: bytes,
+    filePath: '${temp.path}${Platform.pathSeparator}$itemId.m4a',
+    cachedAt: 1,
+  );
 
   Widget harness({Widget? child}) => MaterialApp(
     home: Scaffold(
@@ -156,6 +160,21 @@ void main() {
     expect(find.text('已下载 1 / 2 章 · 3.0 MB'), findsOneWidget);
     expect(find.text('下载剩余 1 章音频'), findsOneWidget);
     expect(find.byKey(const Key('audio_offline_remove')), findsOneWidget);
+  });
+
+  testWidgets('offline size only includes this book and tone', (tester) async {
+    const mb = 1024 * 1024;
+    store.chapters['1|toneA'] = cached('1', bytes: 3 * mb);
+    store.chapters['1|toneB'] = cached('1', toneId: 'toneB', bytes: 5 * mb);
+    store.chapters['3|toneA'] = cached('3', bookId: 'other', bytes: 7 * mb);
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('audio_offline_summary'))).data,
+      '已下载 1 / 2 章 · 3.0 MB',
+    );
+    expect(await store.totalBytes(), 15 * mb);
   });
 
   testWidgets('deleting asks for confirmation and calls the store', (
