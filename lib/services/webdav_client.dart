@@ -182,6 +182,9 @@ class WebDavClient {
           if (!compatible) 'if-none-match': '*',
         },
       );
+      if (created.statusCode >= 500 || created.statusCode == 408) {
+        _fail('写入', created.statusCode);
+      }
     } on WebDavException catch (error) {
       // The server may have stored the probe before the connection dropped.
       // Delete only if we can independently identify our exact payload.
@@ -202,20 +205,36 @@ class WebDavClient {
       _fail('写入', created.statusCode);
     }
 
-    final tag = compatible ? null : created.headers['etag'];
-    var cleanUp = true;
+    // Only delete a verified payload or the exact revision we just wrote.
+    // The PUT response can lack a validator even on strong ETag servers.
+    var tag = compatible ? null : created.headers['etag'];
+    var matched = false;
+    WebDavException? verificationError;
     try {
       final saved = await _request('GET', uri: uri);
       if (saved.statusCode != 200) _fail('回读测试文件', saved.statusCode);
-      if (utf8.decode(saved.bodyBytes, allowMalformed: true) != payload) {
-        // With no reliable conditional delete, do not remove changed data.
-        cleanUp = _strong(tag);
-        throw WebDavException('WebDAV 回读内容与写入不一致，请检查同步目录中的 $name');
+      matched = utf8.decode(saved.bodyBytes, allowMalformed: true) == payload;
+      if (!matched) {
+        throw const WebDavException('WebDAV 回读内容与写入不一致');
       }
-      if (!compatible && !_strong(saved.headers['etag'])) throw _weakTag;
-    } finally {
-      if (cleanUp) await _removeProbe(uri, tag);
+      if (!compatible) {
+        final readTag = saved.headers['etag'];
+        if (!_strong(readTag)) throw _weakTag;
+        tag = readTag;
+      }
+    } on WebDavException catch (error) {
+      if (!matched && !_strong(tag)) {
+        throw WebDavException('${error.message}。未删除无法核实的文件，请检查 $name');
+      }
+      verificationError = error;
     }
+    try {
+      await _removeProbe(uri, tag);
+    } on WebDavException catch (cleanup) {
+      if (verificationError == null) rethrow;
+      throw WebDavException('${verificationError.message}。${cleanup.message}');
+    }
+    if (verificationError != null) throw verificationError;
   }
 
   Future<void> _removeProbe(Uri uri, String? tag) async {

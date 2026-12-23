@@ -1982,6 +1982,33 @@ Future<void> _expectSyncSkipsUnchangedRecords(
       expect(service.config, prior);
       expect(service.enabled, isFalse);
     }
+    final concurrent = _TestDav();
+    concurrent.onProbeWrite = () => concurrent.seed(
+      WebDavSyncDocument(
+        backup(
+          history: [
+            {'id': 'during-probe', 'kind': 'book', 'time': 100},
+          ],
+        ),
+        const {},
+      ).encode(),
+    );
+    await http.runWithClient(() async {
+      await expectLater(
+        service.configure(attempted),
+        throwsA(
+          isA<SyncFailure>().having(
+            (e) => e.message,
+            'stale preview',
+            contains('重新预览'),
+          ),
+        ),
+      );
+    }, concurrent.client);
+    expect(concurrent.probe.writes, 1);
+    expect(concurrent.probe.bytes, isNull);
+    expect(concurrent.public.writes, 0);
+    expect(service.config, prior);
     await service.configure(attempted);
     expect(dav.probe.writes, 1);
     expect(dav.probe.bytes, isNull);
@@ -2155,6 +2182,7 @@ class _TestDav {
   final public = _TestDavResource();
   final journal = _TestDavResource();
   final probe = _TestDavResource();
+  void Function()? onProbeWrite;
   final log = <String>[];
   bool offline = false;
 
@@ -2164,6 +2192,7 @@ class _TestDav {
         probe.remove();
         return Future.value(http.Response('', 204));
       }
+      if (request.method == 'PUT') onProbeWrite?.call();
       return probe.handle(request, offline);
     }
     final metadata = request.url.pathSegments.last == WebDavClient.metadataName;

@@ -179,6 +179,51 @@ void main() {
     expect(tester.getRect(error).bottom, lessThanOrEqualTo(568));
   });
 
+  testWidgets('TLS warning can scroll to the last line on a short screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 560);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SyncSetupPage(
+          provider: 'webdav',
+          store: _FakeSyncStore(
+            initial: {
+              'provider': 'webdav',
+              'endpoint': 'https://pan.server.lan/fqapp/',
+            },
+          ),
+          openSession: (values) async => _FakeSyncSession(values),
+          login: (_) async => null,
+        ),
+      ),
+    );
+    final toggle = find.byKey(const ValueKey('sync-webdav-allow-insecure-tls'));
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    final scroll = find.descendant(
+      of: dialog,
+      matching: find.byType(Scrollable),
+    );
+    final body = find.textContaining('不影响应用内其他网络请求');
+    expect(scroll, findsOneWidget);
+    await tester.drag(scroll, const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(body).bottom,
+      lessThanOrEqualTo(tester.getRect(scroll).bottom + 1),
+    );
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+  });
+
   group('WebDAV skip HTTPS certificate verification UI', () {
     testWidgets(
       'defaults off, shows risk confirmation, resets on server host change, '

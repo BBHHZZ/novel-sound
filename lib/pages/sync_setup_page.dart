@@ -116,6 +116,7 @@ class _SyncSetupPageState extends State<SyncSetupPage> {
     final confirmed = await showSettingsConfirmDialog(
       context: context,
       title: '跳过 HTTPS 证书验证？',
+      scrollable: true,
       message:
           '$targetLine'
           '公共网盘请保持证书验证开启。跳过验证无法解决账号或目录权限问题。仅建议在可信内网使用自签名证书时开启。\n\n'

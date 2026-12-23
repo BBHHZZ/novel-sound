@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -173,6 +174,90 @@ void main() {
         expect(deletes, lostReply ? 1 : 0);
       },
     );
+  }
+
+  test('readback strong ETag guards deletion if PUT had no ETag', () async {
+    Uint8List? data;
+    String? condition;
+    final dav = client((req) async {
+      if (req.method == 'PUT') {
+        data = req.bodyBytes;
+        return http.Response('', 201);
+      }
+      if (req.method == 'DELETE') {
+        condition = req.headers['if-match'];
+        return http.Response('', 412);
+      }
+      return data == null
+          ? http.Response('', 404)
+          : http.Response.bytes(data!, 200, headers: {'etag': '"read"'});
+    });
+    await expectLater(dav.verifyAccess(compatible: false), failure('412'));
+    expect(condition, '"read"');
+  });
+
+  for (final problem in [
+    'timeout',
+    'forbidden',
+    '504-stored',
+    '504-replaced',
+    '504-forbidden',
+  ]) {
+    test('uncertain probe ownership $problem', () async {
+      Uint8List? data;
+      var deletes = 0;
+      final dav = client((req) async {
+        if (req.method == 'PUT') {
+          data = req.bodyBytes;
+          return http.Response('', problem.startsWith('504') ? 504 : 201);
+        }
+        if (req.method == 'DELETE') {
+          deletes++;
+          data = null;
+          return http.Response('', 204);
+        }
+        if (data == null) return http.Response('', 404);
+        if (problem.endsWith('forbidden')) return http.Response('', 403);
+        if (problem == 'timeout') throw TimeoutException('test');
+        if (problem == '504-replaced') return http.Response('other', 200);
+        return http.Response.bytes(data!, 200);
+      });
+      await expectLater(
+        dav.verifyAccess(compatible: true),
+        failure(problem == '504-stored' ? '504' : 'fqapp-probe-'),
+      );
+      expect(deletes, problem == '504-stored' ? 1 : 0);
+    });
+  }
+
+  for (final status in [200, 401]) {
+    test('failed DELETE retains first verification failure $status', () async {
+      Uint8List? data;
+      final dav = client((req) async {
+        if (req.method == 'PUT') {
+          data = req.bodyBytes;
+          return http.Response('', 201, headers: {'etag': '"created"'});
+        }
+        if (req.method == 'DELETE') return http.Response('', 403);
+        return data == null
+            ? http.Response('', 404)
+            : http.Response.bytes(data!, status);
+      });
+      await expectLater(
+        dav.verifyAccess(compatible: false),
+        throwsA(
+          isA<WebDavException>().having(
+            (e) => e.message,
+            'combined',
+            allOf(
+              contains(status == 200 ? '兼容模式' : '401'),
+              contains('403'),
+              contains('fqapp-probe-'),
+            ),
+          ),
+        ),
+      );
+    });
   }
 
   for (final status in [401, 403, 409]) {

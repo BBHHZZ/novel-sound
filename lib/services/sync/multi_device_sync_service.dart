@@ -599,13 +599,12 @@ class MultiDeviceSyncService extends ChangeNotifier
           tlsChanged ||
           key != _config['provider'] ||
           needsWebDavReview;
-      if (key == 'webdav' &&
+      final requiresPreview =
+          key == 'webdav' &&
           effective['enabled'] == 'true' &&
-          (previewRevision != null || changingWebDav)) {
-        if (previewRevision == null ||
-            (await _previewWebDav(effective)).revision != previewRevision) {
-          throw const SyncFailure('同步数据已变化，请重新预览后再保存');
-        }
+          (previewRevision != null || changingWebDav);
+      if (requiresPreview && previewRevision == null) {
+        throw const SyncFailure('同步数据已变化，请重新预览后再保存');
       }
       if (verifyAccess &&
           isWebDavProvider(key) &&
@@ -618,6 +617,12 @@ class MultiDeviceSyncService extends ChangeNotifier
         } finally {
           client.close();
         }
+      }
+      // Read the latest local and remote revisions after the probe's network
+      // round trips, immediately before preparing the new profile.
+      if (requiresPreview &&
+          (await _previewWebDav(effective)).revision != previewRevision) {
+        throw const SyncFailure('同步数据已变化，请重新预览后再保存');
       }
       final next = {
         ...effective,
