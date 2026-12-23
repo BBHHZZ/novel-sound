@@ -60,3 +60,26 @@ class DramaCastIndex {
     );
   }
 }
+
+/// Per actor page. Give unseen works priority over failed lookups.
+class DramaCastCandidates {
+  final _checked = <String>{};
+  final _attempted = <String>{};
+
+  Future<void> check(
+    Set<String> results,
+    Future<Map<String, SeriesDetail>> Function(Iterable<String>) load,
+  ) async {
+    final pending = results.difference(_checked);
+    final batch = [
+      ...pending.difference(_attempted),
+      ..._attempted.intersection(pending),
+    ].take(5).toList();
+    if (batch.isEmpty) return;
+    _attempted.removeAll(batch);
+    _attempted.addAll(batch);
+    final found = await load(batch);
+    _checked.addAll(found.keys);
+    _attempted.removeAll(found.keys);
+  }
+}

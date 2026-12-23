@@ -1,3 +1,5 @@
+import '../models/series_detail.dart';
+
 /// No request paths, dynamic map keys, body text or media URLs in diagnostics.
 enum DramaEndpoint { video, detail, comments, danmaku, hotComments }
 
@@ -22,7 +24,11 @@ enum ApiFailure {
 
 /// Passive checks only. Preserve the model's tolerant handling of optional
 /// fields and older payloads, even when a response no longer matches.
-String? dramaDrift(DramaEndpoint endpoint, Map<String, dynamic> payload) {
+String? dramaDrift(
+  DramaEndpoint endpoint,
+  Map<String, dynamic> payload, {
+  String requestedSeriesId = '',
+}) {
   final code = payload['code'];
   if (code != null && code != 0 && code != 200) return null;
   final raw = payload['data'];
@@ -49,10 +55,9 @@ String? dramaDrift(DramaEndpoint endpoint, Map<String, dynamic> payload) {
   if (raw is! Map) return check(raw, 'data', false);
   if (endpoint == DramaEndpoint.detail) {
     if (raw.isEmpty) return null;
-    final row = raw.containsKey('video_data') || raw.containsKey('series_title')
-        ? raw
-        : raw.values.whereType<Map>().firstOrNull;
-    final video = row?['video_data'] ?? row;
+    final video =
+        seriesVideoData(raw, requestedSeriesId) ??
+        (raw.containsKey('series_title') ? raw : raw['video_data']);
     if (video is! Map) return check(video, 'video_data', false);
     final cast = video['celebrities'];
     return check(

@@ -1877,6 +1877,7 @@ class _AudioPlaybackController extends ChangeNotifier
       'inShelf': _inShelf,
       'completed': _completed,
       'time': DateTime.now().millisecondsSinceEpoch,
+      ...?request.pluginMedia?.historyFields(_chapters[index].itemId),
     }, listenedSeconds: seconds);
   }
 
@@ -2215,7 +2216,8 @@ class _AudioPlaybackController extends ChangeNotifier
 
   /// 听书条目的归一化模型：本地收藏库同时服务书架页与这一页。
   MediaItem get _shelfItem => MediaItem(
-    id: _bookId,
+    id: request.pluginMedia?.book ?? _bookId,
+    source: request.pluginMedia?.plugin.id ?? 'fanqie',
     title: _title,
     cover: _cover,
     author: '',

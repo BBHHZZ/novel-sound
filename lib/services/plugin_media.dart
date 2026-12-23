@@ -1,9 +1,11 @@
-import 'dart:convert';
-
-import 'package:crypto/crypto.dart' show sha256;
-
+import '../models/plugin_media_identity.dart';
 import '../models/chapter_media.dart';
 import '../models/media_item.dart';
+import 'audio_history.dart';
+import 'library_store.dart';
+import 'media_history_store.dart';
+import 'player_history.dart';
+import 'reader_history.dart';
 import 'plugin_manager.dart';
 
 /// Local IDs must never collide with native episode downloads or another
@@ -14,8 +16,11 @@ class PluginMedia {
   final String book;
   final String channel;
   // Keep persistent keys bounded even for sources that use full URLs as IDs.
-  late final String bookId =
-      'plugin:${sha256.convert(utf8.encode(jsonEncode([plugin.storageNamespaceKey, channel, book])))}';
+  late final String bookId = pluginMediaBookKey(
+    plugin.storageNamespaceKey,
+    channel,
+    book,
+  );
   final _ids = <String, String>{};
 
   List<Chapter> catalogue(List<PluginChapterItem> rows) {
@@ -24,7 +29,7 @@ class PluginMedia {
     for (final row in rows) {
       final raw = row.chapterId;
       if (raw.trim().isEmpty) continue;
-      final id = '$bookId:${sha256.convert(utf8.encode(raw))}';
+      final id = pluginMediaChapterKey(bookId, raw);
       if (_ids.containsKey(id)) continue;
       _ids[id] = raw;
       chapters.add(
@@ -37,6 +42,42 @@ class PluginMedia {
   int selection(List<Chapter> chapters, String? selected) => selected == null
       ? 0
       : chapters.indexWhere((chapter) => _ids[chapter.itemId] == selected);
+
+  // Keep the storage key and playback chapter hashes local. Shelf/history
+  // navigation needs the original IDs to rebind a fresh plugin instance.
+  Map<String, dynamic> historyFields(String chapter) => {
+    'contentId': book,
+    'bookId': book,
+    if (channel == 'drama' || channel == 'motion_comic') 'seriesId': book,
+    'source': plugin.id,
+    'pluginChannel': channel,
+    'pluginNamespace': plugin.storageNamespaceKey,
+    'pluginChapterId': _ids[chapter],
+  };
+
+  Future<String?> savedChapter({ReaderStore? store}) async {
+    final base = store ?? LibraryStore.instance;
+    try {
+      final saved = await switch (channel) {
+        'audio' => AudioHistory(base).load(bookId),
+        'comic' => ReaderHistory(
+          scopedHistoryStore(base, 'manga'),
+        ).load(bookId),
+        _ => PlayerHistory(base).load(bookId),
+      };
+      if (saved == null) return null;
+      if (saved['source'] != null && saved['source'] != plugin.id) return null;
+      if (saved['pluginChannel'] != null && saved['pluginChannel'] != channel) {
+        return null;
+      }
+      final raw = saved['pluginChapterId'];
+      if (raw is String) return raw;
+      return _ids[saved['chapterId'] ?? saved['episodeId']];
+    } catch (_) {
+      // History is optional and may still be initializing.
+      return null;
+    }
+  }
 
   Future<Map<String, dynamic>> _load(String id) async {
     final chapter = _ids[id];

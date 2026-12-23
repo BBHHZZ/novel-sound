@@ -5,6 +5,35 @@ import 'package:fqapp/pages/drama_cast_page.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test(
+    'verified homonyms do not block later works and failed requests can retry',
+    () async {
+      final candidates = DramaCastCandidates();
+      final ids = {'1', '2', '3', '4', '5', '6'};
+      final calls = <List<String>>[];
+      Future<Map<String, SeriesDetail>> load(Iterable<String> batch) async {
+        calls.add(batch.toList());
+        return {
+          for (final id in batch)
+            if (id != '4' || calls.length > 1)
+              id: SeriesDetail(
+                seriesId: id,
+                title: id,
+                cast: [CastMember(id: id == '6' ? '11' : '12', actor: '同名')],
+              ),
+        };
+      }
+
+      for (var i = 0; i < 3; i++) {
+        await candidates.check(ids, load);
+      }
+      expect(calls, [
+        ['1', '2', '3', '4', '5'],
+        ['6', '4'],
+      ]);
+    },
+  );
+
   const a = CastMember(id: '11', actor: '同名', role: '主角');
   const b = CastMember(id: '12', actor: '同名');
   const unknown = CastMember(actor: '同名');

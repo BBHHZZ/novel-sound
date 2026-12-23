@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/plugin_media_identity.dart';
 import '../models/media_item.dart';
 import '../pages/audio_page.dart';
 import '../pages/comic_reader_page.dart';
@@ -39,13 +40,7 @@ String pluginChannelToKind(String channelId) => switch (channelId) {
 };
 
 /// Maps the app's native [MediaItem.kind] values back to plugin media channels.
-String kindToPluginChannel(String kind) => switch (kind) {
-  'audio' => 'audio',
-  'video' => 'drama',
-  'manju' => 'motion_comic',
-  'manga' => 'comic',
-  _ => 'novel',
-};
+String kindToPluginChannel(String kind) => pluginMediaChannels[kind] ?? 'novel';
 
 /// Direct player & detail routing for WASM book source plugin cards:
 /// - `audio` -> [AudioPage]
@@ -67,8 +62,7 @@ Future<void> openPluginMediaCard(
   if (!canOpen()) return;
   final media = item.toMediaItem(kind: kind, source: plugin.id);
 
-  // Novel channel opens the polished plugin detail page (which leads into ReaderPage).
-  if (kind == 'book') {
+  Future<void> showDetail() async {
     if (!plugin.supportsDetail) {
       ScaffoldMessenger.of(
         context,
@@ -87,17 +81,23 @@ Future<void> openPluginMediaCard(
         ),
       ),
     );
-    return;
   }
 
-  // Audio / Drama / Motion Comic / Comic -> load directory/episodes and route
-  // directly into the corresponding native player!
+  if (kind == 'book') return showDetail();
+
   final channel = kindToPluginChannel(kind);
-  if (!plugin.hasCapability('media') ||
+  bool available() =>
+      plugin.enabled &&
+      !plugin.isRevoked &&
+      PluginManager.instance.plugins.contains(plugin);
+  if (!available() ||
+      !plugin.hasCapability('media') ||
       !plugin.hasCapability(channel) ||
-      !plugin.enabled ||
-      plugin.isRevoked ||
-      !PluginManager.instance.plugins.contains(plugin)) {
+      !plugin.supportsChapters) {
+    if (available() && directory == null && plugin.supportsDetail) {
+      await showDetail();
+      return;
+    }
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(const SnackBar(content: Text('该插件暂不支持此媒体播放或阅读')));
@@ -107,7 +107,7 @@ Future<void> openPluginMediaCard(
   List<Chapter> chapters = const [];
   if (directory != null) {
     chapters = loader.catalogue(directory);
-  } else if (plugin.supportsChapters) {
+  } else {
     final navigator = Navigator.of(context, rootNavigator: true);
     final route = DialogRoute<void>(
       context: context,
@@ -135,7 +135,17 @@ Future<void> openPluginMediaCard(
       !PluginManager.instance.plugins.contains(plugin)) {
     return;
   }
-  final start = loader.selection(chapters, selectedChapterId);
+  final saved = selectedChapterId == null && chapters.isNotEmpty
+      ? await loader.savedChapter()
+      : null;
+  if (!context.mounted ||
+      !canOpen() ||
+      !available() ||
+      ModalRoute.isCurrentOf(context) == false) {
+    return;
+  }
+  final chosen = loader.selection(chapters, selectedChapterId ?? saved);
+  final start = selectedChapterId == null && chosen < 0 ? 0 : chosen;
   if (start < 0) {
     ScaffoldMessenger.of(
       context,
@@ -147,18 +157,7 @@ Future<void> openPluginMediaCard(
   // (or show a clear message) instead of crashing or opening an empty player.
   if (chapters.isEmpty) {
     if (directory == null && plugin.supportsDetail) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => PluginNovelDetailPage(
-            plugin: plugin,
-            bookId: item.bookId,
-            initialTitle: item.title,
-            initialItem: item,
-            channelId: channelId,
-          ),
-        ),
-      );
+      await showDetail();
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
@@ -170,16 +169,19 @@ Future<void> openPluginMediaCard(
   final Widget playerPage = switch (kind) {
     'audio' => AudioPage(
       bookId: loader.bookId,
+      pluginMedia: loader,
       title: media.title,
       cover: media.cover,
       chapters: chapters,
       startIndex: start,
-      resumeSession: false,
+      resumeSession: selectedChapterId == null,
+      voicesLoader: () async => const [],
       sourceLoader: loader.audio,
       directoryLoader: (_) async => chapters,
     ),
     'video' || 'manju' => PlayerPage(
       bookId: loader.bookId,
+      pluginMedia: loader,
       kind: kind,
       title: media.title,
       cover: media.cover,
@@ -191,11 +193,12 @@ Future<void> openPluginMediaCard(
     ),
     'manga' => ComicReaderPage(
       bookId: loader.bookId,
+      pluginMedia: loader,
       title: media.title,
       cover: media.cover,
       chapters: chapters,
       startIndex: start,
-      shelfItem: media.copyWith(id: loader.bookId),
+      shelfItem: media,
       chapterLoader: loader.images,
     ),
     _ => PluginNovelDetailPage(

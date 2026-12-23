@@ -1620,6 +1620,7 @@ class ApiClient {
         response,
         DramaEndpoint.detail,
         (map) => SeriesDetail.fromPayload(map, requestedSeriesId: seriesId),
+        requestedSeriesId: seriesId,
       );
       if (strict && detail.isEmpty) {
         throw const ApiException('剧集详情暂时无法加载');
@@ -2369,14 +2370,18 @@ String _extractChapterText(Map<String, dynamic> payload) {
 Future<T> _dramaResponse<T>(
   http.Response response,
   DramaEndpoint endpoint,
-  T Function(Map<String, dynamic>) parse,
-) async {
+  T Function(Map<String, dynamic>) parse, {
+  String requestedSeriesId = '',
+}) async {
   final status = response.statusCode;
   final bytes = response.bodyBytes;
   try {
     final (result, drift) = await Isolate.run(() {
       final map = _decodeEnvelope(status, bytes);
-      return (parse(map), dramaDrift(endpoint, map));
+      return (
+        parse(map),
+        dramaDrift(endpoint, map, requestedSeriesId: requestedSeriesId),
+      );
     });
     if (drift != null) AppLog.w('drama-contract', drift);
     return result;

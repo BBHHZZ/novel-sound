@@ -127,7 +127,7 @@ class EpisodeSource {
           uri.port != 443 ||
           uri.userInfo.isNotEmpty ||
           uri.hasFragment ||
-          variants.any((v) => v.url == candidate)) {
+          variants.any((v) => Uri.tryParse(v.url) == uri)) {
         continue;
       }
       return EpisodeSource(

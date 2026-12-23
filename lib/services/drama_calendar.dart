@@ -28,7 +28,25 @@ class DramaRelease {
     'remind': remind,
   };
 
-  static List<DramaRelease> parse(String source, {bool restore = false}) {
+  static DateTime? _date(Object? value) {
+    if (value == null) return null;
+    final numeric = int.tryParse('$value');
+    final millis = numeric != null && numeric > 0 && numeric < 10000000000
+        ? numeric * 1000
+        : numeric;
+    final date = millis == null
+        ? DateTime.tryParse('$value')?.toLocal()
+        : millis >= 946684800000 && millis < 4102444800000
+        ? DateTime.fromMillisecondsSinceEpoch(millis)
+        : null;
+    return date == null || date.year < 2000 || date.year >= 2100 ? null : date;
+  }
+
+  static List<DramaRelease> parse(
+    String source, {
+    bool restore = false,
+    Map<String, DramaRelease> existing = const {},
+  }) {
     if (source.length > 512000) throw const FormatException();
     final parsed = jsonDecode(source);
     final data = parsed is Map ? parsed['data'] ?? parsed : parsed;
@@ -46,25 +64,26 @@ class DramaRelease {
           title.length > 120) {
         continue;
       }
-      final value =
-          row['publish_at'] ??
-          row['schedule_publish_time'] ??
-          row['expected_publish_time'];
-      final numeric = int.tryParse('$value');
-      final millis = numeric != null && numeric > 0 && numeric < 10000000000
-          ? numeric * 1000
-          : numeric;
-      final date = millis == null
-          ? DateTime.tryParse('$value')?.toLocal()
-          : millis >= 946684800000 && millis < 4102444800000
-          ? DateTime.fromMillisecondsSinceEpoch(millis)
-          : null;
-      if (date == null || date.year < 2000 || date.year >= 2100) continue;
+      final date =
+          _date(row['publish_at']) ??
+          _date(row['schedule_publish_time']) ??
+          _date(row['expected_publish_time']);
+      if (date == null) continue;
+      final type = int.tryParse("${row['content_type']}");
+      final kind = switch (row['kind']) {
+        'manju' => 'manju',
+        'video' => 'video',
+        _ => switch (type) {
+          1004 || 1007 => 'manju',
+          1 || 1002 => 'video',
+          _ => entries[id]?.kind ?? existing[id]?.kind ?? 'video',
+        },
+      };
       entries[id] = DramaRelease(
         id,
         title.trim(),
         date,
-        kind: row['kind'] == 'manju' ? 'manju' : 'video',
+        kind: kind,
         remind: restore && row['remind'] == true,
       );
     }
@@ -123,7 +142,7 @@ class DramaCalendar extends ChangeNotifier {
   });
   Future<void> merge(String source) => _change(() {
     final rows = {for (final entry in _entries) entry.id: entry};
-    for (final entry in DramaRelease.parse(source)) {
+    for (final entry in DramaRelease.parse(source, existing: rows)) {
       rows[entry.id] = entry.withReminder(rows[entry.id]?.remind ?? false);
     }
     if (rows.length > 500) throw const FormatException();

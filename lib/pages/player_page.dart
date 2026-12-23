@@ -1,6 +1,7 @@
 import '../widgets/tablet_layout.dart';
 import '../services/drama_feature_preferences.dart';
 import '../services/desktop_platform.dart';
+import '../services/plugin_media.dart';
 import '../services/audio_floating_routes.dart';
 import '../services/app_log.dart';
 
@@ -59,6 +60,8 @@ import '../widgets/player/player_split_panel.dart';
 import '../widgets/player/player_toast.dart';
 import '../widgets/video_player_chrome.dart';
 
+import 'drama_calendar_page.dart';
+
 part 'player_page_overlays.dart';
 part 'player_page_preload.dart';
 part 'player_page_progress.dart';
@@ -66,6 +69,7 @@ part 'player_page_recovery.dart';
 part 'player_page_windowing.dart';
 
 class PlayerPage extends StatelessWidget {
+  final PluginMedia? pluginMedia;
   final String bookId;
   final String kind;
   final String title;
@@ -116,6 +120,7 @@ class PlayerPage extends StatelessWidget {
 
   const PlayerPage({
     super.key,
+    this.pluginMedia,
     required this.bookId,
     this.kind = 'video',
     required this.title,
@@ -143,7 +148,7 @@ class PlayerPage extends StatelessWidget {
     valueListenable: DramaFeaturePreferences.visibility,
     // 移除整个播放会话，沿用退出页面时的请求作废、进度保存与播放器释放。
     builder: (context, visible, _) => visible
-        ? _PlayerSession(this)
+        ? ScaffoldMessenger(child: _PlayerSession(this))
         : Scaffold(
             appBar: AppBar(title: const Text('短剧')),
             body: Center(child: Text(DramaFeaturePreferences.hiddenReason)),
@@ -288,6 +293,7 @@ class _PlayerPageState extends State<_PlayerSession>
   @override
   void initState() {
     super.initState();
+    DramaCalendarPage.registerPlayback(context, _pauseWhileRouteOnTop);
     WidgetsBinding.instance.addObserver(this);
     PipService.instance.inPictureInPicture.addListener(
       _onPictureInPictureChanged,
@@ -430,6 +436,7 @@ class _PlayerPageState extends State<_PlayerSession>
 
   @override
   void dispose() {
+    DramaCalendarPage.unregisterPlayback(context);
     WidgetsBinding.instance.removeObserver(this);
     PipService.instance.inPictureInPicture.removeListener(
       _onPictureInPictureChanged,
@@ -708,6 +715,10 @@ class _PlayerPageState extends State<_PlayerSession>
     _serviceRetryTimer?.cancel();
     _serviceRetryTimer = null;
     _loadTrace?.finish('superseded');
+    if (_offeredSeason != null) {
+      ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+      _offeredSeason = null;
+    }
     final generation = ++_loadGeneration;
     final index = _index;
     _decoderRecoveryTimer?.cancel();

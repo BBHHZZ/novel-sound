@@ -1,3 +1,4 @@
+import 'package:fqapp/models/series_detail.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/services/api_client.dart';
 import 'package:fqapp/services/drama_contract.dart';
@@ -5,6 +6,31 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  test('详情字段检查不受书籍数据排列顺序影响', () {
+    final payload = <String, dynamic>{
+      'code': 0,
+      'data': {
+        'book-id': {
+          'book_info': {'book_id': '44', 'book_name': '原著'},
+        },
+        'another': {
+          'series_id_str': '13',
+          'series_title': '其他',
+          'celebrities': false,
+        },
+        'video-id': {'series_id_str': '22', 'series_title': '作品'},
+      },
+    };
+    expect(
+      SeriesDetail.fromPayload(payload, requestedSeriesId: '22').title,
+      '作品',
+    );
+    expect(
+      dramaDrift(DramaEndpoint.detail, payload, requestedSeriesId: '22'),
+      isNull,
+    );
+  });
+
   test('optional fields and empty lists remain valid', () {
     expect(
       dramaDrift(DramaEndpoint.video, {'main_url': 'https://example.test'}),

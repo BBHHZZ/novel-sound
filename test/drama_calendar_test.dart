@@ -22,6 +22,31 @@ void main() {
       ],
     },
   });
+
+  test('日历回退至预期时间', () {
+    final entries = DramaRelease.parse(
+      '{"data":{"subscribe_items":[{"item_id":"123","name":"未上线","schedule_publish_time":0,"expected_publish_time":2000000000,"content_type":1007}]}}',
+    );
+    expect(entries.single.kind, "manju");
+    expect(entries.single.date.millisecondsSinceEpoch, 2000000000000);
+  });
+  test('排期变更保留已有的漫剧类型', () async {
+    SharedPreferences.setMockInitialValues({});
+    final calendar = DramaCalendar();
+    await calendar.reserve(
+      DramaRelease(
+        '123',
+        '未上线',
+        DateTime.now().add(const Duration(days: 1)),
+        kind: 'manju',
+      ),
+    );
+    await calendar.merge(
+      '[{"series_id":"123","title":"未上线","publish_at":2000000000}]',
+    );
+    expect(calendar.entries.single.kind, 'manju');
+  });
+
   test('announcement IDs, explicit schedules, no imported consent', () {
     final item = DramaRelease.parse(page(1800000000)).single;
     expect(item.id, '1234567890123456789');

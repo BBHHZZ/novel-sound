@@ -718,6 +718,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
   @override
   void initState() {
     super.initState();
+    DramaCalendarPage.registerPlayback(context, _pushOverFeed);
     // 频道必须在首帧前定下来：顶栏高亮、dock 肤色和首屏加载都读 `_current`。
     _channel = _restoredChannelIndex();
     // 重进页面时先把壳层的 dock 肤色对齐到当前频道（默认是推荐，黑）。
@@ -811,6 +812,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
 
   @override
   void dispose() {
+    DramaCalendarPage.unregisterPlayback(context);
     if (isWindowsDesktop) {
       DesktopPlatform.fullscreen.removeListener(_desktopFullscreenChanged);
       DesktopPlatform.miniWindowMode.removeListener(_desktopFullscreenChanged);

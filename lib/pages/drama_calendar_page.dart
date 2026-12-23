@@ -8,11 +8,41 @@ import 'series_detail_page.dart';
 
 class DramaCalendarPage extends StatelessWidget {
   const DramaCalendarPage({super.key});
-  static void open(BuildContext context) {
+  // Toolbar taps and the shell's reminder share the same playback handoff.
+  static final _guards =
+      <BuildContext, Future<void> Function(Future<void> Function())>{};
+
+  static void registerPlayback(
+    BuildContext owner,
+    Future<void> Function(Future<void> Function()) guard,
+  ) {
+    _guards[owner] = guard;
+  }
+
+  static void unregisterPlayback(BuildContext owner) => _guards.remove(owner);
+
+  static Future<void> open(BuildContext context) async {
     if (!DramaFeaturePreferences.visible) return;
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const DramaCalendarPage()));
+    final navigator = Navigator.of(context);
+    Future<void> push() async {
+      if (!context.mounted ||
+          !navigator.mounted ||
+          !DramaFeaturePreferences.visible) {
+        return;
+      }
+      await navigator.push(
+        MaterialPageRoute<void>(builder: (_) => const DramaCalendarPage()),
+      );
+    }
+
+    for (final entry in _guards.entries.toList().reversed) {
+      if (entry.key.mounted &&
+          Navigator.of(entry.key) == navigator &&
+          ModalRoute.isCurrentOf(entry.key) == true) {
+        return entry.value(push);
+      }
+    }
+    await push();
   }
 
   Future<void> _update(

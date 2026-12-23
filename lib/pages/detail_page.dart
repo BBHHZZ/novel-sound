@@ -3295,6 +3295,22 @@ Future<void> openBookDetail(
       );
       return;
     }
+    if (item.kind != 'book' && channelId != 'novel') {
+      final preferences = BookOpenPreferences.instance;
+      await preferences.load();
+      if (!context.mounted || ModalRoute.isCurrentOf(context) == false) return;
+      if (resume ||
+          !plugin.supportsDetail ||
+          preferences.directReaderFor(entry)) {
+        await openPluginMediaCard(
+          context,
+          plugin: plugin,
+          item: discoverItem,
+          channelId: channelId,
+        );
+        return;
+      }
+    }
     await Navigator.push<void>(
       context,
       MaterialPageRoute<void>(

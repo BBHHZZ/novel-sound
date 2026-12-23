@@ -24,6 +24,7 @@ class DramaCastPage extends StatefulWidget {
 class _DramaCastPageState extends State<DramaCastPage> {
   final _request = BackendRequest();
   final _index = DramaCastIndex.session;
+  final _candidates = DramaCastCandidates();
   bool _loading = false;
   String? _notice;
   @override
@@ -49,7 +50,7 @@ class _DramaCastPageState extends State<DramaCastPage> {
               if (item.isLiveActionDrama) item.seriesId ?? item.id,
         }..removeAll(before);
         if (!mounted || !DramaFeaturePreferences.visible) return;
-        await api.seriesDetailBatch(ids.take(5));
+        await _candidates.check(ids, api.seriesDetailBatch);
       });
       if (!mounted) return;
       final found = _index

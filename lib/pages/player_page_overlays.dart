@@ -146,6 +146,7 @@ extension _PlayerPageOverlays on _PlayerPageState {
     if (_offeredSeason == generation ||
         _paging ||
         _externalPanelOpen ||
+        _seriesDetail?.status != 1 ||
         _seriesDetail?.hasRelatedSeries != true ||
         !hasCompleteEpisodeCatalogue(_page.eps) ||
         (_seriesDetail?.episodeCount ?? 0) > _page.eps.length ||
@@ -155,6 +156,7 @@ extension _PlayerPageOverlays on _PlayerPageState {
     _offeredSeason = generation;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
+        persist: false,
         content: const Text('本季已播完'),
         action: SnackBarAction(
           label: '选季续播',
