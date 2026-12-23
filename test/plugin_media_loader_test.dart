@@ -45,6 +45,23 @@ void main() {
     expect(media.bookId, isNot(PluginMedia(plugin, 'a', 'comic').bookId));
     await expectLater(media.video(chapter), throwsStateError);
   });
+  test(
+    'selects by original chapter identity even after filtering duplicates and long IDs',
+    () {
+      final loader = PluginMedia(plugin, 'a' * 600, 'audio');
+      final rows = [
+        for (final id in ['', 'first', 'first', 'b' * 600])
+          PluginChapterItem.fromJson({'chapterId': id}),
+      ];
+      final chapters = loader.catalogue(rows);
+      expect(chapters, hasLength(2));
+      expect(loader.selection(chapters, 'b' * 600), 1);
+      expect(loader.selection(chapters, 'removed'), -1);
+      expect(loader.selection(chapters, null), 0);
+      expect(chapters.last.itemId.length, lessThan(255));
+      expect(loader.catalogue(rows).last.itemId, chapters.last.itemId);
+    },
+  );
   final zip = Platform.environment['FQ_MEDIA_FIXTURE'];
   test('native plugin directory to all four media loaders', () async {
     SharedPreferences.setMockInitialValues({});

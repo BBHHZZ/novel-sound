@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import '../models/chapter_media.dart';
 import '../models/media_item.dart';
 import 'plugin_manager.dart';
@@ -11,16 +13,18 @@ class PluginMedia {
   final InstalledPlugin plugin;
   final String book;
   final String channel;
-  String get bookId =>
-      'plugin:${base64Url.encode(utf8.encode(jsonEncode([plugin.storageNamespaceKey, channel, book])))}';
+  // Keep persistent keys bounded even for sources that use full URLs as IDs.
+  late final String bookId =
+      'plugin:${sha256.convert(utf8.encode(jsonEncode([plugin.storageNamespaceKey, channel, book])))}';
   final _ids = <String, String>{};
 
   List<Chapter> catalogue(List<PluginChapterItem> rows) {
+    _ids.clear();
     final chapters = <Chapter>[];
     for (final row in rows) {
       final raw = row.chapterId;
       if (raw.trim().isEmpty) continue;
-      final id = '$bookId:${base64Url.encode(utf8.encode(raw))}';
+      final id = '$bookId:${sha256.convert(utf8.encode(raw))}';
       if (_ids.containsKey(id)) continue;
       _ids[id] = raw;
       chapters.add(
@@ -29,6 +33,10 @@ class PluginMedia {
     }
     return chapters;
   }
+
+  int selection(List<Chapter> chapters, String? selected) => selected == null
+      ? 0
+      : chapters.indexWhere((chapter) => _ids[chapter.itemId] == selected);
 
   Future<Map<String, dynamic>> _load(String id) async {
     final chapter = _ids[id];

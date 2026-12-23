@@ -57,6 +57,8 @@ Future<void> openPluginMediaCard(
   required InstalledPlugin plugin,
   required PluginDiscoverItem item,
   required String channelId,
+  List<PluginChapterItem>? directory,
+  String? selectedChapterId,
 }) async {
   final kind = pluginChannelToKind(channelId);
   bool canOpen() =>
@@ -103,37 +105,48 @@ Future<void> openPluginMediaCard(
   }
   final loader = PluginMedia(plugin, item.bookId, channel);
   List<Chapter> chapters = const [];
-  var dialogShown = false;
-  if (context.mounted) {
-    dialogShown = true;
-    showDialog<void>(
+  if (directory != null) {
+    chapters = loader.catalogue(directory);
+  } else if (plugin.supportsChapters) {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const Center(child: CircularProgressIndicator()),
     );
-  }
-
-  try {
-    if (plugin.supportsChapters) {
-      try {
-        final raw = await PluginManager.instance.chapters(plugin, item.bookId);
-        chapters = loader.catalogue(raw);
-      } catch (_) {
-        // Keep empty and fall back gracefully below; never call direct Fanqie APIs.
+    navigator.push(route);
+    var cancelled = false;
+    try {
+      final raw = await PluginManager.instance.chapters(plugin, item.bookId);
+      chapters = loader.catalogue(raw);
+    } catch (_) {
+      // Keep the detail fallback below when discovery lacks a catalogue.
+    } finally {
+      if (navigator.mounted && route.isActive) {
+        navigator.removeRoute(route);
+      } else {
+        cancelled = true;
       }
     }
-  } finally {
-    if (dialogShown && context.mounted && Navigator.canPop(context)) {
-      Navigator.pop(context);
-    }
+    if (cancelled) return;
   }
-
-  if (!context.mounted || !canOpen()) return;
+  if (!context.mounted ||
+      !canOpen() ||
+      !PluginManager.instance.plugins.contains(plugin)) {
+    return;
+  }
+  final start = loader.selection(chapters, selectedChapterId);
+  if (start < 0) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('该章节已变更，请刷新目录')));
+    return;
+  }
 
   // If no episodes/chapters could be loaded, gracefully degrade to detail page
   // (or show a clear message) instead of crashing or opening an empty player.
   if (chapters.isEmpty) {
-    if (plugin.supportsDetail) {
+    if (directory == null && plugin.supportsDetail) {
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
@@ -160,7 +173,7 @@ Future<void> openPluginMediaCard(
       title: media.title,
       cover: media.cover,
       chapters: chapters,
-      startIndex: 0,
+      startIndex: start,
       resumeSession: false,
       sourceLoader: loader.audio,
       directoryLoader: (_) async => chapters,
@@ -171,7 +184,7 @@ Future<void> openPluginMediaCard(
       title: media.title,
       cover: media.cover,
       eps: chapters,
-      startIndex: 0,
+      startIndex: start,
       // Generic playback avoids native drama comments and download actions.
       shortSeries: false,
       contentLoader: loader.video,
@@ -181,7 +194,7 @@ Future<void> openPluginMediaCard(
       title: media.title,
       cover: media.cover,
       chapters: chapters,
-      startIndex: 0,
+      startIndex: start,
       shelfItem: media.copyWith(id: loader.bookId),
       chapterLoader: loader.images,
     ),

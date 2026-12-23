@@ -814,6 +814,8 @@ class _PluginNovelDetailPageState extends State<PluginNovelDetailPage> {
     await openPluginMediaCard(
       context,
       plugin: widget.plugin,
+      directory: _chapters,
+      selectedChapterId: _chapters[index].chapterId,
       item:
           init ??
           PluginDiscoverItem(
