@@ -22,6 +22,7 @@ import '../services/api_client.dart';
 import '../services/app_log.dart';
 import '../services/app_theme.dart';
 import '../services/audio_bookmark_store.dart';
+import '../services/offline_transcript.dart';
 import '../services/audio_time_format.dart';
 import '../services/audio_download_store.dart';
 import '../services/audio_history.dart';
@@ -83,6 +84,7 @@ import 'system_tts_settings_page.dart';
 
 part 'audio_listening_layout.dart';
 part '../widgets/audio/audio_bookmarks.dart';
+part '../widgets/audio/offline_transcript_sheet.dart';
 part '../services/audio_playback_guard.dart';
 part '../services/audio_playback_controller.dart';
 part '../services/audio_source_selection.dart';
@@ -1010,6 +1012,10 @@ class _AudioPageState extends State<AudioPage> {
       );
       return;
     }
+    await _showSubtitleSheet();
+  }
+
+  Future<void> _showSubtitleSheet() async {
     final palette = HomePalette.of(context);
     await showModalBottomSheet<void>(
       context: context,
@@ -1037,7 +1043,9 @@ class _AudioPageState extends State<AudioPage> {
                   if (c.subtitlesEstimated) ...[
                     const SizedBox(height: 4),
                     Text(
-                      '字幕为本地估算，可能与声音有偏差',
+                      c._subtitles is RecognizedTranscript
+                          ? '字幕由本机语音识别生成，可能存在误差'
+                          : '字幕为本地估算，可能与声音有偏差',
                       key: const ValueKey('audio-subtitle-estimated'),
                       style: TextStyle(color: palette.muted, fontSize: 11.5),
                     ),
@@ -1580,6 +1588,24 @@ class _AudioPageState extends State<AudioPage> {
                               unawaited(_showBookmarks());
                             },
                           ),
+                          if (isAndroidPlatform)
+                            ListTile(
+                              leading: Icon(
+                                LucideIcons.captions,
+                                color: palette.muted,
+                                size: 19,
+                              ),
+                              title: const Text('离线识别字幕'),
+                              enabled: !snapshot.loading,
+                              trailing: const Icon(
+                                LucideIcons.chevron_right,
+                                size: 16,
+                              ),
+                              onTap: () {
+                                Navigator.pop(context);
+                                unawaited(_showTranscriptOptions());
+                              },
+                            ),
                           if (!isMediaDesktop)
                             StatefulBuilder(
                               builder: (context, refresh) {

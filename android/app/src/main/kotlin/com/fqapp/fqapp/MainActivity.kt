@@ -168,6 +168,7 @@ class MainActivity : FlutterActivity() {
         // target SDK 36 的 edge-to-edge 下已不生效（issue #176）。
         flutterEngine.plugins.add(PlayerSystemUiPlugin())
         flutterEngine.plugins.add(SystemTtsPlugin())
+        flutterEngine.plugins.add(OfflineTranscriptPlugin())
         flutterEngine.plugins.add(SecureKeyPlugin())
         flutterEngine.plugins.add(LocalBookPickerPlugin())
         flutterEngine.plugins.add(LocalPdfRendererPlugin())

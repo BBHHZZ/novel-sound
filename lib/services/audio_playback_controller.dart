@@ -97,6 +97,7 @@ class _AudioPlaybackController extends ChangeNotifier
   // A selected version's family is known before its decorations arrive.
   bool? _versionHasFixedTone;
   SubtitleTrack _subtitles = SubtitleTrack.empty;
+  final _transcription = OfflineTranscript();
 
   /// 当前字幕轨是否由本地估算生成（服务端没有文稿时的兜底）。
   bool _subtitlesEstimated = false;
@@ -301,6 +302,8 @@ class _AudioPlaybackController extends ChangeNotifier
       (player == null || identical(player, _player));
 
   void _cancelTrackRequests() {
+    _transcription.cancel();
+    _transcription.status.value = '';
     final cancellation = _trackCancellation;
     if (cancellation != null && !cancellation.isCompleted) {
       cancellation.complete();
@@ -896,6 +899,7 @@ class _AudioPlaybackController extends ChangeNotifier
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_closed) return;
     _appActive = playbackAppIsActive(state);
+    if (!_appActive) _transcription.cancel();
     if (isLinuxDesktop && state == AppLifecycleState.detached) {
       _visibilityResumeGeneration = null;
       unawaited(close());
@@ -1527,11 +1531,13 @@ class _AudioPlaybackController extends ChangeNotifier
     Future<void> cancel,
   ) async {
     var track = SubtitleTrack.empty;
+    var serverAnswered = false;
     var recoverableFailure = false;
     for (var attempt = 0; attempt < _trackRetryAttempts; attempt++) {
       if (!_current(generation)) return;
       try {
         track = await _loadSubtitles(itemId, toneId, cancel: cancel);
+        serverAnswered = true;
         break;
       } catch (error) {
         if (!_current(generation)) return;
@@ -1545,6 +1551,16 @@ class _AudioPlaybackController extends ChangeNotifier
     }
     if (!_current(generation)) return;
     var estimated = false;
+    CachedAudioChapter? local;
+    if (isAndroidPlatform && track.isEmpty) {
+      local = await _downloadedForTranscript(itemId, toneId);
+      if (!_current(generation)) return;
+      if (local != null && local.keyHex.isEmpty) {
+        track = await _transcription.read(local, cached: true);
+        if (!_current(generation)) return;
+        estimated = track.isNotEmpty;
+      }
+    }
     if (track.isEmpty) {
       // The server track may be genuinely unavailable or exhausted its retry
       // budget. Keep the existing local synthesis fallback either way.
@@ -1566,11 +1582,21 @@ class _AudioPlaybackController extends ChangeNotifier
     }
     if (!_current(generation)) return;
     _subtitlesRecoveryPending = recoverableFailure;
+    if (_subtitles is RecognizedTranscript && (estimated || track.isEmpty)) {
+      _scheduleTrackRecovery(this);
+      return;
+    }
     _subtitles = track;
     _subtitlesEstimated = estimated;
     _publishReadAlong();
     _publishListeningSession(playing: _player?.playing ?? false);
     _scheduleTrackRecovery(this);
+    if (serverAnswered &&
+        track.isEmpty &&
+        local != null &&
+        local.keyHex.isEmpty) {
+      unawaited(_recognizeLocal(generation, local, automatic: true));
+    }
   }
 
   /// Loads the 听书 → 正文 mapping for a chapter and publishes it if the
