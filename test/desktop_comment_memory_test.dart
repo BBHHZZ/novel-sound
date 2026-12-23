@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,6 +13,7 @@ import 'package:fqapp/models/comment_reply.dart';
 import 'package:fqapp/services/reader_preferences.dart';
 import 'package:fqapp/widgets/comment_images.dart';
 import 'package:fqapp/widgets/reader/reader_ideas_sheet.dart';
+import 'package:fqapp/widgets/reader/reader_illustration.dart';
 
 Future<void> _show(
   WidgetTester tester,
@@ -17,18 +21,20 @@ Future<void> _show(
   Future<BookCommentPage> Function(ParagraphIdeas, String?) comments, {
   Future<CommentReplyPage> Function(BookComment, String?)? replies,
   bool hideImages = false,
+  bool docked = true,
+  double width = 416,
   Future<String> Function()? loadAuthorId,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
         body: SizedBox(
-          width: 416,
+          width: width,
           child: ReaderIdeasSheet(
             key: ObjectKey(memory),
             memory: memory,
             loadAuthorId: loadAuthorId,
-            onDockClose: () {},
+            onDockClose: docked ? () {} : null,
             ideas: const ChapterIdeas(
               paragraphs: [ParagraphIdeas(paraIndex: 1, count: 1)],
             ),
@@ -51,6 +57,109 @@ Future<void> _close(WidgetTester tester) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  for (final docked in [false, true]) {
+    testWidgets('配图从点击项打开，方向键和按钮只在当前组内切换，Esc 保留评论位置 docked=$docked', (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const a = 'https://example.invalid/a.jpg';
+      const b = 'https://example.invalid/b.heif';
+      const c = 'https://example.invalid/c.png';
+      await _show(
+        t,
+        ReaderIdeasMemory(),
+        (_, _) async => BookCommentPage(
+          comments: [
+            for (var i = 0; i < 14; i++)
+              BookComment(
+                id: 'c$i',
+                text: '留言 $i',
+                imageUrls: i == 2 ? [a, b, a] : [],
+                replyCount: i == 2 ? 1 : 0,
+              ),
+          ],
+        ),
+        docked: docked,
+        replies: (_, _) async => const CommentReplyPage(
+          replies: [
+            CommentReply(id: 'r', text: '回复', imageUrls: [b, c]),
+          ],
+        ),
+      );
+      final scroll = t.widget<ListView>(find.byType(ListView)).controller!;
+      final viewer = find.byKey(const Key('reader-illustration-viewer'));
+      String current() => t
+          .widget<ReaderIllustration>(
+            find.descendant(
+              of: viewer,
+              matching: find.byType(ReaderIllustration),
+            ),
+          )
+          .image
+          .url;
+      Future<void> press(LogicalKeyboardKey key) async {
+        await t.sendKeyEvent(key);
+        await t.pumpAndSettle();
+      }
+
+      scroll.jumpTo(140);
+      await t.pumpAndSettle();
+      await t.tap(find.byType(ReaderIllustration).at(1));
+      await t.pumpAndSettle();
+      expect(current(), b);
+      expect(find.text('2 / 3'), findsOneWidget);
+      double scale() => t
+          .widget<InteractiveViewer>(viewer)
+          .transformationController!
+          .value
+          .getMaxScaleOnAxis();
+      Future<void> zoom() async {
+        await t.sendEventToBinding(
+          PointerScrollEvent(
+            position: t.getCenter(viewer),
+            scrollDelta: const Offset(0, -100),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(scale(), greaterThan(1));
+      }
+
+      await zoom();
+      await t.tap(viewer);
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tap(viewer);
+      await t.pumpAndSettle();
+      expect(scale(), 1);
+      await zoom();
+      await press(LogicalKeyboardKey.arrowRight);
+      expect(current(), a);
+      expect(find.text('3 / 3'), findsOneWidget);
+      expect(scale(), 1);
+      await press(LogicalKeyboardKey.arrowRight);
+      expect(find.text('3 / 3'), findsOneWidget);
+      await t.tap(find.byKey(const Key('comment-gallery-previous')));
+      await t.pumpAndSettle();
+      expect(current(), b);
+      await press(LogicalKeyboardKey.arrowLeft);
+      await press(LogicalKeyboardKey.arrowLeft);
+      expect(find.text('1 / 3'), findsOneWidget);
+      await press(LogicalKeyboardKey.escape);
+      expect(viewer, findsNothing);
+      expect(scroll.offset, 140);
+      await t.tap(find.byKey(const Key('reader_reply_toggle_c2')));
+      await t.pumpAndSettle();
+      await t.tap(find.byType(ReaderIllustration).last);
+      await t.pumpAndSettle();
+      expect(current(), c);
+      expect(find.text('2 / 2'), findsOneWidget);
+      await press(LogicalKeyboardKey.arrowLeft);
+      expect(current(), b);
+      await press(LogicalKeyboardKey.escape);
+      expect(find.byKey(const Key('reader_reply_list_c2')), findsOneWidget);
+      expect(scroll.offset, 140);
+      await _close(t);
+    });
+  }
 
   testWidgets('restored replies use the current book author and thread owner', (
     tester,
@@ -166,6 +275,104 @@ void main() {
       expect(find.text('最后一页', findRichText: true), findsOneWidget);
     },
   );
+
+  testWidgets('用首条可见评论恢复窄侧栏与底部弹窗的位置，改变配图布局不串行', (t) async {
+    final memory = ReaderIdeasMemory();
+    var loads = 0;
+    Future<void> open({required bool docked, bool hide = false}) => _show(
+      t,
+      memory,
+      (_, _) async {
+        loads++;
+        return BookCommentPage(
+          comments: [
+            for (int i = 0; i < 75; i++)
+              BookComment(
+                id: 'item-$i',
+                userName: '读者 $i',
+                text: i < 30 ? '远处的灯光在雾里亮起。' * 5 : '第 $i 条留言',
+                imageUrls: i.isEven && i < 30
+                    ? const ['https://example.invalid/photo.png']
+                    : const [],
+                replyCount: i == 30 ? 1 : 0,
+              ),
+          ],
+        );
+      },
+      replies: (_, _) async => const CommentReplyPage(
+        replies: [CommentReply(id: 'r', userName: '回信人', text: '读到这里了')],
+      ),
+      hideImages: hide,
+      docked: docked,
+      width: docked ? 320 : 640,
+    );
+    final list = find.byKey(const Key('reader-ideas-comments'));
+    final target = find.byKey(const ValueKey((30, 'item-30')));
+    ScrollController scroll() => t.widget<ListView>(list).controller!;
+    double top() => t.getTopLeft(target).dy - t.getTopLeft(list).dy;
+    await open(docked: true, hide: true);
+    await t.scrollUntilVisible(
+      target,
+      420,
+      scrollable: find.byType(Scrollable),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('reader_reply_toggle_item-30')));
+    await t.pumpAndSettle();
+    scroll().jumpTo(scroll().offset + top() + 8);
+    await t.pumpAndSettle();
+    final before = top();
+    expect(before, closeTo(-8, 1));
+    await _close(t);
+    await open(docked: false);
+    expect(target, findsOneWidget);
+    expect(top(), closeTo(before, 1));
+    expect(find.text('回信人'), findsOneWidget);
+    expect(loads, 1);
+    await t.tap(find.byKey(const Key('reader-ideas-toggle-media')));
+    await t.pumpAndSettle();
+    expect(target, findsOneWidget);
+    expect(top(), closeTo(before, 1));
+    await open(docked: false, hide: true);
+    await open(docked: true, hide: true);
+    expect(top(), closeTo(before, 1));
+    await _close(t);
+    await open(docked: false);
+    expect(top(), closeTo(before, 1));
+    expect(loads, 1);
+  });
+
+  testWidgets('重开时跟随评论 ID，已移除的评论回退到滚动距离', (t) async {
+    final memory = ReaderIdeasMemory();
+    final rows = [
+      for (var i = 0; i < 60; i++) BookComment(id: 'row-$i', text: '内容 $i'),
+    ];
+    Future<void> open() =>
+        _show(t, memory, (_, _) async => BookCommentPage(comments: rows));
+    ScrollController scroll() =>
+        t.widget<ListView>(find.byType(ListView)).controller!;
+    final target = find.byKey(const Key('reader-ideas-body-row-12'));
+    await open();
+    await t.scrollUntilVisible(
+      target,
+      300,
+      scrollable: find.byType(Scrollable),
+    );
+    await t.pumpAndSettle();
+    scroll().jumpTo(scroll().offset + 12);
+    await t.pumpAndSettle();
+    final before = t.getTopLeft(target).dy;
+    await _close(t);
+    rows.insert(29, rows.removeAt(12));
+    await open();
+    expect(t.getTopLeft(target).dy, closeTo(before, 1));
+    final offset = scroll().offset;
+    await _close(t);
+    rows.removeAt(29);
+    await open();
+    expect(target, findsNothing);
+    expect(scroll().offset, closeTo(offset, 1));
+  });
 
   testWidgets(
     'expanded and explicitly collapsed replies retain pages independently',
