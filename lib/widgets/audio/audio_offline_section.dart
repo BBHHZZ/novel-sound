@@ -6,6 +6,7 @@ import '../../models/media_item.dart';
 import '../../pages/cached_library_page.dart';
 import '../../services/audio_download_store.dart';
 import '../../services/audio_downloader.dart';
+import 'audio_chapter_picker.dart';
 
 /// 听书页「下载」弹层里的**离线音频**区块。
 ///
@@ -217,8 +218,31 @@ class _AudioOfflineSectionState extends State<AudioOfflineSection> {
       if (task.bookId == widget.bookId && task.toneId == widget.toneId) task,
   ];
 
-  Future<void> _startDownload() async {
-    final pending = _pending;
+  Future<void> _chooseChapters() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final saved = await _store.downloadedIds(
+        widget.bookId,
+        toneId: widget.toneId,
+      );
+      if (!mounted) return;
+      final selection = await showAudioChapterPicker(
+        context,
+        chapters: _ordered,
+        downloaded: saved,
+      );
+      if (!mounted || selection == null || selection.isEmpty) return;
+      await _startDownload(selection);
+    } catch (_) {
+      if (mounted) setState(() => _error = '无法读取离线音频记录');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _startDownload([List<Chapter>? selection]) async {
+    final pending = selection ?? _pending;
     if (pending.isEmpty) return;
     setState(() {
       _busy = true;
@@ -243,6 +267,9 @@ class _AudioOfflineSectionState extends State<AudioOfflineSection> {
       pending.removeWhere((chapter) => saved.contains(chapter.itemId));
       if (pending.isEmpty) {
         if (mounted) await _refresh();
+        if (mounted && selection != null) {
+          setState(() => _notice = '所选章节已全部下载');
+        }
         return;
       }
       await downloader.enqueue(book: book, chapters: pending);
@@ -377,6 +404,12 @@ class _AudioOfflineSectionState extends State<AudioOfflineSection> {
                   child: const Text('继续下载'),
                 ),
             ],
+            if (!running && downloaded < total)
+              OutlinedButton(
+                key: const Key('audio_offline_pick'),
+                onPressed: _busy ? null : () => unawaited(_chooseChapters()),
+                child: const Text('自定义选章'),
+              ),
             if (_downloaded.isNotEmpty)
               TextButton(
                 key: const Key('audio_offline_remove'),
