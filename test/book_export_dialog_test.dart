@@ -491,6 +491,51 @@ void main() {
       } catch (_) {}
     });
 
+    testWidgets('书架支持单项媒体和跨类型批量导出', (tester) async {
+      await tester.runAsync(() async {
+        for (final kind in ['manga', 'video', 'manju', 'audio']) {
+          await ShelfStore.instance.add(
+            sampleBook.copyWith(id: kind, title: kind, kind: kind),
+          );
+        }
+      });
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.createTheme(
+            Brightness.light,
+            style: AppThemeStyle.classic,
+          ),
+          home: const LibraryPage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final audio = find.byKey(const ValueKey('shelf-grid-audio:audio'));
+      await tester.longPress(audio);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('shelf-export-action')));
+      await tester.pumpAndSettle();
+      expect(find.text('导出《audio》'), findsOneWidget);
+      expect(find.text('音视频文件'), findsOneWidget);
+      expect(find.text('TXT'), findsNothing);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      await tester.longPress(audio);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('shelf-select-all')));
+      await tester.pumpAndSettle();
+      expect(find.text('已选择 5 项'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('shelf-export-action')));
+      await tester.pumpAndSettle();
+      expect(find.text('开始导出（5 项）'), findsOneWidget);
+      expect(find.text('漫画格式'), findsOneWidget);
+      expect(find.text('音视频文件'), findsOneWidget);
+      expect(find.text('小说格式'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
     testWidgets('书架全选后可打开批量导出，取消设置保留选择', (tester) async {
       await tester.runAsync(() async {
         await ShelfStore.instance.add(
@@ -575,7 +620,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
 
-        // Also verify quick action sheet shows export for online novel and hides it for audio.
+        // Also verify quick action sheet distinguishes novel and audio exports.
         ShelfQuickAction? chosen;
         await tester.pumpWidget(
           MaterialApp(
@@ -631,6 +676,10 @@ void main() {
         await tester.tap(find.text('audio-actions'));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shelf-quick-export-epub')), findsNothing);
+        expect(
+          find.byKey(const Key('shelf-quick-export-media')),
+          findsOneWidget,
+        );
       },
     );
 

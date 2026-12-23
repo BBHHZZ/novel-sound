@@ -75,7 +75,7 @@ mixin _LibraryClassicChrome on _LibraryShelfViews {
         Expanded(
           child: Center(
             child: Text(
-              '已选择 ${_selected.length} ${_tab == 2 ? '部' : '本'}',
+              '已选择 ${_selected.length} $_selectionUnit',
               style: TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w700,

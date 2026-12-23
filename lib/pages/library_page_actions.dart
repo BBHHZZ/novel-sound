@@ -141,8 +141,16 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
     }
   }
 
-  bool get _canExportSelected =>
-      _selectedShelfEntries.any((entry) => entry.item.kind == 'book');
+  String get _selectionUnit {
+    if (_tab == 2) return '部';
+    if (_tab != 0 || _selected.isEmpty) return '本';
+    final selected = _selectedShelfEntries;
+    final videos = selected.where((e) => isVideoKind(e.item.kind)).length;
+    if (videos == 0) return '本';
+    return videos == selected.length ? '部' : '项';
+  }
+
+  bool get _canExportSelected => _selectedShelfEntries.isNotEmpty;
 
   Future<void> _exportSelectedBooks() async {
     final selected = _selectedShelfEntries;
@@ -155,7 +163,11 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
     final books = selected.where((entry) => entry.item.kind == 'book').toList();
     final started = await showBatchBookExportFlow(
       context,
-      skipped: selected.length - books.length,
+      library: _cachedLibrary,
+      media: [
+        for (final entry in selected)
+          if (entry.item.kind != 'book') (item: entry.item, cached: null),
+      ],
       books: [
         for (final entry in books)
           (
@@ -210,6 +222,7 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
       case ShelfQuickAction.moveCategory:
         await _moveSingleToCategory(entry);
       case ShelfQuickAction.exportEpub:
+      case ShelfQuickAction.exportMedia:
         await _exportShelfBook(entry);
       case ShelfQuickAction.remove:
         await _removeSingleFromShelf(entry);
@@ -219,7 +232,12 @@ mixin _LibraryPageActions on _LibraryPageStateBase {
   Future<void> _exportShelfBook(_ShelfEntry entry) async {
     if (_exportingImportedEpub) return;
     if (entry.item.kind != 'book') {
-      _showSnack('仅小说书籍支持导出为 TXT 或 EPUB');
+      await showBatchBookExportFlow(
+        context,
+        books: const [],
+        library: _cachedLibrary,
+        media: [(item: entry.item, cached: null)],
+      );
       return;
     }
     _exportingImportedEpub = true;

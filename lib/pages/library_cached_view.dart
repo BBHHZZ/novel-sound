@@ -61,9 +61,7 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
   final _selected = <String>{};
 
   bool _exportable(CachedContent entry) =>
-      entry.item.kind == 'book' &&
-      !_deleting.contains(entry.key) &&
-      entry.firstCachedIndex >= 0;
+      !_deleting.contains(entry.key) && entry.firstCachedIndex >= 0;
 
   void _endSelection() {
     _selecting = false;
@@ -776,17 +774,23 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
     final started = await showBatchBookExportFlow(
       context,
       preferCached: true,
+      library: widget.library,
+      media: [
+        for (final entry in entries)
+          if (entry.item.kind != 'book') (item: entry.item, cached: entry),
+      ],
       books: [
         for (final entry in entries)
-          (
-            title: entry.item.title,
-            loadCatalog: () => BookExportSourceResolver.loadCatalog(
-              item: _exportItem(entry),
-              initialChapters: entry.chapters,
-              initialCachedChapterIds: entry.cachedIds,
-              cacheStore: store,
+          if (entry.item.kind == 'book')
+            (
+              title: entry.item.title,
+              loadCatalog: () => BookExportSourceResolver.loadCatalog(
+                item: _exportItem(entry),
+                initialChapters: entry.chapters,
+                initialCachedChapterIds: entry.cachedIds,
+                cacheStore: store,
+              ),
             ),
-          ),
       ],
     );
     if (mounted && started) setState(_endSelection);
@@ -1006,7 +1010,11 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
         : entry.item.copyWith(id: identity.id, source: identity.source);
   }
 
-  Future<void> _exportBook(CachedContent entry) async {
+  Future<void> _exportEntry(CachedContent entry) async {
+    if (entry.item.kind != 'book') {
+      await _exportSelected([entry]);
+      return;
+    }
     await showBookExportFlow(
       context,
       item: _exportItem(entry),
@@ -1072,12 +1080,12 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
                   onChanged: (_) => _toggleSelection(entry),
                 ),
             ] else ...[
-              if (entry.item.kind == 'book' && entry.firstCachedIndex >= 0)
+              if (entry.firstCachedIndex >= 0)
                 TextButton(
                   key: ValueKey('export-cached-${entry.key}'),
                   onPressed: _clearing || _deleting.contains(entry.key)
                       ? null
-                      : () => _exportBook(entry),
+                      : () => _exportEntry(entry),
                   style: TextButton.styleFrom(
                     foregroundColor: HomePalette.accentOf(context),
                     minimumSize: const Size(48, 48),

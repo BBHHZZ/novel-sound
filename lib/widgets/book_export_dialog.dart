@@ -10,6 +10,8 @@ import '../services/book_epub_export.dart';
 import '../services/book_export_service.dart';
 import '../services/book_txt_export.dart';
 import '../services/chapter_cache_store.dart';
+import '../services/cached_library.dart';
+import '../services/media_export.dart';
 import '../services/export_directory_preferences.dart';
 import '../services/imported_book_store.dart';
 import '../services/last_read_launcher.dart';
@@ -53,6 +55,7 @@ class BookExportFlowHooks {
 class _BookExportConfig {
   const _BookExportConfig({
     required this.catalog,
+    required this.comicFormat,
     required this.format,
     required this.range,
     required this.txtOptions,
@@ -60,6 +63,7 @@ class _BookExportConfig {
   });
 
   final BookExportCatalog? catalog;
+  final ComicExportFormat comicFormat;
   final BookExportFormat format;
   final BookExportRange range;
   final TxtExportOptions txtOptions;
@@ -191,7 +195,7 @@ class _BookExportConfigSheet extends StatefulWidget {
   const _BookExportConfigSheet({
     this.item,
     this.batchCount = 0,
-    this.skipped = 0,
+    this.media = const [],
     this.authorOverride,
     this.coverOverride,
     this.initialChapters,
@@ -203,7 +207,7 @@ class _BookExportConfigSheet extends StatefulWidget {
 
   final MediaItem? item;
   final int batchCount;
-  final int skipped;
+  final List<MediaExportItem> media;
   final String? authorOverride;
   final String? coverOverride;
   final List<Chapter>? initialChapters;
@@ -218,6 +222,11 @@ class _BookExportConfigSheet extends StatefulWidget {
 
 class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
   bool get _batch => widget.batchCount > 0;
+  bool get _onlyMedia => _batch && widget.media.length == widget.batchCount;
+  bool get _singleMedia => _onlyMedia && widget.batchCount == 1;
+  String get _unit => widget.media.isEmpty ? '本' : '项';
+  ComicExportFormat _comicFormat = ComicExportFormat.cbz;
+
   BookExportCatalog? _catalog;
   String? _loadError;
   bool _loadingCatalog = true;
@@ -385,6 +394,7 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
       context,
       _BookExportConfig(
         catalog: catalog,
+        comicFormat: _comicFormat,
         format: _format,
         range: range,
         txtOptions: TxtExportOptions(encoding: _encoding, body: _body),
@@ -431,7 +441,9 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
               children: [
                 Text(
                   _batch
-                      ? '批量导出（${widget.batchCount} 本）'
+                      ? (_singleMedia
+                            ? '导出《${widget.media.single.item.title}》'
+                            : '批量导出（${widget.batchCount} $_unit）')
                       : '导出《${catalog?.title ?? widget.item!.title}》',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -444,9 +456,9 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
                 const SizedBox(height: 2),
                 Text(
                   _batch
-                      ? (widget.skipped == 0
+                      ? (widget.media.isEmpty
                             ? '每本小说单独保存为一个文件'
-                            : '每本单独保存，将跳过 ${widget.skipped} 项非小说内容')
+                            : '漫画、视频和听书仅导出已完整缓存的内容')
                       : _loadingCatalog
                       ? '正在加载目录与缓存信息…'
                       : _loadError != null
@@ -532,98 +544,105 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _sectionTitle('导出格式', palette),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _FormatChoiceCard(
-                      key: const Key('export_format_txt'),
-                      title: 'TXT',
-                      subtitle: '章节标题正文齐全',
-                      icon: LucideIcons.file_text,
-                      selected: _format == BookExportFormat.txt,
-                      palette: palette,
-                      accentFill: accentFill,
-                      onTap: () =>
-                          setState(() => _format = BookExportFormat.txt),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _FormatChoiceCard(
-                      key: const Key('export_format_epub'),
-                      title: 'EPUB',
-                      subtitle: '含目录、封面与章节',
-                      icon: LucideIcons.book_open,
-                      selected: _format == BookExportFormat.epub,
-                      palette: palette,
-                      accentFill: accentFill,
-                      onTap: () =>
-                          setState(() => _format = BookExportFormat.epub),
-                    ),
-                  ),
-                ],
-              ),
-              if (_format == BookExportFormat.txt) ...[
+              if (widget.media.isNotEmpty)
+                ..._mediaOptions(palette, accentFill),
+              if (!_onlyMedia) ...[
+                _sectionTitle(widget.media.isEmpty ? '导出格式' : '小说格式', palette),
                 const SizedBox(height: 8),
-                _buildTxtAdvancedOptions(palette, accentFill),
-              ],
-              const SizedBox(height: 18),
-              _sectionTitle('章节范围', palette),
-              const SizedBox(height: 8),
-              _RangeChoiceTile(
-                key: const Key('export_range_all'),
-                title: '全本',
-                subtitle: _batch
-                    ? '逐本导出，自动拉取未缓存的章节'
-                    : catalog!.isLocal
-                    ? '导出全部 $total 章'
-                    : cachedCount == total
-                    ? '全部 $total 章均已缓存'
-                    : '共 $total 章，未缓存的 ${total - cachedCount} 章将自动拉取',
-                selected: _rangeMode == BookExportRangeMode.all,
-                enabled: _batch || total > 0,
-                palette: palette,
-                accentFill: accentFill,
-                onTap: () =>
-                    setState(() => _rangeMode = BookExportRangeMode.all),
-              ),
-              const SizedBox(height: 8),
-              _RangeChoiceTile(
-                key: const Key('export_range_cached'),
-                title: '已缓存',
-                subtitle: _batch
-                    ? '仅导出各书已缓存的章节，本地书导出全本'
-                    : cachedCount > 0
-                    ? '仅导出已缓存的 $cachedCount 章（无需联网）'
-                    : '暂无已缓存章节',
-                selected: _rangeMode == BookExportRangeMode.cached,
-                enabled: _batch || cachedCount > 0,
-                palette: palette,
-                accentFill: accentFill,
-                onTap: () =>
-                    setState(() => _rangeMode = BookExportRangeMode.cached),
-              ),
-              if (!_batch) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: _FormatChoiceCard(
+                        key: const Key('export_format_txt'),
+                        title: 'TXT',
+                        subtitle: '章节标题正文齐全',
+                        icon: LucideIcons.file_text,
+                        selected: _format == BookExportFormat.txt,
+                        palette: palette,
+                        accentFill: accentFill,
+                        onTap: () =>
+                            setState(() => _format = BookExportFormat.txt),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _FormatChoiceCard(
+                        key: const Key('export_format_epub'),
+                        title: 'EPUB',
+                        subtitle: '含目录、封面与章节',
+                        icon: LucideIcons.book_open,
+                        selected: _format == BookExportFormat.epub,
+                        palette: palette,
+                        accentFill: accentFill,
+                        onTap: () =>
+                            setState(() => _format = BookExportFormat.epub),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_format == BookExportFormat.txt) ...[
+                  const SizedBox(height: 8),
+                  _buildTxtAdvancedOptions(palette, accentFill),
+                ],
+                const SizedBox(height: 18),
+                _sectionTitle(
+                  widget.media.isEmpty ? '章节范围' : '小说章节范围',
+                  palette,
+                ),
                 const SizedBox(height: 8),
                 _RangeChoiceTile(
-                  key: const Key('export_range_custom'),
-                  title: '自定义起止章',
-                  subtitle: '输入起止章节序号（1 ~ $total）',
-                  selected: _rangeMode == BookExportRangeMode.custom,
-                  enabled: total > 0,
+                  key: const Key('export_range_all'),
+                  title: '全本',
+                  subtitle: _batch
+                      ? '逐本导出，自动拉取未缓存的章节'
+                      : catalog!.isLocal
+                      ? '导出全部 $total 章'
+                      : cachedCount == total
+                      ? '全部 $total 章均已缓存'
+                      : '共 $total 章，未缓存的 ${total - cachedCount} 章将自动拉取',
+                  selected: _rangeMode == BookExportRangeMode.all,
+                  enabled: _batch || total > 0,
                   palette: palette,
                   accentFill: accentFill,
                   onTap: () =>
-                      setState(() => _rangeMode = BookExportRangeMode.custom),
+                      setState(() => _rangeMode = BookExportRangeMode.all),
                 ),
-                if (_rangeMode == BookExportRangeMode.custom) ...[
-                  const SizedBox(height: 10),
-                  _buildCustomRangeInputs(palette, catalog!, rangeError),
+                const SizedBox(height: 8),
+                _RangeChoiceTile(
+                  key: const Key('export_range_cached'),
+                  title: '已缓存',
+                  subtitle: _batch
+                      ? '仅导出各书已缓存的章节，本地书导出全本'
+                      : cachedCount > 0
+                      ? '仅导出已缓存的 $cachedCount 章（无需联网）'
+                      : '暂无已缓存章节',
+                  selected: _rangeMode == BookExportRangeMode.cached,
+                  enabled: _batch || cachedCount > 0,
+                  palette: palette,
+                  accentFill: accentFill,
+                  onTap: () =>
+                      setState(() => _rangeMode = BookExportRangeMode.cached),
+                ),
+                if (!_batch) ...[
+                  const SizedBox(height: 8),
+                  _RangeChoiceTile(
+                    key: const Key('export_range_custom'),
+                    title: '自定义起止章',
+                    subtitle: '输入起止章节序号（1 ~ $total）',
+                    selected: _rangeMode == BookExportRangeMode.custom,
+                    enabled: total > 0,
+                    palette: palette,
+                    accentFill: accentFill,
+                    onTap: () =>
+                        setState(() => _rangeMode = BookExportRangeMode.custom),
+                  ),
+                  if (_rangeMode == BookExportRangeMode.custom) ...[
+                    const SizedBox(height: 10),
+                    _buildCustomRangeInputs(palette, catalog!, rangeError),
+                  ],
                 ],
+                const SizedBox(height: 18),
               ],
-              const SizedBox(height: 18),
               _sectionTitle('导出位置', palette),
               const SizedBox(height: 8),
               _buildDirectoryCard(palette, accentFill),
@@ -675,7 +694,9 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
               ),
               child: Text(
                 _batch
-                    ? '开始导出（${widget.batchCount} 本）'
+                    ? (_singleMedia
+                          ? '开始导出'
+                          : '开始导出（${widget.batchCount} $_unit）')
                     : selectedCount > 0 && rangeError == null
                     ? '开始导出（$selectedCount 章）'
                     : '开始导出',
@@ -958,8 +979,62 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
     );
   }
 
+  List<Widget> _mediaOptions(HomePalette palette, Color accent) {
+    final kinds = widget.media.map((m) => m.item.kind).toSet();
+    final audio = kinds.contains('audio');
+    final video = kinds.any(isVideoKind);
+    return [
+      if (kinds.contains('manga')) ...[
+        _sectionTitle('漫画格式', palette),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final format in ComicExportFormat.values)
+              ChoiceChip(
+                key: Key('comic-export-${format.name}'),
+                label: Text(
+                  format == ComicExportFormat.images
+                      ? '图片文件夹'
+                      : format.name.toUpperCase(),
+                ),
+                selected: _comicFormat == format,
+                selectedColor: accent.withValues(alpha: .14),
+                onSelected: (_) => setState(() => _comicFormat = format),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _comicFormat == ComicExportFormat.images
+              ? '每部漫画一个文件夹，按话数和页码保存原图。'
+              : '每部漫画一个压缩包，按话数和页码排序。',
+          style: TextStyle(fontSize: 13, color: palette.muted),
+        ),
+        const SizedBox(height: 16),
+      ],
+      if (audio || video) ...[
+        _sectionTitle('音视频文件', palette),
+        const SizedBox(height: 8),
+        if (video) const Text('短剧和漫剧按集保存为 MP4。'),
+        if (audio) const Text('听书按音色和章节保存，保留原音频格式。'),
+        const SizedBox(height: 6),
+        Text(
+          '受保护的内容将跳过，并在结果中列出。',
+          style: TextStyle(fontSize: 13, color: palette.muted),
+        ),
+        const SizedBox(height: 16),
+      ],
+    ];
+  }
+
   Widget _buildDirectoryCard(HomePalette palette, Color accentFill) {
-    final pathDisplay = _directory.isCustom
+    final iosMedia =
+        widget.media.isNotEmpty && defaultTargetPlatform == TargetPlatform.iOS;
+    final pathDisplay = iosMedia
+        ? '按作品打开系统分享面板，可选择“存储到文件”'
+        : _directory.isCustom
         ? (_directory.displayPath ?? _directory.uri!)
         : (_defaultDirPath ?? '系统 Download 文件夹');
 
@@ -980,7 +1055,11 @@ class _BookExportConfigSheetState extends State<_BookExportConfigSheet> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _directory.isCustom ? '自定义导出文件夹（已记住）' : '默认：系统下载目录',
+                  iosMedia
+                      ? '媒体导出位置'
+                      : _directory.isCustom
+                      ? '自定义导出文件夹（已记住）'
+                      : '默认：系统下载目录',
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w600,

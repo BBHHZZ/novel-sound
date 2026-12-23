@@ -398,7 +398,7 @@ void main() {
     expect(engine.value, isEmpty);
   });
 
-  testWidgets('长按缓存小说进入多选，全选只包含小说，返回先退出选择', (tester) async {
+  testWidgets('长按缓存小说进入多选，全选包含漫画和小说，返回先退出选择', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     library.replace(
@@ -435,22 +435,24 @@ void main() {
     expect(find.byTooltip('删除缓存'), findsNothing);
     await tester.tap(find.byKey(const Key('cache-select-all')));
     await tester.pumpAndSettle();
-    expect(find.text('批量导出（2）'), findsOneWidget);
+    expect(find.text('批量导出（3）'), findsOneWidget);
     await tester.tap(find.byKey(const Key('cache-batch-export')));
     await tester.pumpAndSettle();
-    expect(find.text('开始导出（2 本）'), findsOneWidget);
+    expect(find.text('开始导出（3 项）'), findsOneWidget);
+    expect(find.text('漫画格式'), findsOneWidget);
+    expect(find.text('小说格式'), findsOneWidget);
     await tester.tap(find.byTooltip('关闭'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('cached-book:b:')));
     await tester.pumpAndSettle();
-    expect(find.text('批量导出（1）'), findsOneWidget);
+    expect(find.text('批量导出（2）'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('cache-batch-export')), findsNothing);
-    expect(find.text('导出'), findsNWidgets(2));
+    expect(find.text('导出'), findsNWidgets(3));
   });
 
-  testWidgets('下载管理仅为小说提供导出，默认选中已缓存章节', (tester) async {
+  testWidgets('下载管理漫画和小说均有导出，小说默认选中已缓存章节', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     library.replace(
@@ -484,7 +486,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('导出'), findsOneWidget);
+    expect(find.text('导出'), findsNWidgets(2));
+    await tester.tap(
+      find.byKey(const ValueKey('export-cached-manga:saved:fanqie')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('漫画格式'), findsOneWidget);
+    expect(find.text('图片文件夹'), findsOneWidget);
+    expect(find.text('TXT'), findsNothing);
+    await tester.tap(find.text('ZIP'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('export-cached-book:saved:')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('export_format_epub')), findsOneWidget);

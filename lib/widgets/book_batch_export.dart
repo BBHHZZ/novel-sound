@@ -11,10 +11,12 @@ Future<bool> showBatchBookExportFlow(
   BuildContext context, {
   required List<BatchExportBook> books,
   bool preferCached = false,
-  int skipped = 0,
+  List<MediaExportItem> media = const [],
+  CachedLibrary? library,
   BookExportFlowHooks? hooks,
 }) async {
-  if (books.isEmpty || (_activeExportNavigator?.mounted ?? false)) return false;
+  final total = books.length + media.length;
+  if (total == 0 || (_activeExportNavigator?.mounted ?? false)) return false;
   final navigator = Navigator.of(context, rootNavigator: true);
   _activeExportNavigator = navigator;
   try {
@@ -29,8 +31,8 @@ Future<bool> showBatchBookExportFlow(
       clipBehavior: Clip.antiAlias,
       shape: homeSheetShape(palette, top: 24),
       builder: (_) => _BookExportConfigSheet(
-        batchCount: books.length,
-        skipped: skipped,
+        batchCount: total,
+        media: media,
         preferCached: preferCached,
         hooks: hooks,
       ),
@@ -39,8 +41,13 @@ Future<bool> showBatchBookExportFlow(
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) =>
-          _BatchExportDialog(books: books, config: config, hooks: hooks),
+      builder: (_) => _BatchExportDialog(
+        books: books,
+        media: media,
+        library: library,
+        config: config,
+        hooks: hooks,
+      ),
     );
     return true;
   } finally {
@@ -53,10 +60,14 @@ Future<bool> showBatchBookExportFlow(
 class _BatchExportDialog extends StatefulWidget {
   const _BatchExportDialog({
     required this.books,
+    required this.media,
+    this.library,
     required this.config,
     this.hooks,
   });
   final List<BatchExportBook> books;
+  final List<MediaExportItem> media;
+  final CachedLibrary? library;
   final _BookExportConfig config;
   final BookExportFlowHooks? hooks;
 
@@ -65,11 +76,21 @@ class _BatchExportDialog extends StatefulWidget {
 }
 
 class _BatchExportDialogState extends State<_BatchExportDialog> {
-  final _results = <({String title, bool saved, String detail})>[];
+  final _results =
+      <({String title, bool saved, bool partial, String detail})>[];
   final _names = <String>{};
   final _stop = Completer<void>();
   BookExportRunner? _runner;
   bool _done = false;
+  String _status = '正在读取缓存…';
+  int get _total => widget.books.length + widget.media.length;
+  bool get _singleMedia => _total == 1 && widget.media.isNotEmpty;
+  String _title(int i) {
+    if (i < widget.books.length) return widget.books[i].title;
+    final media = widget.media[i - widget.books.length];
+    final tone = media.cached?.toneId;
+    return tone == null ? media.item.title : '${media.item.title} · 音色 $tone';
+  }
 
   @override
   void initState() {
@@ -88,9 +109,37 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
 
   Future<void> _run() async {
     final config = widget.config;
-    for (final book in widget.books) {
+    late final exporter = MediaExporter(
+      widget.library ?? CachedLibrary(),
+      config.directory,
+      config.comicFormat,
+    );
+    for (var i = 0; i < _total; i++) {
       if (!mounted || _stop.isCompleted) break;
+      final title = _title(i);
       try {
+        if (i >= widget.books.length) {
+          _status = '正在读取缓存…';
+          final result = await exporter.export(
+            widget.media[i - widget.books.length],
+            stopped: () => !mounted || _stop.isCompleted,
+            progress: (text) {
+              if (mounted && !_stop.isCompleted) setState(() => _status = text);
+            },
+          );
+          if (!mounted || (_stop.isCompleted && !result.saved)) break;
+          _results.add((
+            title: title,
+            saved: result.saved,
+            partial:
+                result.saved &&
+                (result.failures.isNotEmpty || _stop.isCompleted),
+            detail: result.detail,
+          ));
+          if (mounted) setState(() {});
+          continue;
+        }
+        final book = widget.books[i];
         final catalog = await Future.any<BookExportCatalog?>([
           book.loadCatalog(),
           _stop.future.then((_) => null),
@@ -113,16 +162,18 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
         if (!mounted || result.cancelled) break;
         final failed = result.failedChapters.length;
         _results.add((
-          title: book.title,
+          title: title,
           saved: result.succeeded,
+          partial: result.succeeded && failed > 0,
           detail: result.succeeded
               ? '${result.target!.path}${failed > 0 ? '\n$failed 章导出失败' : ''}'
               : result.message,
         ));
       } catch (error) {
         _results.add((
-          title: book.title,
+          title: title,
           saved: false,
+          partial: false,
           detail: formatExportFailureReason(error),
         ));
       } finally {
@@ -151,17 +202,20 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final total = widget.books.length;
+    final total = _total;
+    final unit = widget.media.isEmpty ? '本' : '项';
+    final action = _singleMedia ? '导出' : '批量导出';
     final count = _results.length;
-    final saved = _results.where((r) => r.saved).length;
+    final saved = _results.where((r) => r.saved && !r.partial).length;
+    final partial = _results.where((r) => r.partial).length;
     final runner = _runner;
     return PopScope(
       canPop: _done,
       child: AlertDialog(
         title: Text(
           _done
-              ? (_stop.isCompleted ? '已停止导出' : '批量导出完成')
-              : '批量导出 · ${count + 1}/$total',
+              ? (_stop.isCompleted ? '已停止导出' : '$action完成')
+              : '$action · ${count + 1}/$total',
         ),
         content: SizedBox(
           width: 380,
@@ -170,7 +224,7 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '成功 $saved 本 · 失败 ${count - saved} 本${total > count ? ' · 未完成 ${total - count} 本' : ''}',
+                      '成功 $saved $unit${partial > 0 ? ' · 部分完成 $partial $unit' : ''} · 失败 ${count - saved - partial} $unit${total > count ? ' · 未完成 ${total - count} $unit' : ''}',
                     ),
                     const SizedBox(height: 12),
                     Flexible(
@@ -182,7 +236,9 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
                           return ListTile(
                             contentPadding: EdgeInsets.zero,
                             leading: Icon(
-                              row.saved
+                              row.partial
+                                  ? Icons.info_outline
+                                  : row.saved
                                   ? Icons.check_circle_outline
                                   : Icons.error_outline,
                             ),
@@ -199,13 +255,13 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      widget.books[count].title,
+                      _title(count),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 12),
                     if (runner == null)
-                      const Text('正在读取目录…')
+                      Text(count < widget.books.length ? '正在读取目录…' : _status)
                     else
                       ValueListenableBuilder<BookExportProgress>(
                         valueListenable: runner,
@@ -242,7 +298,7 @@ class _BatchExportDialogState extends State<_BatchExportDialog> {
           else
             TextButton(
               onPressed: _stop.isCompleted ? null : _cancel,
-              child: Text(_stop.isCompleted ? '正在停止…' : '取消批量导出'),
+              child: Text(_stop.isCompleted ? '正在停止…' : '取消$action'),
             ),
         ],
       ),

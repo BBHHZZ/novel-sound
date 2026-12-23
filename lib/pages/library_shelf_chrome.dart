@@ -300,7 +300,7 @@ mixin _LibraryShelfChrome on _LibraryPageActions {
         Expanded(
           child: Center(
             child: AppText(
-              '已选择 ${_selected.length} ${_tab == 2 ? '部' : '本'}',
+              '已选择 ${_selected.length} $_selectionUnit',
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
             ),
           ),
