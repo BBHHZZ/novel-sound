@@ -702,6 +702,7 @@ class _PlayerPageState extends State<_PlayerSession>
     DecoderRetry? decoderRetry,
     String? avoidVariant,
     _DecoderRecovery? recovery,
+    EpisodeSource? alternate,
   }) async {
     if (!mounted || _switchingSeries || _page.eps.isEmpty) return;
     _serviceRetryTimer?.cancel();
@@ -715,6 +716,7 @@ class _PlayerPageState extends State<_PlayerSession>
     }
     _decoderRecovery = recovery;
     _decoderRetry = decoderRetry;
+    _currentSource = null;
     _restoredPlaybackRate = recovery?.rate;
     if (recovery != null) recovery.generation = generation;
     final episode = _page.eps[index];
@@ -788,6 +790,10 @@ class _PlayerPageState extends State<_PlayerSession>
         source = recovery.source;
         renditionQualityHeight = _renditionQualityHeight;
         trace.source = 'recovery';
+      } else if (alternate != null) {
+        source = alternate;
+        renditionQualityHeight = _renditionQualityHeight;
+        trace.source = 'backup';
       } else if (warmSource != null) {
         source = warmSource;
         renditionQualityHeight = warm!.renditionQualityHeight;

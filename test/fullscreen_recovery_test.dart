@@ -12,6 +12,65 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/controlled_player.dart';
 
 void main() {
+  testWidgets(
+    'fullscreen backup follows network errors and preserves same-tier metadata',
+    (tester) async {
+      const channel = MethodChannel('fqapp/native_player');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      SharedPreferences.setMockInitialValues({});
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      const primary = 'https://primary.example.test/first';
+      const backup = 'https://other.example.test/second';
+      var requests = 0;
+      final players = <ControlledNativePlayer>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PlayerPage(
+            bookId: 'net',
+            title: '季',
+            eps: [Chapter(itemId: '1', title: '第一集', volumeName: '')],
+            startIndex: 0,
+            historyStore: ControlledReaderStore(),
+            contentLoader: (_) async {
+              requests++;
+              return {
+                'video_url': primary,
+                'key_hex': 'k',
+                'variants': [
+                  {
+                    'name': '720P',
+                    'url': primary,
+                    'key_hex': 'k',
+                    'height': 720,
+                    'backup_urls': [backup],
+                  },
+                ],
+              };
+            },
+            playerFactory: () {
+              final player = ControlledNativePlayer(hasFirstFrame: false);
+              players.add(player);
+              return player;
+            },
+          ),
+        ),
+      );
+      await _flush(tester);
+      players.single.errors.add(
+        const NativePlaybackException('network', errorCode: 2001),
+      );
+      await _flush(tester);
+      expect(players, hasLength(2));
+      expect(players.last.calls, contains('create:$backup'));
+      expect(players.last.createdKeys, ['k']);
+      expect(requests, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _flush(tester);
+    },
+  );
+
   for (final secondFailure in [false, true]) {
     testWidgets(
       'Windows playback page respects decoder retry, second failure=$secondFailure',

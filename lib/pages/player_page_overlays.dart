@@ -566,6 +566,7 @@ extension _PlayerPageOverlays on _PlayerPageState {
       currentIndex: _index,
       // 画质只列这部剧真实给到的档位，避免"选了 720 实际只有 360"。
       qualities: _currentSource?.variants ?? const [],
+      episodeDuration: _duration,
     );
   }
 
