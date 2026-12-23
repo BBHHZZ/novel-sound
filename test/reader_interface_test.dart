@@ -601,6 +601,41 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Windows 悬停打开听书菜单后可取消和选择，底栏恢复自动隐藏', (tester) async {
+    await _size(tester, const Size(390, 800));
+    await pumpReaderWidget(tester, _app(_reader(localOnly: true)));
+    await pumpReaderAndSettle(tester);
+    final button = find.byKey(const ValueKey('desktop-reader-listen-more'));
+    final mouse = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(180, 600));
+    addTearDown(mouse.removePointer);
+    for (final cancel in [true, false]) {
+      expect(button, findsNothing);
+      await mouse.moveTo(const Offset(180, 790));
+      await pumpReaderAndSettle(tester);
+      final anchor = tester.getRect(button);
+      await mouse.moveTo(anchor.center);
+      await mouse.down(anchor.center);
+      await mouse.up();
+      await pumpReaderAndSettle(tester);
+      final action = find.descendant(
+        of: find.byType(PopupMenuItem<String>),
+        matching: find.text('听书方式'),
+      );
+      expect(tester.getBottomLeft(action).dy, lessThan(anchor.top));
+      final target = cancel ? const Offset(40, 250) : tester.getCenter(action);
+      await mouse.moveTo(target);
+      await pumpReaderAndSettle(tester);
+      expect(button, findsOneWidget);
+      await mouse.down(target);
+      await mouse.up();
+      await pumpReaderAndSettle(tester);
+      expect(action, findsNothing);
+      expect(find.text('使用自定义在线朗读规则'), cancel ? findsNothing : findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant({TargetPlatform.windows}));
+
   testWidgets('Windows local books hide system-only listening entries', (
     tester,
   ) async {

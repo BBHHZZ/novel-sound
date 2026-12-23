@@ -177,11 +177,6 @@ class _ClassicLayoutPicker extends StatelessWidget {
   };
 
   Future<void> _showLayouts(BuildContext context) async {
-    final anchor = context.findRenderObject()! as RenderBox;
-    final overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-    final rect =
-        anchor.localToGlobal(Offset.zero, ancestor: overlay) & anchor.size;
     final measureStyle = TextStyle(
       fontSize: 14,
       fontWeight: FontWeight.w600,
@@ -202,17 +197,20 @@ class _ClassicLayoutPicker extends StatelessWidget {
     final selectedBg = palette.eink
         ? Colors.transparent
         : palette.accentFill.withValues(alpha: palette.dark ? .16 : .10);
-    final selected = await showMenu<BookshelfLayout>(
+    final selectedInk = menuForeground(
+      palette.accentText,
+      Color.alphaBlend(selectedBg, palette.surface),
+      palette.ink,
+    );
+    final selected = await showAppMenu<BookshelfLayout>(
       context: context,
-      position: RelativeRect.fromSize(rect, overlay.size),
+      eink: palette.eink,
       color: palette.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: palette.line, width: .6),
       ),
-      elevation: 4,
-      constraints: BoxConstraints.tightFor(width: menuWidth),
-      menuPadding: const EdgeInsets.symmetric(vertical: 4),
+      width: menuWidth,
       items: [
         for (final layout in BookshelfLayout.values)
           PopupMenuItem(
@@ -242,9 +240,7 @@ class _ClassicLayoutPicker extends StatelessWidget {
                       child: Icon(
                         layout.menuIcon,
                         size: 16,
-                        color: layout == current
-                            ? palette.accentText
-                            : palette.ink,
+                        color: layout == current ? selectedInk : palette.ink,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -258,9 +254,7 @@ class _ClassicLayoutPicker extends StatelessWidget {
                           fontWeight: layout == current
                               ? FontWeight.w600
                               : FontWeight.w400,
-                          color: layout == current
-                              ? palette.accentText
-                              : palette.ink,
+                          color: layout == current ? selectedInk : palette.ink,
                         ),
                       ),
                     ),
@@ -268,11 +262,7 @@ class _ClassicLayoutPicker extends StatelessWidget {
                     SizedBox(
                       width: 16,
                       child: layout == current
-                          ? Icon(
-                              Icons.check,
-                              size: 16,
-                              color: palette.accentText,
-                            )
+                          ? Icon(Icons.check, size: 16, color: selectedInk)
                           : null,
                     ),
                   ],

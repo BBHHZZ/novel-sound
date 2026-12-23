@@ -158,6 +158,7 @@ mixin _ReaderPageFields on State<ReaderPage> {
   int _searchNavigationGeneration = 0;
   final Object _desktopShellOwner = Object();
   final _desktopHover = ValueNotifier<bool>(false);
+  bool _desktopListeningMenuOpen = false;
   ({bool fullscreen, bool controls})? _desktopImmersion;
   Timer? _desktopExitHint;
   Timer? _desktopFontHint;

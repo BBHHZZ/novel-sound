@@ -39,6 +39,26 @@ Future<void> _tap(WidgetTester tester, String key) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _toggleShelf(WidgetTester tester, String message) async {
+  final button = _key('detail_shelf_button');
+  expect(button.hitTestable(), findsOneWidget);
+  await tester.tap(button);
+  // Hive updates the in-memory shelf before its write completes. Wait for
+  // the completion message before advancing the SnackBar's own timer.
+  final notice = find.widgetWithText(SnackBar, message);
+  for (var i = 0; i < 100 && notice.evaluate().isEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+  expect(notice, findsOneWidget);
+  await tester.pumpAndSettle();
+  await tester.pump(tester.widget<SnackBar>(notice).duration);
+  await tester.pumpAndSettle();
+  expect(notice, findsNothing);
+}
+
 Map<String, dynamic> _toc(int size) => {
   'data': {
     'path': 'h5',
@@ -129,20 +149,12 @@ void main() {
           _page(toc: (_) async => throw StateError('offline')),
           style: style,
         );
-        await _tap(tester, 'detail_shelf_button');
-        for (var i = 0; i < 10; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 5)),
-          );
-          await tester.pump(const Duration(milliseconds: 50));
-        }
+        await _toggleShelf(tester, '已加入书架');
         expect(
           ShelfStore.instance.contains('book', '42', source: 'shuqi'),
           isTrue,
         );
         expect(ShelfStore.instance.contains('book', '42'), isFalse);
-        await tester.pump(const Duration(seconds: 3));
-        await tester.pumpAndSettle();
         await store.select(
           style == AppThemeStyle.classic
               ? AppThemeStyle.archive
@@ -159,13 +171,7 @@ void main() {
             isTrue,
           );
         }
-        await _tap(tester, 'detail_shelf_button');
-        for (var i = 0; i < 10; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 5)),
-          );
-          await tester.pump(const Duration(milliseconds: 50));
-        }
+        await _toggleShelf(tester, '已移出书架');
         expect(
           ShelfStore.instance.contains('book', '42', source: 'shuqi'),
           isFalse,
