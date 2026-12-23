@@ -644,6 +644,8 @@ final class AudioSessionBridge: NSObject {
   private static var configured = false
   private static var sessionActive = false
   private static var playing = false
+  // 缓冲期间仍可被耳机断开或电话中断，但媒体进度不应继续走。
+  private static var wantsPlayback = false
   private static var backgroundWindows: [Int: UIBackgroundTaskIdentifier] = [:]
   private static var nextBackgroundWindow = 0
   private static var artwork: MPMediaItemArtwork?
@@ -693,6 +695,7 @@ final class AudioSessionBridge: NSObject {
         if let args = call.arguments as? [String: Any], matches(args),
            (args["intent"] as? Int ?? -1) >= intent {
           playing = args["playing"] as? Bool ?? false
+          wantsPlayback = playing
           let center = MPNowPlayingInfoCenter.default()
           if center.nowPlayingInfo != nil {
             center.playbackState = playing ? .playing : .paused
@@ -773,7 +776,8 @@ final class AudioSessionBridge: NSObject {
     // 空间音频；影视要走 moviePlayback，否则 AirPods 的语音优化会压到音轨上。
     let wanted = mode == "video" ? AVAudioSession.Mode.moviePlayback
                                  : AVAudioSession.Mode.spokenAudio
-    let changed = !configured || sessionMode != mode
+    let changed = !configured || sessionMode != mode ||
+      session.category != .playback || session.mode != wanted
     guard changed else { return }
     do {
       try session.setCategory(.playback, mode: wanted, options: [])
@@ -800,6 +804,7 @@ final class AudioSessionBridge: NSObject {
     configureSession(arguments["mode"] as? String ?? "audio")
     // 只有 playing 为真才强行激活：暂停时保持会话，让锁屏卡片留在原地。
     let nowPlaying = arguments["playing"] as? Bool ?? false
+    wantsPlayback = arguments["playWhenReady"] as? Bool ?? nowPlaying
     if nowPlaying { activateSession() }
     playing = nowPlaying
 
@@ -862,6 +867,7 @@ final class AudioSessionBridge: NSObject {
   private static func clearMedia() {
     for token in Array(backgroundWindows.keys) { endBackgroundWindow(token) }
     playing = false
+    wantsPlayback = false
     interruptedSession = nil
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -950,7 +956,7 @@ final class AudioSessionBridge: NSObject {
         guard !interrupted else { return }
         interrupted = true
         sessionActive = false
-        interruptedSession = playing && owner != nil ? sessionID : nil
+        interruptedSession = wantsPlayback && owner != nil ? sessionID : nil
         if interruptedSession != nil { emit(["action": "interruptionPause"]) }
       case .ended:
         let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt)
@@ -977,7 +983,7 @@ final class AudioSessionBridge: NSObject {
       // 拔耳机时 iOS 会把音频切到外放，听书场景里这是打扰，直接暂停。
       if reason == .oldDeviceUnavailable {
         interruptedSession = nil
-        if playing { emit(["action": "pause"]) }
+        if wantsPlayback { emit(["action": "pause"]) }
       }
     }
   }

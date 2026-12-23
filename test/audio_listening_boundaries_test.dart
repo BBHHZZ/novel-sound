@@ -179,6 +179,88 @@ void main() {
     );
   }
 
+  testWidgets('永久失焦后一次点击即可恢复，拔耳机后不自动播放', (tester) async {
+    final player = ControlledNativePlayer();
+    await _mount(tester, player: player);
+    player.onAudioFocusLost!();
+    await _flush(tester);
+    expect(player.isPlaying, isFalse);
+    await tester.tap(find.byKey(const Key('audio_play')));
+    await _flush(tester);
+    expect(player.isPlaying, isTrue);
+    await PlatformChannels.notify(
+      'fqapp/native_player',
+      'onAudioBecomingNoisy',
+      null,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _flush(tester);
+    expect(player.isPlaying, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('iOS 后台换章时来电，仅在未手动暂停时恢复', (tester) async {
+    const session = MethodChannel('fqapp/audio_session');
+    const events = MethodChannel('fqapp/audio_session/events');
+    const native = MethodChannel('fqapp/native_player');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final updates = <Map>[];
+    Map identity = {};
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(session, (call) async {
+      if (call.method == 'claim' || call.method == 'cancelInterruption') {
+        identity = call.arguments as Map;
+      }
+      return call.method == 'beginBackgroundWindow' ? 1 : null;
+    });
+    messenger.setMockMethodCallHandler(native, (call) async {
+      if (call.method == 'startListenForeground')
+        updates.add(call.arguments as Map);
+      return null;
+    });
+    addTearDown(() {
+      for (final channel in [session, events, native]) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    // iOS 事件通道在应用生命周期内仅注册一次，两次换章使用同一个 messenger。
+    for (final manualPause in [false, true]) {
+      final player = _NativeEndingPlayer();
+      final next = Completer<AudioSource>();
+      await _mount(tester, player: player, nextSource: next.future);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      player.endPlayback();
+      await _flush(tester);
+      expect(updates.last['playWhenReady'], true);
+      expect(updates.last['playing'], false);
+      final original = identity;
+      Future<void> send(String action) async {
+        await messenger.handlePlatformMessage(
+          events.name,
+          const StandardMethodCodec().encodeSuccessEnvelope({
+            ...original,
+            'action': action,
+          }),
+          (_) {},
+        );
+        await _flush(tester);
+      }
+
+      await send('interruptionPause');
+      expect(updates.last['playWhenReady'], false);
+      if (manualPause) await send('pause');
+      await send('interruptionResume');
+      next.complete(_source('2'));
+      await _flush(tester);
+      expect(player.calls, contains('reopen'));
+      expect(player.isPlaying, !manualPause);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _flush(tester);
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   test('听书书签写盘重开，保留原位置、字幕和备注，按书隔离', () async {
     final directory = await Directory.systemTemp.createTemp(
       'fqapp-audio-marks-',
@@ -886,6 +968,15 @@ Future<void> _flush(WidgetTester tester) async {
 }
 
 class _NativeEndingPlayer extends ControlledNativePlayer {
+  @override
+  Future<void> pauseForInterruption() => pause();
+
+  @override
+  Future<void> reopen(String cdnUrl, String keyHex) async {
+    calls.add('reopen');
+    emitPosition(Duration.zero);
+  }
+
   void endPlayback() {
     // Media3 can report isPlaying=false before STATE_ENDED. Its subsequent
     // pause acknowledgement does not produce another onIsPlayingChanged.

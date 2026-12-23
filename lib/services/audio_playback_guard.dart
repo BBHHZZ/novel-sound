@@ -257,8 +257,8 @@ void _handleChapterCompleted(
       !c.atLastChapter;
   c._update(() {
     c._completed = true;
-    // 本章照常记为听完。Android 媒体会话在下一章准备好前仍可暂停。
-    c._advancing = isAndroidPlatform && shouldAdvance;
+    // 本章照常记为听完。移动端在下一章准备好前仍可暂停。
+    c._advancing = (isAndroidPlatform || isIOSPlatform) && shouldAdvance;
     c._wantPlay = c._advancing;
     c._position.value = _AudioPlaybackController._boundedPosition(
       player.position,

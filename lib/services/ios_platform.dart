@@ -43,6 +43,7 @@ class IosPlatform {
               episode: args['episode'] as String? ?? '',
               cover: args['coverUrl'] as String? ?? '',
               playing: args['playing'] == true,
+              playWhenReady: args['playWhenReady'] as bool?,
               positionMs: (args['positionMs'] as num?)?.toInt() ?? 0,
               durationMs: (args['durationMs'] as num?)?.toInt() ?? 0,
               rate: (args['speed'] as num?)?.toDouble() ?? 1,

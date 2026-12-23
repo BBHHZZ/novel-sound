@@ -825,7 +825,10 @@ class _AudioPlaybackController extends ChangeNotifier
 
   void _handleRemoteAction(String action) {
     if (_closed) return;
-    if (_advancing && (action == 'playPause' || action == 'play')) {
+    if (_advancing &&
+        (action == 'playPause' ||
+            action == 'play' ||
+            action == 'interruptionResume')) {
       if (action == 'playPause' && _wantPlay) {
         unawaited(_pauseForOtherMedia());
       } else {
@@ -995,8 +998,8 @@ class _AudioPlaybackController extends ChangeNotifier
       return;
     }
     if (!IosAudioSession.owns(_mediaOwner)) return;
-    IosAudioSession.cancelInterruption(_mediaOwner);
-    if (!refreshSource) {
+    if (!automatic && !refreshSource) {
+      IosAudioSession.cancelInterruption(_mediaOwner);
       _update(() {
         _wantPlay =
             _appActive || AudioPreferences.instance.backgroundPlayback.value;
@@ -1062,6 +1065,7 @@ class _AudioPlaybackController extends ChangeNotifier
         fallback: _index,
       );
       _loading = true;
+      _advancing = true;
       _error = null;
       _completed = false;
       _position.value = Duration.zero;
@@ -1074,6 +1078,7 @@ class _AudioPlaybackController extends ChangeNotifier
       _skipOutroFired = false;
       _toneSwitchedForChapter = false;
     });
+    _syncForeground();
     _publishReadAlong();
     _publishMoreState();
     try {
@@ -1111,6 +1116,7 @@ class _AudioPlaybackController extends ChangeNotifier
         _toneId = source.toneId;
         _duration = duration;
         _position.value = _boundedPosition(player.position, duration);
+        _advancing = false;
         _loading = false;
       });
       _publishReadAlong();
@@ -1159,7 +1165,9 @@ class _AudioPlaybackController extends ChangeNotifier
         generationBeforeCancel != _generation) {
       return;
     }
-    IosAudioSession.cancelInterruption(_mediaOwner);
+    if (!automaticAdvance && !automaticRetry) {
+      IosAudioSession.cancelInterruption(_mediaOwner);
+    }
     if (_closed || index < 0 || index >= _chapters.length) return;
     final chapterId = _chapters[index].itemId;
     _resetTrackRecovery(this);
@@ -1187,7 +1195,9 @@ class _AudioPlaybackController extends ChangeNotifier
       _timeTrack = AudioTimeTrack.empty;
       _timeTrackReady = false;
       // 自动换章及失败重试期间，以最新的锁屏/耳机操作为准。
-      _advancing = isAndroidPlatform && (automaticAdvance || automaticRetry);
+      _advancing =
+          (isAndroidPlatform || isIOSPlatform) &&
+          (automaticAdvance || automaticRetry);
       _wantPlay =
           (_advancing ? _wantPlay : autoplay) &&
           (_appActive || AudioPreferences.instance.backgroundPlayback.value);
@@ -1785,6 +1795,11 @@ class _AudioPlaybackController extends ChangeNotifier
   }
 
   void _subscribe(NativePlayer player, int generation) {
+    player.onAudioFocusLost = () {
+      if (_current(generation, player) && !_completed && !_advancing) {
+        unawaited(_pauseForOtherMedia());
+      }
+    };
     _subscriptions.addAll([
       player.positionStream.listen((position) {
         if (!_current(generation, player)) return;

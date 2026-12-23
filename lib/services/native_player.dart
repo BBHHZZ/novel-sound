@@ -250,6 +250,7 @@ class NativePlayer {
   final String _defaultIosMediaOwner = allocateRemoteOwner();
   late String iosMediaOwner = _defaultIosMediaOwner;
   void Function(String, int?)? iosMediaAction;
+  VoidCallback? onAudioFocusLost;
 
   void _claimIosMediaSession() {
     if (!isIOSPlatform) return;
@@ -923,7 +924,8 @@ class NativePlayer {
         },
         if (isAndroidPlatform && textProgressPercent != null)
           'textProgressPercent': textProgressPercent,
-        if (isAndroidPlatform) 'playWhenReady': playWhenReady ?? playing,
+        if (isAndroidPlatform || isIOSPlatform)
+          'playWhenReady': playWhenReady ?? playing,
         if (isLinuxDesktop) ...{
           'transportV2': true,
           'seeked': seeked,
@@ -1165,6 +1167,8 @@ class NativePlayer {
         if (value is! bool) return;
         _playing = value;
         _playingCtrl.add(_playing);
+      case 'audioFocusLost':
+        if (!_playWhenReady) onAudioFocusLost?.call();
       case 'playWhenReady':
         final value = event['value'];
         if (value is! bool) return;
