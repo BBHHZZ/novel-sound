@@ -170,7 +170,11 @@ class AudioDownloader extends ValueNotifier<List<AudioDownloadTask>> {
       if (pending.any((entry) => identical(_tasks[entry.$1], entry.$2))) {
         await _store.ensureBook(book);
         for (final (key, task) in pending) {
-          if (identical(_tasks[key], task)) task.prepared = true;
+          if (!identical(_tasks[key], task)) continue;
+          task.prepared = true;
+          // A failed cancellation keeps its file reservation even when the
+          // old task is gone. A fresh enqueue must retry it just like resume.
+          if (_runs[key]?.settled == true) unawaited(_retryBlocked(key));
         }
       }
     } catch (error) {
@@ -449,6 +453,10 @@ class AudioDownloader extends ValueNotifier<List<AudioDownloadTask>> {
     try {
       final ids = <String>{
         ...itemIds,
+        // A cancelled batch hides commits before they enter the cache index.
+        for (final run in _runs.values)
+          if (run.task?.snapshot.bookId == bookId && run.key.toneId == toneId)
+            run.key.itemId,
         for (final task in _tasks.values)
           if (task.snapshot.bookId == bookId && task.snapshot.toneId == toneId)
             task.snapshot.itemId,
@@ -511,6 +519,7 @@ class AudioDownloader extends ValueNotifier<List<AudioDownloadTask>> {
           await _cleanup(run);
         }
         run.cleanupError = null;
+        if (identical(_runs[key], run)) _runs.remove(key);
         final task = _tasks[key];
         if (task != null && task.cleanupBlocked) {
           task.cleanupBlocked = false;
@@ -520,8 +529,12 @@ class AudioDownloader extends ValueNotifier<List<AudioDownloadTask>> {
                 : null,
             clearError: true,
           );
+          // The first cleanup attempt may have invalidated a replacement
+          // task that was already prepared while the old run was closing.
+          if (task.snapshot.status == AudioDownloadStatus.waiting) {
+            unawaited(_prepareForResume(key, task));
+          }
         }
-        if (identical(_runs[key], run)) _runs.remove(key);
       } catch (error) {
         run.cleanupError = error;
         rethrow;

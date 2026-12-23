@@ -234,7 +234,11 @@ class DramaDownloader extends ValueNotifier<List<DramaDownloadTask>> {
       if (pending.any((entry) => identical(_tasks[entry.$1], entry.$2))) {
         await _store.ensureCatalogue(drama);
         for (final (key, task) in pending) {
-          if (identical(_tasks[key], task)) task.prepared = true;
+          if (!identical(_tasks[key], task)) continue;
+          task.prepared = true;
+          // A failed cancellation keeps its file reservation even when the
+          // old task is gone. A fresh enqueue must retry it just like resume.
+          if (_runs[key]?.settled == true) unawaited(_retryBlocked(key));
         }
       }
     } catch (error) {
@@ -529,7 +533,11 @@ class DramaDownloader extends ValueNotifier<List<DramaDownloadTask>> {
       for (final entry in itemIdsBySeries.entries)
         entry.key: entry.value.toSet(),
     };
-    for (final task in _tasks.values) {
+    // A series with only its first episode committing may be absent from
+    // both the cache index and the visible tasks after cancellation.
+    for (final task in _tasks.values.followedBy(
+      _runs.values.map((run) => run.task).whereType<_MutableTask>(),
+    )) {
       if (matches(task.catalogue)) {
         (ids[task.snapshot.seriesId] ??= {}).add(task.snapshot.itemId);
       }
@@ -575,6 +583,7 @@ class DramaDownloader extends ValueNotifier<List<DramaDownloadTask>> {
           await _cleanup(run);
         }
         run.cleanupError = null;
+        if (identical(_runs[key], run)) _runs.remove(key);
         final task = _tasks[key];
         if (task != null && task.cleanupBlocked) {
           task.cleanupBlocked = false;
@@ -584,8 +593,12 @@ class DramaDownloader extends ValueNotifier<List<DramaDownloadTask>> {
                 : null,
             clearError: true,
           );
+          // The first cleanup attempt may have invalidated a replacement
+          // task that was already prepared while the old run was closing.
+          if (task.snapshot.status == DramaDownloadStatus.waiting) {
+            unawaited(_prepareForResume(key, task));
+          }
         }
-        if (identical(_runs[key], run)) _runs.remove(key);
       } catch (error) {
         run.cleanupError = error;
         rethrow;
