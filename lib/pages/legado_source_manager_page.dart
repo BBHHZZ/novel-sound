@@ -294,9 +294,13 @@ class _LegadoSourceManagerPageState extends State<LegadoSourceManagerPage> {
     for (final src in targets) {
       if (!mounted) return;
       final res = await validator(src);
-      await _store.recordCheckResult(res);
+      final applied = await _store.recordCheckResult(res, checked: src);
       if (!mounted) return;
       setState(() {
+        if (!applied) {
+          _checkTotal--;
+          return;
+        }
         _checkedCount++;
         if (!res.ok) _failedCount++;
       });
