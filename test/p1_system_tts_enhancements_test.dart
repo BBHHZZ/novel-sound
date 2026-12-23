@@ -492,6 +492,85 @@ void main() {
     },
   );
 
+  test(
+    'Android HTTP TTS permanent focus loss permits one-tap resume',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(
+        pathChannel,
+        (_) async => Directory.systemTemp.path,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(pathChannel, null));
+      final notices = <Map>[];
+      messenger.setMockMethodCallHandler(_playerMethods, (call) async {
+        if (call.method == 'startListenForeground') {
+          notices.add(call.arguments as Map);
+        }
+        return null;
+      });
+      final players = <ControlledNativePlayer>[];
+      final playback = SystemTtsPlayback(
+        SystemTtsBook(
+          bookId: 'http-focus',
+          title: '朗读焦点测试',
+          chapters: [Chapter(itemId: '1', title: '第一章', volumeName: '')],
+          startIndex: 0,
+          initialContent: ChapterContent.fromCacheText('第一段。第二段。'),
+          historyStore: MemoryReaderStore(),
+        ),
+        httpRule: const LegadoHttpTtsRule(
+          id: '1',
+          name: 'mock',
+          urlRule: 'https://example.invalid',
+        ),
+        httpSynthesizer: _TestSynthesizer(),
+        httpPlayerFactory: () {
+          final player = ControlledNativePlayer();
+          players.add(player);
+          return player;
+        },
+        beforePlay: () async {},
+        onStop: () {},
+      );
+      addTearDown(playback.close);
+      Future<void> until(bool Function() ready) async {
+        final watch = Stopwatch()..start();
+        while (!ready() &&
+            playback.error == null &&
+            watch.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(playback.error, isNull);
+        expect(ready(), isTrue);
+      }
+
+      playback.start();
+      await until(() => players.isNotEmpty && players.first.isPlaying);
+      final first = players.first;
+      first.emitPosition(const Duration(seconds: 60));
+      final progress = playback.progress;
+      expect(progress, greaterThan(0));
+      // Media3 stops playback before emitting its permanent focus-loss event.
+      await first.pause();
+      first.onAudioFocusLost!();
+      await until(() => !playback.wantPlay && first.disposed);
+      await until(
+        () => notices.isNotEmpty && notices.last['playWhenReady'] == false,
+      );
+      expect(notices.last['playing'], isFalse);
+      expect(playback.progress, progress);
+      await playback.resume();
+      await until(() => players.length == 2 && players.last.isPlaying);
+      expect(playback.wantPlay, isTrue);
+      // A delayed event from the disposed decoder cannot stop its successor.
+      first.onAudioFocusLost!();
+      expect(playback.wantPlay, isTrue);
+      expect(players.last.isPlaying, isTrue);
+    },
+  );
+
   for (final http in [false, true]) {
     test(
       'desktop speech applies listening volume before output and during playback (http=$http)',

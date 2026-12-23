@@ -16,11 +16,13 @@ void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
     entry['heardChapterIds'] = completed;
   }
   final timer = entry.remove('sleepStop');
+  final stopTime = entry.remove('sleepStopTime');
   final stops = old['sleepStops'];
   if (timer is String) {
     entry['sleepStops'] = <Map>[
       {
-        'time': entry['time'],
+        // Position history can keep an older time when its position is unchanged.
+        'time': stopTime is int ? stopTime : entry['time'],
         'label': timer,
         'chapter': entry['chapterTitle'],
         'position': entry['position'],

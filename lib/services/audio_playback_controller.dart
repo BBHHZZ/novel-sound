@@ -181,7 +181,7 @@ class _AudioPlaybackController extends ChangeNotifier
   AudioSkipPoints _detected = AudioSkipPoints.none;
   int? _detectedGeneration;
   int? _introGeneration;
-  int? _outroBypassGeneration;
+  ({int generation, Duration target})? _outroSeek;
 
   void _detectRepeats() {
     if (_subtitlesEstimated ||
@@ -1255,7 +1255,10 @@ class _AudioPlaybackController extends ChangeNotifier
     _saveTimer?.cancel();
     _listenTime.stop();
     if (persistCurrent) unawaited(_persistProgress());
-    final released = _releasePlayer();
+    final released = _releasePlayer(
+      preserveMediaIntent:
+          isIOSPlatform && (automaticAdvance || automaticRetry),
+    );
     _update(() {
       _index = index;
       _loading = true;
@@ -1276,6 +1279,7 @@ class _AudioPlaybackController extends ChangeNotifier
           (_advancing ? _wantPlay : autoplay) &&
           (_appActive || AudioPreferences.instance.backgroundPlayback.value);
     });
+    if (_advancing && isIOSPlatform) _syncForeground();
     _publishReadAlong();
     _publishMoreState();
     unawaited(_loadExcerpt(chapterId));
@@ -1938,11 +1942,18 @@ class _AudioPlaybackController extends ChangeNotifier
         _publishReadAlong();
         // 片尾跳过：进入尾部区间就按「本章播完」处理，复用同一条完成路径，
         // 用 _skipOutroFired 挡住重复触发。
+        // The latest seek may have preceded the asynchronous subtitle track.
+        // Evaluate it against this generation's detected outro on every tick.
+        final seek = _outroSeek;
+        final bypassOutro =
+            seek != null &&
+            seek.generation == generation &&
+            _detected.atOutro(seek.target, _duration);
         if (!_completed &&
             !_skipOutroFired &&
             (_skipPoints.atOutro(_position.value, _duration) ||
                 (smart &&
-                    _outroBypassGeneration != generation &&
+                    !bypassOutro &&
                     _skipPoints.outroSeconds == 0 &&
                     _detected.atOutro(_position.value, _duration)))) {
           _skipOutroFired = true;
@@ -2043,6 +2054,7 @@ class _AudioPlaybackController extends ChangeNotifier
     final seconds =
         _listenTime.elapsedMicroseconds / Duration.microsecondsPerSecond;
     _listenTime.reset();
+    final now = DateTime.now().millisecondsSinceEpoch;
     return _history.save({
       'id': _bookId,
       'bookId': _bookId,
@@ -2052,6 +2064,7 @@ class _AudioPlaybackController extends ChangeNotifier
       'chapterId': _chapters[index].itemId,
       'chapterTitle': _chapters[index].title,
       'sleepStop': ?sleepStop,
+      if (sleepStop != null) 'sleepStopTime': now,
       'episodeId': _chapters[index].itemId,
       'episode': index,
       // Lets the cold-start capsule show whole-book progress.
@@ -2069,11 +2082,11 @@ class _AudioPlaybackController extends ChangeNotifier
       'autoAdvance': _autoAdvance,
       'inShelf': _inShelf,
       'completed': _completed,
-      'time': DateTime.now().millisecondsSinceEpoch,
+      'time': now,
     }, listenedSeconds: seconds);
   }
 
-  Future<void> _releasePlayer() {
+  Future<void> _releasePlayer({bool preserveMediaIntent = false}) {
     final player = _player;
     _player = null;
     _activeIndex = null;
@@ -2086,7 +2099,13 @@ class _AudioPlaybackController extends ChangeNotifier
       await Future.wait(cancellations);
       if (player == null) return;
       try {
-        if (player.isCreated) await player.pause();
+        if (player.isCreated) {
+          if (preserveMediaIntent) {
+            await player.pauseForHandoff();
+          } else {
+            await player.pause();
+          }
+        }
       } catch (_) {
         // Release still has to run if the platform cannot acknowledge pause.
       }
@@ -2315,10 +2334,8 @@ class _AudioPlaybackController extends ChangeNotifier
     final generation = _generation;
     final seekGeneration = ++_seekGeneration;
     final target = _boundedPosition(position, _duration);
-    // 用户特意拖到片尾时，让这一段照常播放。
-    _outroBypassGeneration = _detected.atOutro(target, _duration)
-        ? generation
-        : null;
+    // 用户可能在本章字幕返回前就拖到片尾。保留目标，等检测完成再判断。
+    _outroSeek = (generation: generation, target: target);
     _seekPreview.value = target.inMilliseconds.toDouble();
     _publishReadAlong();
     try {

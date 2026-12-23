@@ -65,6 +65,36 @@ void main() {
     expect(stats.stops.single.seconds, 45);
   });
 
+  test('定时停止保存实际发生时间，不随未改变的听书进度时间回退', () async {
+    await store.init();
+    final positionTime = DateTime(2026, 9, 8, 23, 59);
+    final stopTime = DateTime(2026, 9, 9);
+    final audio = scopedHistoryStore(store, 'audio');
+    // Same-position writes can retain the previous resume timestamp.
+    await audio.addHistory({
+      'id': 'a',
+      'title': '听书',
+      'chapterId': '1',
+      'chapterTitle': '第1章',
+      'position': 45.0,
+      'time': positionTime.millisecondsSinceEpoch,
+      'sleepStop': '10 分钟',
+      'sleepStopTime': stopTime.millisecondsSinceEpoch,
+    });
+    await Hive.close();
+    await store.init();
+    final history = store.historySnapshot();
+    expect(history.single['time'], positionTime.millisecondsSinceEpoch);
+    expect(history.single.containsKey('sleepStopTime'), isFalse);
+    final stats = ListeningStats(
+      history: history,
+      times: store.readTimeSnapshot(),
+      kinds: store.readTimeKindSnapshot(),
+      today: stopTime,
+    );
+    expect(stats.stops.single.at, stopTime);
+  });
+
   test('history snapshot is empty after Hive closes', () async {
     await store.init();
     await store.addHistory({'id': 'book', 'title': 'Book', 'time': 100});

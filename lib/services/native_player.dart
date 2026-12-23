@@ -666,7 +666,16 @@ class NativePlayer {
 
   Future<void> pauseForInterruption() => _setPlayWhenReady(false);
 
-  Future<void> _setPlayWhenReady(bool value) async {
+  /// Stop the outgoing decoder without revoking the shared iOS session's
+  /// playback intent. The listening controller owns that intent throughout
+  /// an automatic chapter transition, including while no decoder exists.
+  Future<void> pauseForHandoff() =>
+      _setPlayWhenReady(false, updateIosSession: false);
+
+  Future<void> _setPlayWhenReady(
+    bool value, {
+    bool updateIosSession = true,
+  }) async {
     if (_disposed) return;
     final generation = ++_playWhenReadyGeneration;
     final previous = _playWhenReady;
@@ -695,7 +704,9 @@ class NativePlayer {
         _desktopPlaybackTarget = this;
       }
       await _invoke(value ? 'play' : 'pause');
-      if (!_disposed && generation == _playWhenReadyGeneration) {
+      if (updateIosSession &&
+          !_disposed &&
+          generation == _playWhenReadyGeneration) {
         await IosAudioSession.setPlaying(owner: iosMediaOwner, playing: value);
       }
       if (!value && !_instances.values.any((player) => player.playWhenReady)) {

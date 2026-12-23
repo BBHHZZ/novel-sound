@@ -1312,6 +1312,13 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       final player = _httpPlayerFactory()..iosMediaOwner = _mediaOwner;
       final generation = _httpPlayerGeneration;
       _httpPlayer = player;
+      player.onAudioFocusLost = () {
+        if (_current(token) &&
+            generation == _httpPlayerGeneration &&
+            identical(_httpPlayer, player)) {
+          unawaited(_stopForFocusLoss());
+        }
+      };
       _httpCompleteSubscription = player.completedStream.listen((completed) {
         if (completed) {
           unawaited(_httpUtteranceDone(token, generation, id, player));
@@ -1340,6 +1347,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       }
       await player.play();
       if (!_current(token) || request.isCancelled) return;
+      if (!player.playWhenReady) {
+        await _stopForFocusLoss();
+        return;
+      }
       loading = false;
       _publish();
     } catch (error) {
@@ -1671,6 +1682,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     _pendingFocusResume = false;
     _ready = false;
     await _halt(keepFocus: false);
+    await _persistProgress();
   }
 
   /// [keepFocus] 为真时停朗读但**不放弃音频焦点**：一旦弃了，系统在对方
