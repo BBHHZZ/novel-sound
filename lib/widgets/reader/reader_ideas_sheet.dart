@@ -517,7 +517,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
       return _CommentSkeleton(mutedColor: _mutedColor, hideImages: _hideImages);
     }
     if (_failed) {
-      return Center(
+      return _centeredStatus(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Column(
@@ -1735,6 +1735,12 @@ class _CommentSkeleton extends StatelessWidget {
 /// 「期待你的第一条评论」. The artwork here is the in-text bubble mask the reader
 /// already ships (`assets/images/bubble/`), tinted with the theme accent — no
 /// new external image.
+// A quote can leave less room than the empty or retry state in short windows.
+Widget _centeredStatus({Key? key, required Widget child}) => Center(
+  key: key,
+  child: SingleChildScrollView(primary: false, child: child),
+);
+
 class _EmptyIdeas extends StatelessWidget {
   const _EmptyIdeas({required this.mutedColor, required this.accentColor});
 
@@ -1743,7 +1749,7 @@ class _EmptyIdeas extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
+    return _centeredStatus(
       key: const Key('reader-ideas-empty'),
       child: Column(
         mainAxisSize: MainAxisSize.min,

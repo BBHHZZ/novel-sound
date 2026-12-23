@@ -14,6 +14,7 @@ import 'package:fqapp/services/chapter_text_formatter.dart';
 import 'package:fqapp/services/reader_bookmark_store.dart';
 import 'package:fqapp/services/reader_menu_settings.dart';
 import 'package:fqapp/widgets/desktop_shell_scope.dart';
+import 'package:fqapp/services/reader_preferences.dart';
 import 'package:fqapp/widgets/reader/reader_directory_sheet.dart';
 import 'package:fqapp/widgets/reader/reader_ideas_panel.dart';
 import 'package:fqapp/widgets/reader/reader_ideas_sheet.dart';
@@ -716,6 +717,93 @@ void main() {
       final view = page(t);
       final block = view.layout.blocks.firstWhere((b) => b.paraIndex == 53);
       expect(view.pageIndex, view.layout.pageForOffset(block.start));
+    });
+  }
+  for (final seek in [false, true]) {
+    testWidgets('两章同屏返回保留分界线位置，选章=$seek', (t) async {
+      await open(t, scroll: true, joined: true, chapterSeek: seek);
+      if (!seek) await tap(t, find.text('17'));
+      ReaderJoinedScrollState joined() =>
+          t.state<ReaderJoinedScrollState>(find.byType(ReaderJoinedScroll));
+      joined().jumpToChapterOffset(
+        0,
+        joined().position!.chapter.layout.maxScroll - 25,
+      );
+      await pumpReaderAndSettle(t);
+      joined().jumpToChapterOffset(1, -360);
+      await pumpReaderAndSettle(t);
+      expect(chapter(t), 0);
+      final before = joined().position!.scroll;
+      final max = joined().position!.chapter.layout.maxScroll;
+      if (seek) {
+        final slider = t.getRect(key('reader-chapter-seek'));
+        final drag = await t.startGesture(
+          slider.centerLeft + const Offset(10, 0),
+          kind: PointerDeviceKind.mouse,
+        );
+        await drag.moveTo(slider.centerRight - const Offset(10, 0));
+        await drag.up();
+        await pumpReaderAndSettle(t);
+        expect(chapter(t), 2);
+      } else {
+        await tap(t, key('reader-ideas-quote'));
+      }
+      expect(back, findsOneWidget);
+      await alt(t);
+      final after = joined().position!.scroll;
+      expect(before, greaterThan(max));
+      expect(after, closeTo(before, 1));
+    });
+  }
+  testWidgets('章末空桶回退时引用与实际评论段落一致', (t) async {
+    await open(
+      t,
+      docked: false,
+      scroll: true,
+      short: true,
+      loadIdeas: (_) async => const ChapterIdeas(
+        paragraphs: [
+          ParagraphIdeas(paraIndex: 1, count: 17),
+          ParagraphIdeas(paraIndex: 2, count: 0),
+        ],
+      ),
+    );
+    await tap(t, key('reader-scroll-chapter-comments'));
+    final quote = t.widget<ReaderIdeasSheet>(comments).quote;
+    expect(calls, ['a-1']);
+    expect(quote, contains('第 1 段'));
+  });
+
+  for (final show in [false, true]) {
+    testWidgets('empty sheet quote $show', (t) async {
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 460,
+              width: 640,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: ReaderIdeasPanel(
+                  initialFactor: 0.45,
+                  handleColor: Colors.black,
+                  child: ReaderIdeasSheet(
+                    quote: show ? '长段落' * 60 : null,
+                    ideas: const ChapterIdeas(
+                      paragraphs: [ParagraphIdeas(paraIndex: 1, count: 1)],
+                    ),
+                    preset: ReaderThemePreset.light,
+                    loadComments: (_, _) async =>
+                        const BookCommentPage(comments: []),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
     });
   }
 }

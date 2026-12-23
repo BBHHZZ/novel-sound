@@ -521,6 +521,12 @@ extension _ReaderPageIdeas on _ReaderPageState {
     // scrolling the bubble may belong to a neighbouring chapter.
     String? bottomQuote;
     if (isMediaDesktop) {
+      // Match the sheet's fallback before deriving the quote, reply loader
+      // and discussion cache key. A chapter-end bucket may have zero ideas.
+      if (focusParaIndex == null ||
+          ideaSnapshot.forParagraph(focusParaIndex)?.hasIdeas != true) {
+        focusParaIndex = ideaSnapshot.withIdeas.firstOrNull?.paraIndex;
+      }
       final discussion = _desktopDiscussion(
         chapter,
         ideaSnapshot,
