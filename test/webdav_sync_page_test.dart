@@ -52,6 +52,94 @@ void main() {
     },
   );
 
+  testWidgets('Jianguoyun suggests compat without silently changing settings', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 920);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = _FakeSyncStore(
+      initial: {
+        'provider': 'webdav',
+        'endpoint': 'https://dav.jianguoyun.com/dav/',
+        'username': 'reader',
+        'password': 'app-code',
+        'allowInsecureTls': 'true',
+      },
+    );
+    final opened = <Map<String, String>>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SyncSetupPage(
+          provider: 'webdav',
+          store: store,
+          openSession: (values) async {
+            opened.add(values);
+            return _FakeSyncSession(values);
+          },
+          login: (_) async => null,
+        ),
+      ),
+    );
+    expect(find.textContaining('第三方应用密码'), findsOneWidget);
+    expect(find.textContaining('公共网盘'), findsOneWidget);
+    expect(store.configured, isEmpty);
+    expect(opened, isEmpty);
+    await tester.tap(find.text('切换到兼容模式'));
+    await tester.pumpAndSettle();
+    expect(find.text('切换到兼容模式'), findsNothing);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    await tester.ensureVisible(find.text('登录并继续'));
+    await tester.tap(find.text('登录并继续'));
+    await tester.pumpAndSettle();
+    expect(opened.single['provider'], 'webdav-compat');
+    expect(opened.single['password'], 'app-code');
+    expect(opened.single['allowInsecureTls'], 'false');
+    expect(find.textContaining('独立的可写文件夹'), findsOneWidget);
+    await tester.tap(find.text('使用此目录'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('临时文件'), findsOneWidget);
+    expect(store.configured, isEmpty);
+    await tester.ensureVisible(find.text('保存并启用'));
+    await tester.tap(find.text('保存并启用'));
+    await tester.pumpAndSettle();
+    expect(store.configured.single['provider'], 'webdav-compat');
+    expect(
+      store.configured.single['endpoint'],
+      'https://dav.jianguoyun.com/dav/',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('WebDAV host hint follows edits and excludes lookalike domains', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SyncSetupPage(
+          provider: 'webdav',
+          store: _FakeSyncStore(),
+          openSession: (values) async => _FakeSyncSession(values),
+          login: (_) async => null,
+        ),
+      ),
+    );
+    final field = find.byKey(const ValueKey('sync-field-服务器地址'));
+    for (final host in [
+      'dav.jianguoyun.com.example.org',
+      'DAV.JIANGUOYUN.COM.',
+      'other.example',
+    ]) {
+      await tester.enterText(field, 'https://$host/dav/');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('切换到兼容模式'),
+        host.startsWith('DAV.') ? findsOneWidget : findsNothing,
+      );
+    }
+  });
+
   group('WebDAV skip HTTPS certificate verification UI', () {
     testWidgets(
       'defaults off, shows risk confirmation, resets on server host change, '

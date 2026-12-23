@@ -1951,7 +1951,40 @@ Future<void> _expectSyncSkipsUnchangedRecords(
   };
   await http.runWithClient(() async {
     final preview = await service.previewWebDav(connection);
-    await service.configure({...connection, 'webdavPreview': preview.revision});
+    expect(dav.probe.writes, 0);
+    final prior = Map.of(service.config);
+    final attempted = {...connection, 'webdavPreview': preview.revision};
+    for (final provider in ['webdav', 'webdav-compat']) {
+      final requests = <String>[];
+      await http.runWithClient(
+        () async {
+          await expectLater(
+            service.configure({...attempted, 'provider': provider}),
+            throwsA(
+              isA<SyncFailure>().having(
+                (e) => e.message,
+                'write',
+                allOf(contains('目录不可写'), contains('403')),
+              ),
+            ),
+          );
+        },
+        () => MockClient((request) async {
+          if (!request.url.pathSegments.last.startsWith('fqapp-probe-')) {
+            expect(request.method, 'GET');
+            return http.Response('', 404);
+          }
+          requests.add(request.method);
+          return http.Response('', request.method == 'GET' ? 404 : 403);
+        }),
+      );
+      expect(requests, ['GET', 'PUT']);
+      expect(service.config, prior);
+      expect(service.enabled, isFalse);
+    }
+    await service.configure(attempted);
+    expect(dav.probe.writes, 1);
+    expect(dav.probe.bytes, isNull);
     await service.sync();
     expect(service.status, '同步完成');
 
@@ -2121,10 +2154,18 @@ class _DelayedSecureStorage extends TestFlutterSecureStoragePlatform {
 class _TestDav {
   final public = _TestDavResource();
   final journal = _TestDavResource();
+  final probe = _TestDavResource();
   final log = <String>[];
   bool offline = false;
 
   http.Client client() => MockClient((request) {
+    if (request.url.pathSegments.last.startsWith('fqapp-probe-')) {
+      if (request.method == 'DELETE') {
+        probe.remove();
+        return Future.value(http.Response('', 204));
+      }
+      return probe.handle(request, offline);
+    }
     final metadata = request.url.pathSegments.last == WebDavClient.metadataName;
     log.add('${metadata ? 'journal' : 'public'} ${request.method}');
     return (metadata ? journal : public).handle(request, offline);

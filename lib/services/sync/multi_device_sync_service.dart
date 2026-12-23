@@ -534,11 +534,17 @@ class MultiDeviceSyncService extends ChangeNotifier
   }
 
   @override
-  Future<void> configure(Map<String, String> config) async {
+  Future<void> configure(Map<String, String> config) =>
+      _saveConfiguration(config, verifyAccess: true);
+
+  Future<void> _saveConfiguration(
+    Map<String, String> config, {
+    required bool verifyAccess,
+  }) async {
     if (_configuring) throw const SyncFailure('请等待当前同步设置保存完成');
     _configuring = true;
     try {
-      await _configure(config);
+      await _configure(config, verifyAccess: verifyAccess);
     } finally {
       _configuring = false;
       _updateWebDavPolling(WidgetsBinding.instance.lifecycleState);
@@ -546,7 +552,10 @@ class MultiDeviceSyncService extends ChangeNotifier
     if (enabled) unawaited(_autoSync());
   }
 
-  Future<void> _configure(Map<String, String> config) async {
+  Future<void> _configure(
+    Map<String, String> config, {
+    required bool verifyAccess,
+  }) async {
     if (!ready) throw const SyncFailure('本机同步存储尚未准备好');
     final submitted = Map<String, String>.of(config);
     final previewRevision = submitted.remove('webdavPreview');
@@ -596,6 +605,18 @@ class MultiDeviceSyncService extends ChangeNotifier
         if (previewRevision == null ||
             (await _previewWebDav(effective)).revision != previewRevision) {
           throw const SyncFailure('同步数据已变化，请重新预览后再保存');
+        }
+      }
+      if (verifyAccess &&
+          isWebDavProvider(key) &&
+          effective['enabled'] == 'true') {
+        final client = WebDavClient(_upstreamConfig(effective));
+        try {
+          await client.verifyAccess(compatible: key == 'webdav-compat');
+        } on WebDavException catch (error) {
+          throw SyncFailure(error.message);
+        } finally {
+          client.close();
         }
       }
       final next = {
@@ -693,7 +714,10 @@ class MultiDeviceSyncService extends ChangeNotifier
       _activeTransport?.close();
       _activeUpstream?.close();
     }
-    await configure({..._config, 'enabled': '$value'});
+    await _saveConfiguration({
+      ..._config,
+      'enabled': '$value',
+    }, verifyAccess: false);
   }
 
   Future<void> _saveProviderConfigs() => _secrets.write(
