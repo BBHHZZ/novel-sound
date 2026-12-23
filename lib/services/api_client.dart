@@ -31,6 +31,7 @@ import '../models/reader_video_match.dart';
 import '../models/category_front.dart';
 import '../models/search_discovery.dart';
 import '../models/series_detail.dart';
+import '../models/drama_cast_index.dart';
 import '../models/ugc_story.dart';
 import 'app_log.dart';
 import 'drama_contract.dart';
@@ -1623,6 +1624,7 @@ class ApiClient {
       if (strict && detail.isEmpty) {
         throw const ApiException('剧集详情暂时无法加载');
       }
+      DramaCastIndex.session.record(seriesId, detail);
       return detail;
     } on Exception {
       if (strict) rethrow;
@@ -1654,6 +1656,7 @@ class ApiClient {
       final end = (start + step) > ids.length ? ids.length : start + step;
       out.addAll(await _seriesDetailBatchChunk(ids.sublist(start, end)));
     }
+    out.forEach(DramaCastIndex.session.record);
     return out;
   }
 
@@ -2220,8 +2223,9 @@ Map<String, dynamic> _decodeEnvelope(int statusCode, List<int> bodyBytes) {
     );
   }
   final decoded = jsonDecode(utf8.decode(bodyBytes));
-  if (decoded is! Map)
+  if (decoded is! Map) {
     throw const ApiException('响应格式错误', category: ApiFailure.malformed);
+  }
   final payload = Map<String, dynamic>.from(decoded);
   // The web bridge uses code=200; REST upstream-compatible endpoints use
   // code=0. Both are successful envelopes.

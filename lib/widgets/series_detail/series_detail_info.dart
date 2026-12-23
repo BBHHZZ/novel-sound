@@ -1,4 +1,5 @@
 import '../../services/poster_cache.dart';
+import '../../pages/drama_cast_page.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -86,7 +87,10 @@ class _SeriesDetailIntroSectionState extends State<SeriesDetailIntroSection> {
       children: [
         for (var i = 0; i < widget.cast.length; i++) ...[
           if (i > 0) const SizedBox(width: 14),
-          _castMember(palette, widget.cast[i]),
+          InkWell(
+            onTap: () => DramaCastPage.open(context, widget.cast[i]),
+            child: _castMember(palette, widget.cast[i]),
+          ),
         ],
       ],
     ),

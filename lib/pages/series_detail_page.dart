@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../models/drama_cast_index.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -148,6 +149,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
     final initial = widget.initialDetail;
     if (initial != null && !initial.isEmpty) {
       _detail = initial;
+      DramaCastIndex.session.record(widget.seriesId, initial);
       _detailDone = true;
     }
     unawaited(_loadHistory());
