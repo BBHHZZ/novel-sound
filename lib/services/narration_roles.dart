@@ -70,8 +70,9 @@ class NarrationRoles {
               a == narrator ||
               aliases.containsValue(a) ||
               aliases[a] != null && aliases[a] != name,
-        ))
+        )) {
       throw const FormatException('别名重复或存在循环');
+    }
     aliases.removeWhere((_, target) => target == name);
     for (final a in list) {
       aliases[a] = name;
@@ -145,8 +146,9 @@ class NarrationRoles {
   void importCast(String input, Set<String> available) {
     if (input.length > 64000) throw const FormatException();
     final data = jsonDecode(input);
-    if (data is! Map || data['version'] != 1 || data['voices'] is! Map)
+    if (data is! Map || data['version'] != 1 || data['voices'] is! Map) {
       throw const FormatException();
+    }
     final candidate = NarrationRoles(bookId, chapterId, '', engine);
     candidate._readIdentity(data);
     for (final e in (data['voices'] as Map).entries) {
@@ -155,8 +157,9 @@ class NarrationRoles {
           e.key.length > 24 ||
           e.value is! String ||
           e.key == narrator ||
-          candidate.aliases.containsKey(e.key))
+          candidate.aliases.containsKey(e.key)) {
         throw const FormatException();
+      }
       if (available.contains(e.value)) candidate.voices[e.key] = e.value;
     }
     aliases
@@ -183,8 +186,9 @@ class NarrationRoles {
     if (data is! Map ||
         data['names'] is! List ||
         data['aliases'] is! Map ||
-        data['profiles'] is! Map)
+        data['profiles'] is! Map) {
       throw const FormatException();
+    }
     for (final name in data['names']) {
       if (!valid(name)) throw const FormatException();
       remembered.add(name);
@@ -192,13 +196,15 @@ class NarrationRoles {
     for (final entry in (data['aliases'] as Map).entries) {
       if (!valid(entry.key) ||
           !valid(entry.value) ||
-          data['aliases'].containsKey(entry.value))
+          data['aliases'].containsKey(entry.value)) {
         throw const FormatException();
+      }
       aliases[entry.key] = entry.value;
     }
     for (final entry in (data['profiles'] as Map).entries) {
-      if (!valid(entry.key) || !valid(entry.value))
+      if (!valid(entry.key) || !valid(entry.value)) {
         throw const FormatException();
+      }
       profiles[entry.key] = entry.value;
     }
   }
@@ -301,6 +307,12 @@ class NarrationRoles {
     ..aliases.addAll(aliases)
     ..manual.addAll(manual)
     ..inferred.addAll(inferred);
+
+  Map<String, String> get speakerHints => {
+    ...Map.fromEntries(aliases.entries.take(40)),
+    for (final name in cast.where((n) => n != fallback).take(40))
+      name: canonical(name),
+  };
 
   Map<int, String> get contexts {
     final result = <int, String>{};

@@ -367,6 +367,29 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
+  testWidgets('自动切章开始播放后仍可撤销片尾跳过', (tester) async {
+    final first = _NativeEndingPlayer();
+    final second = _NativeEndingPlayer();
+    final requests = <String>[];
+    await AudioPreferences.instance.setSkipOutroSeconds('boundary-book', 12);
+    await _mount(
+      tester,
+      player: first,
+      secondPlayer: second,
+      sourceRequests: requests,
+    );
+    first.emitPosition(const Duration(seconds: 109));
+    await _flush(tester);
+    await _flush(tester);
+    second.emitPosition(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(requests.last, '2');
+    await tester.tap(find.text('撤销'));
+    await _flush(tester);
+    await _flush(tester);
+    expect(requests.last, '1');
+  });
+
   for (final smart in [true, false]) {
     testWidgets('同音色连续两章只在启用时跳过重复首尾 smart=$smart', (tester) async {
       final first = _NativeEndingPlayer();

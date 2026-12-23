@@ -137,8 +137,9 @@ extension _ListeningTools on _AudioPageState {
     if (!mounted ||
         _session != session ||
         session._closed ||
-        id != session._bookId)
+        id != session._bookId) {
       return;
+    }
     final marks = <AudioBookmark>[];
     final points = history?['listeningPoints'];
     final start = history?['lastSleepStart'];
@@ -150,8 +151,9 @@ extension _ListeningTools on _AudioPageState {
       if (p['chapterId'] is! String ||
           p['toneId'] is! String ||
           p['position'] is! num ||
-          p['time'] is! int)
+          p['time'] is! int) {
         continue;
+      }
       final value = p['position'] as num;
       if (!value.isFinite || value < 0 || value > 864000) continue;
       marks.add(
@@ -230,7 +232,8 @@ extension _ListeningTools on _AudioPageState {
           ),
       ],
     );
-    if (selected != null && mounted && _session == session)
+    if (selected != null && mounted && _session == session) {
       await _goToMark(session, selected);
+    }
   }
 }

@@ -12,8 +12,9 @@ Future<AudioSkipPoints> matchLocalAudio(
   String current,
   Duration duration,
 ) async {
-  if (previous == current || duration.inSeconds < 60)
+  if (previous == current || duration.inSeconds < 60) {
     return AudioSkipPoints.none;
+  }
   try {
     return await Isolate.run(() => _match(previous, current, duration));
   } on Exception {
@@ -108,8 +109,9 @@ AudioSkipPoints _match(String previous, String current, Duration duration) {
         variation.length < 24 ||
         s < 3 ||
         s > 90 ||
-        s * 5 > duration.inSeconds)
+        s * 5 > duration.inSeconds) {
       return 0;
+    }
     return s;
   }
 

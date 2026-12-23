@@ -49,6 +49,9 @@ import '../services/fair_memory.dart';
 import '../services/library_store.dart';
 import '../services/listening_session.dart';
 import '../services/listening_options.dart';
+import '../services/listening_review.dart';
+import '../services/reader_ai_features.dart';
+import '../services/ai_reading/ai_client.dart' show AiNetworkException;
 import '../services/platform_channel.dart' show AppEventChannel;
 import '../services/media_history_store.dart';
 import '../services/native_player.dart';
@@ -91,6 +94,7 @@ import 'system_tts_settings_page.dart';
 part 'audio_listening_layout.dart';
 part '../widgets/audio/audio_bookmarks.dart';
 part '../widgets/audio/listening_tools.dart';
+part '../widgets/audio/listening_review_sheet.dart';
 part '../widgets/audio/offline_transcript_sheet.dart';
 part '../services/audio_playback_guard.dart';
 part '../services/audio_skip_actions.dart';
@@ -542,8 +546,9 @@ class _AudioPageState extends State<AudioPage> {
   void dispose() {
     final session = _session;
     session?.removeListener(_changed);
-    if (session != null && session._onSkip == _displaySkip)
+    if (session != null && session._onSkip == _displaySkip) {
       session._onSkip = null;
+    }
     session?._readAlong.removeListener(_onReadAlongChanged);
     if (session != null && !session._closed) {
       unawaited(session._persistProgress());
@@ -1703,6 +1708,14 @@ class _AudioPageState extends State<AudioPage> {
                             onTap: () {
                               Navigator.pop(context);
                               unawaited(_showListeningTools());
+                            },
+                          ),
+                          SettingsRow(
+                            icon: LucideIcons.sparkles,
+                            title: 'AI 听书回顾',
+                            onTap: () {
+                              Navigator.pop(context);
+                              unawaited(_showReview());
                             },
                           ),
                           SettingsRow(

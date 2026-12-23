@@ -7,6 +7,7 @@ class _AudioPlaybackController extends ChangeNotifier
   _AudioPlaybackController(this.request);
   final AudioPage request;
   final _options = ListeningOptions();
+  final _review = ListeningReview();
   int? _pausedAt;
   bool _closed = false;
   Future<void>? _closing;
@@ -227,6 +228,8 @@ class _AudioPlaybackController extends ChangeNotifier
   _NextAudioChapter? _nextAudio;
   bool _automaticTone = true;
   int? _automaticAdvanceGeneration;
+  // Undo remains available after the first position ack ends automatic retries.
+  int? _lastAdvanceGeneration;
   int? _lateToneLookupGeneration;
   Timer? _sleepTimerTick;
 
@@ -247,8 +250,9 @@ class _AudioPlaybackController extends ChangeNotifier
     if (_closed ||
         !_options.preload ||
         !_options.wifiOnly ||
-        request.sourceLoader != null)
+        request.sourceLoader != null) {
       return;
+    }
     var observed = false;
     void update(List<ConnectivityResult> states) {
       if (_closed || epoch != _networkEpoch) return;
@@ -1177,6 +1181,7 @@ class _AudioPlaybackController extends ChangeNotifier
     _discardNextAudio();
     final generation = ++_generation;
     _automaticAdvanceGeneration = automaticAdvance ? generation : null;
+    _lastAdvanceGeneration = _automaticAdvanceGeneration;
     _resetTrackRecovery(this);
     _cancelTrackRequests();
     final trackCancellation = Completer<void>();
@@ -1311,6 +1316,7 @@ class _AudioPlaybackController extends ChangeNotifier
     _pausedAt = null;
     final generation = ++_generation;
     _automaticAdvanceGeneration = automaticAdvance ? generation : null;
+    _lastAdvanceGeneration = _automaticAdvanceGeneration;
     _cancelTrackRequests();
     final trackCancellation = Completer<void>();
     _trackCancellation = trackCancellation;
@@ -1537,8 +1543,9 @@ class _AudioPlaybackController extends ChangeNotifier
         if (!_current(generation, player)) return;
         if (introSeek == restoredPosition &&
             paragraph == null &&
-            fraction == null)
+            fraction == null) {
           _notifySkip(Duration.zero, restoredPosition);
+        }
       }
       _update(() {
         _activeIndex = _nullableChapterIndex(chapterId);
@@ -2014,6 +2021,25 @@ class _AudioPlaybackController extends ChangeNotifier
         }
         // Notifier-only: the 5Hz tick rebuilds the progress row, not the page.
         _position.value = _boundedPosition(position, _duration);
+        if (!_loading &&
+            player.playing &&
+            _wantPlay &&
+            !player.buffering &&
+            _seekPreview.value == null &&
+            !_subtitlesEstimated &&
+            _subtitles.isNotEmpty &&
+            _activeIndex == _index &&
+            _index >= 0 &&
+            _index < _chapters.length) {
+          _review.observe(
+            _bookId,
+            _chapters[_index].itemId,
+            _subtitles,
+            _position.value,
+          );
+        } else {
+          _review.interrupt();
+        }
         if (_sleepChoice.endOfChapter) _syncFade(this);
         final smart =
             _smartSkip &&
@@ -2032,8 +2058,9 @@ class _AudioPlaybackController extends ChangeNotifier
           final target = Duration(seconds: _detected.introSeconds);
           unawaited(
             _seekTo(target).then((_) {
-              if (_current(generation, player) && _position.value == target)
+              if (_current(generation, player) && _position.value == target) {
                 _notifySkip(position, target);
+              }
             }),
           );
           return;
@@ -2383,8 +2410,9 @@ class _AudioPlaybackController extends ChangeNotifier
     try {
       await (forInterruption ? player.pauseForInterruption() : player.pause());
       if (_current(generation, player)) {
-        if (!forInterruption && !_completed && !_wantPlay)
+        if (!forInterruption && !_completed && !_wantPlay) {
           _pausedAt = DateTime.now().millisecondsSinceEpoch;
+        }
         await _persistProgress(pausedHere: _pausedAt != null);
         _syncForeground();
       }
@@ -2446,6 +2474,7 @@ class _AudioPlaybackController extends ChangeNotifier
   }
 
   Future<void> _seekTo(Duration position) async {
+    _review.interrupt();
     _pausedAt = null;
     _introGeneration = null;
     final player = _player;

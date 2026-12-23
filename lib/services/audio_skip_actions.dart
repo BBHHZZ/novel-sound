@@ -13,8 +13,9 @@ extension _SkipActions on _AudioPlaybackController {
         a == null ||
         b == null ||
         a.keyHex.isNotEmpty ||
-        b.keyHex.isNotEmpty)
+        b.keyHex.isNotEmpty) {
       return;
+    }
     final points = await matchLocalAudio(a.filePath, b.filePath, _duration);
     if (!_current(generation) ||
         !_smartSkip ||
@@ -22,8 +23,9 @@ extension _SkipActions on _AudioPlaybackController {
         _index < 1 ||
         _chapters[_index - 1].itemId != before ||
         _toneId != tone ||
-        _chapters[_index].itemId != item)
+        _chapters[_index].itemId != item) {
       return;
+    }
     if (_detectedGeneration != generation &&
         (_originalSubtitles.isEmpty || _subtitlesEstimated)) {
       _detected = points;
@@ -49,10 +51,11 @@ extension _SkipActions on _AudioPlaybackController {
           _ready) {
         _skipOutroFired = outro;
         await _seekTo(from);
-        if (outro && _current(generation) && !_wantPlay && !_completed)
+        if (outro && _current(generation) && !_wantPlay && !_completed) {
           await _togglePlayback();
+        }
       } else if (outro &&
-          _automaticAdvanceGeneration == _generation &&
+          _lastAdvanceGeneration == _generation &&
           _index == index + 1 &&
           _generation == generation + 1 &&
           _seekGeneration == seek + 1) {

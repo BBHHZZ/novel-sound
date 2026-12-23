@@ -2,11 +2,72 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/models/audio_extra.dart';
 import 'package:fqapp/services/listening_options.dart';
+import 'package:fqapp/services/listening_review.dart';
 import 'package:fqapp/services/audio_preferences.dart';
 import 'package:fqapp/services/audio_source_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('回顾隔离跳过、未来、不同书与未听完的句子，拒绝无效引用', () {
+    final review = ListeningReview();
+    const track = SubtitleTrack([
+      SubtitleCue(startMs: 0, text: '已听'),
+      SubtitleCue(startMs: 1000, text: '跳过'),
+      SubtitleCue(startMs: 2000, text: '回来'),
+      SubtitleCue(startMs: 3000, text: '未来'),
+    ]);
+    void play(int ms) =>
+        review.observe('b', 'a', track, Duration(milliseconds: ms));
+    play(0);
+    play(1000);
+    review.interrupt();
+    play(2000);
+    play(3000);
+    const order = ['a', 'b'];
+    final lines = review.excerpt(
+      'b',
+      order,
+      0,
+      const Duration(seconds: 3),
+      ReviewKind.recap,
+    );
+    expect(lines, ['已听', '回来']);
+    expect(
+      review.excerpt(
+        'b',
+        order,
+        0,
+        const Duration(seconds: 1),
+        ReviewKind.people,
+      ),
+      ['已听'],
+    );
+    expect(
+      review.excerpt('b', order, 1, Duration.zero, ReviewKind.chapter),
+      isEmpty,
+    );
+    expect(
+      review.excerpt('b', order, 1, Duration.zero, ReviewKind.recap),
+      lines,
+    );
+    expect(
+      review.excerpt(
+        'other',
+        order,
+        0,
+        const Duration(seconds: 4),
+        ReviewKind.recap,
+      ),
+      isEmpty,
+    );
+    expect(
+      ListeningReview.parse(
+        '{"points":[{"line":1,"text":"回顾"},{"line":3,"text":"错误"}]}',
+        lines,
+      ),
+      '回顾\n「回来」',
+    );
+  });
   test('预加载按缓冲情况提前，自动切声不会覆盖用户选择', () async {
     final o = ListeningOptions()
       ..wifiOnly = true

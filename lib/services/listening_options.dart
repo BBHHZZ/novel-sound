@@ -75,8 +75,9 @@ class ListeningOptions {
     if (rewind == 0 ||
         pausedAt == null ||
         pausedAt <= 0 ||
-        (now ?? DateTime.now().millisecondsSinceEpoch) - pausedAt < 300000)
+        (now ?? DateTime.now().millisecondsSinceEpoch) - pausedAt < 300000) {
       return position;
+    }
     final ms = (position.inMilliseconds - rewind * 1000).clamp(
       0,
       position.inMilliseconds,
@@ -86,8 +87,9 @@ class ListeningOptions {
     if (cue == null ||
         cue.startMs < 0 ||
         cue.startMs > ms ||
-        ms - cue.startMs > 8000)
+        ms - cue.startMs > 8000) {
       return target;
+    }
     return Duration(milliseconds: cue.startMs);
   }
 }

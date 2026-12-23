@@ -305,7 +305,7 @@ class _RolesSheetState extends State<_RolesSheet> {
       context,
       title: '用 AI 识别说话人？',
       message:
-          '将本章 ${contexts.length} 句对话及附近短句发送到“人物卡提取”已配置的服务商，可能产生费用。手动修改的句子会保留。',
+          '将本章 ${contexts.length} 句对话、附近短句和本书角色名及别名发送到“人物卡提取”已配置的服务商，可能产生费用。手动修改的句子会保留。',
       destructive: false,
       confirmLabel: '发送并识别',
     );
@@ -320,6 +320,7 @@ class _RolesSheetState extends State<_RolesSheet> {
         bookId: script.bookId,
         chapterId: script.chapterId,
         contexts: contexts,
+        knownNames: script.speakerHints,
         cancellation: request,
       );
       if (!mounted || request.isCancelled) return;

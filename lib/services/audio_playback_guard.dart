@@ -25,8 +25,9 @@ void _applySleepTimerChoice(
         ? null
         : extended ?? Duration(minutes: minutes);
   });
-  if (!next.isOff && extended == null)
+  if (!next.isOff && extended == null) {
     unawaited(c._persistProgress(sleepStart: true));
+  }
   _syncShake(c);
   _syncFade(c);
   c._publishMoreState();
@@ -95,8 +96,9 @@ void _syncShake(_AudioPlaybackController c) {
               !c._appActive ||
               !c._options.shake ||
               left == null ||
-              left.inMinutes >= 1435)
+              left.inMinutes >= 1435) {
             return;
+          }
           _applySleepTimerChoice(
             c,
             SleepTimerChoice.minutes(c._sleepChoice.minutes! + 5),

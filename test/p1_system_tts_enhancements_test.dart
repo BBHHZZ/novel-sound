@@ -143,6 +143,8 @@ void main() {
     final next = NarrationRoles('novel', 'b', '阿玉说：“台词乙”', 'e');
     await next.load();
     expect(next.speaker(0), '玉儿');
+    expect(next.speakerHints['阿玉'], '玉儿');
+    expect(next.speakerHints['小玉'], '玉儿');
     expect(next.segment(4, 9).voice, 'b');
     final exported = roles.exportCast();
     expect(exported, isNot(contains('台词甲')));
