@@ -358,6 +358,46 @@ void main() {
     },
   );
 
+  testWidgets('漫剧整批取消后下一帧移除任务卡，等待清理时不再显示下载中', (tester) async {
+    final engine = DramaDownloader(
+      store: MemoryDramaDownloadStore(videoDirectory: root),
+      resolve: (_) => Completer<Never>().future,
+    );
+    final manager = DownloadManager(
+      dramaDownloader: engine,
+      includeGlobalNovels: false,
+    );
+    final series = CachedDrama(
+      id: 'manju1',
+      title: '测试漫剧',
+      kind: 'manju',
+      cover: '',
+      episodes: [
+        for (var i = 0; i < 175; i++)
+          Chapter(itemId: 'ep$i', title: '第$i集', volumeName: ''),
+      ],
+    );
+    await engine.enqueue(drama: series, episodes: series.episodes);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CachedLibraryPage(library: library, downloadManager: manager),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('下载中'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('download-task-cancel-manju:manju1')),
+    );
+    await tester.pump();
+    final stillVisible = find.text('测试漫剧').evaluate().isNotEmpty;
+    await _waitFor(
+      tester,
+      () => find.textContaining('已取消《测试漫剧》下载').evaluate().isNotEmpty,
+    );
+    expect(stillVisible, isFalse);
+    expect(engine.value, isEmpty);
+  });
+
   testWidgets(
     'cancel removes task and preserves existing cached browsing & clear',
     (tester) async {
