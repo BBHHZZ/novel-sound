@@ -323,6 +323,20 @@ void main() {
     await tap(t, back);
     expect(chapter(t), 0);
     expect(page(t).pageIndex, start);
+
+    // A preview ending on the original chapter must not discard Forward.
+    final preview = await t.startGesture(
+      slider.centerLeft + const Offset(10, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await preview.moveTo(slider.center);
+    await t.pump();
+    await preview.moveTo(slider.centerLeft + const Offset(10, 0));
+    await preview.up();
+    await pumpReaderAndSettle(t);
+    expect(chapter(t), 0);
+    expect(page(t).pageIndex, start);
+    expect(back, findsNothing);
     await alt(t, forward: true);
     expect(chapter(t), 2);
   });
