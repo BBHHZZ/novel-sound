@@ -216,8 +216,9 @@ void main() {
       return call.method == 'beginBackgroundWindow' ? 1 : null;
     });
     messenger.setMockMethodCallHandler(native, (call) async {
-      if (call.method == 'startListenForeground')
+      if (call.method == 'startListenForeground') {
         updates.add(call.arguments as Map);
+      }
       return null;
     });
     addTearDown(() {

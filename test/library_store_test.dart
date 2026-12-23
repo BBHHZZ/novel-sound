@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fqapp/services/library_store.dart';
 import 'package:fqapp/services/media_history_store.dart';
+import 'package:fqapp/models/listening_stats.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +23,46 @@ void main() {
   tearDown(() async {
     await Hive.close();
     await directory.delete(recursive: true);
+  });
+
+  test('听书统计按天隔离，章末去重，定时停止随历史落盘', () async {
+    await store.init();
+    final day = DateTime(2026, 9, 8);
+    final audio = scopedHistoryStore(store, 'audio');
+    await audio.accumulateReadTime('a', 'audio', 67, at: day);
+    await store.accumulateReadTime('a', 'book', 180, at: day);
+    for (final chapter in ['1', '1', '2']) {
+      await audio.addHistory({
+        'id': 'a',
+        'title': '听书',
+        'chapterId': chapter,
+        'chapterTitle': '第$chapter章',
+        'completed': true,
+        'position': 45.0,
+        'time': day.millisecondsSinceEpoch,
+        if (chapter == '2') 'sleepStop': '听完本章',
+      });
+    }
+    await audio.addHistory({
+      'id': 'a',
+      'title': '听书',
+      'chapterId': '3',
+      'completed': false,
+    });
+    await Hive.close();
+    await store.init();
+    final stats = ListeningStats(
+      history: store.historySnapshot(),
+      times: store.readTimeSnapshot(),
+      kinds: store.readTimeKindSnapshot(),
+      today: day,
+    );
+    expect(stats.total, 67);
+    expect(stats.week.last.seconds, 67);
+    expect(stats.completed, 2);
+    expect(stats.recent.single.count, 2);
+    expect(stats.stops.single.chapter, '第2章');
+    expect(stats.stops.single.seconds, 45);
   });
 
   test('history snapshot is empty after Hive closes', () async {

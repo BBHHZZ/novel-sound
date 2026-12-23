@@ -26,6 +26,9 @@ void _applySleepTimerChoice(_AudioPlaybackController c, SleepTimerChoice next) {
     c._sleepTimerTick?.cancel();
     if (c._closed) return;
     // 到期也要撤销锁屏、挂起和音频中断留下的自动恢复意图。
+    if (c._wantPlay && !c._completed) {
+      unawaited(c._persistProgress(sleepStop: '$minutes 分钟'));
+    }
     unawaited(c._pauseForOtherMedia());
     c._update(() {
       c._sleepChoice = const SleepTimerChoice.off();
@@ -269,7 +272,9 @@ void _handleChapterCompleted(
   c._publishReadAlong();
   c._listenTime.stop();
   c._syncForeground();
-  unawaited(c._persistProgress());
+  unawaited(
+    c._persistProgress(sleepStop: c._sleepChoice.endOfChapter ? '听完本章' : null),
+  );
   // _openChapter resets completion before its source is ready.
   // The next player's playing event will publish the actual start.
   c._publishListeningSession(playing: false);

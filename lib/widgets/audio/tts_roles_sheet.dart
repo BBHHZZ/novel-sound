@@ -37,10 +37,11 @@ class _RolesSheetState extends State<_RolesSheet> {
         try {
           await widget.tts.sampleRole(voice);
         } catch (_) {
-          if (mounted)
+          if (mounted) {
             ScaffoldMessenger.of(
               context,
             ).showSnackBar(const SnackBar(content: Text('试听失败，请检查朗读引擎和音色')));
+          }
         }
       },
     );

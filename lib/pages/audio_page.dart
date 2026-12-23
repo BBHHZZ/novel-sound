@@ -69,6 +69,7 @@ import '../widgets/audio/audio_real_sections.dart';
 import '../widgets/audio/audio_skip_points_rows.dart';
 import '../widgets/audio/audio_sections.dart';
 import '../widgets/audio/audio_subtitle_scroller.dart';
+import '../widgets/audio/listening_stats_sheet.dart';
 import '../widgets/audio/voice_settings_sheet.dart';
 import '../widgets/reader/reader_listen_capsule.dart';
 import '../widgets/chapter_cache_sheet.dart';
@@ -1149,10 +1150,11 @@ class _AudioPageState extends State<AudioPage> {
                                           identical(
                                             snapshot.track,
                                             c._subtitles,
-                                          ))
+                                          )) {
                                         unawaited(
                                           c._seekTo(Duration(milliseconds: ms)),
                                         );
+                                      }
                                     }
                                   : null,
                               fontSize: 16,
@@ -1683,6 +1685,17 @@ class _AudioPageState extends State<AudioPage> {
                               unawaited(_showBookmarks());
                             },
                           ),
+                          SettingsRow(
+                            icon: LucideIcons.chart_bar,
+                            title: '听书统计',
+                            onTap: () async {
+                              Navigator.pop(context);
+                              await c._persistProgress();
+                              if (mounted) {
+                                await showListeningStats(this.context);
+                              }
+                            },
+                          ),
                           if (c._subtitles.isNotEmpty)
                             SettingsRow(
                               icon: LucideIcons.timer,
@@ -1693,18 +1706,10 @@ class _AudioPageState extends State<AudioPage> {
                               },
                             ),
                           if (isAndroidPlatform)
-                            ListTile(
-                              leading: Icon(
-                                LucideIcons.captions,
-                                color: palette.muted,
-                                size: 19,
-                              ),
-                              title: const Text('离线识别字幕'),
+                            SettingsRow(
+                              icon: LucideIcons.captions,
+                              title: '离线识别字幕',
                               enabled: !snapshot.loading,
-                              trailing: const Icon(
-                                LucideIcons.chevron_right,
-                                size: 16,
-                              ),
                               onTap: () {
                                 Navigator.pop(context);
                                 unawaited(_showTranscriptOptions());

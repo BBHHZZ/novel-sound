@@ -13,7 +13,7 @@ class AudioRepeatDetector {
     List<SubtitleCue> tail,
   })?
   _previous;
-  static final _punctuation = RegExp(r'[，。！？、,.!？?：:“”「」\s]');
+  static final _punctuation = RegExp(r'[，。！？、,.!?：:“”「」\s]');
 
   AudioSkipPoints observe({
     required String book,
@@ -43,8 +43,9 @@ class AudioRepeatDetector {
         last.id == id ||
         last.book != book ||
         last.tone != tone ||
-        last.index + 1 != index)
+        last.index + 1 != index) {
       return AudioSkipPoints.none;
+    }
 
     int match(bool intro) {
       final a = intro ? last.head : last.tail;
@@ -53,16 +54,19 @@ class AudioRepeatDetector {
       var count = 0;
       for (; count < a.length && count < b.length; count++) {
         final line = b[count].text.replaceAll(_punctuation, '');
-        if (line.isEmpty || line != a[count].text.replaceAll(_punctuation, ''))
+        if (line.isEmpty ||
+            line != a[count].text.replaceAll(_punctuation, '')) {
           break;
+        }
         characters += line.runes.length;
       }
       // 整章相同、只匹配一句或文字过短时不冒险截断。
       if (count < 2 ||
           characters < 16 ||
           count >= a.length ||
-          count >= b.length)
+          count >= b.length) {
         return 0;
+      }
       int boundary(List<SubtitleCue> list, int length) {
         if (intro && list.first.startMs > 5000) return 0;
         final offset = intro

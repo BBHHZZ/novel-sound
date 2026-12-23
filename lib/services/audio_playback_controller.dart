@@ -188,8 +188,9 @@ class _AudioPlaybackController extends ChangeNotifier
         _originalSubtitles.isEmpty ||
         _duration <= Duration.zero ||
         _detectedGeneration == _generation ||
-        _activeIndex != _index)
+        _activeIndex != _index) {
       return;
+    }
     _detectedGeneration = _generation;
     _detected = _repeats.observe(
       book: _bookId,
@@ -2029,7 +2030,7 @@ class _AudioPlaybackController extends ChangeNotifier
     }
   }
 
-  Future<void> _persistProgress() {
+  Future<void> _persistProgress({String? sleepStop}) {
     final player = _player;
     final index = _activeIndex;
     if (player == null || index == null || !_hasPlayed) {
@@ -2049,6 +2050,8 @@ class _AudioPlaybackController extends ChangeNotifier
       'title': _title,
       'cover': _cover,
       'chapterId': _chapters[index].itemId,
+      'chapterTitle': _chapters[index].title,
+      'sleepStop': ?sleepStop,
       'episodeId': _chapters[index].itemId,
       'episode': index,
       // Lets the cold-start capsule show whole-book progress.

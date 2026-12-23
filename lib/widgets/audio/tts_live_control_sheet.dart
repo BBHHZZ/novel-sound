@@ -50,98 +50,92 @@ Future<String?> showSystemTtsVoiceSheet(
   // Returns '' for engine default, non-empty voice name, or null on cancel.
   return _showTtsSheet<String>(context, (sheetContext) {
     final palette = HomePalette.of(sheetContext);
+    Widget option(SystemTtsVoice? voice) {
+      final selected = selectedVoice == voice?.name;
+      final title = voice?.displayLabel ?? inheritLabel ?? '引擎默认音色';
+      final String subtitle;
+      if (voice == null) {
+        subtitle = inheritLabel == null
+            ? '跟随系统或引擎内选定的默认中文音色'
+            : '试听会暂停正文，返回后可继续播放';
+      } else {
+        subtitle = voice.locale.isEmpty
+            ? voice.name
+            : '${voice.locale}${voice.isChinese ? ' · 中文优先' : ''}';
+      }
+      return Semantics(
+        selected: selected,
+        child: SettingsRow(
+          key: ValueKey('tts-voice-option-${voice?.name ?? 'default'}'),
+          title: title,
+          subtitle: subtitle,
+          icon: selected
+              ? LucideIcons.check
+              : (voice?.network == true
+                    ? LucideIcons.cloud
+                    : LucideIcons.audio_lines),
+          showChevron: false,
+          trailing: voice == null || onSample == null
+              ? null
+              : IconButton(
+                  tooltip: '试听 $title',
+                  icon: Icon(
+                    LucideIcons.volume_2,
+                    size: 19,
+                    color: palette.accentText,
+                  ),
+                  onPressed: () => onSample(voice.name),
+                ),
+          onTap: () => Navigator.pop(sheetContext, voice?.name ?? ''),
+        ),
+      );
+    }
+
     return HomeSheetFrame(
       key: const ValueKey('tts-voice-sheet'),
       title: '选择朗读音色',
       maxHeightFactor: .78,
-      body: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: 16),
-        children: [
-          ListTile(
-            key: const ValueKey('tts-voice-option-default'),
-            leading: Icon(
-              selectedVoice == null
-                  ? LucideIcons.check
-                  : LucideIcons.audio_lines,
-              size: 18,
-            ),
-            title: Text(inheritLabel ?? '引擎默认音色'),
-            subtitle: inheritLabel == null
-                ? const Text('跟随系统或引擎内选定的默认中文音色')
-                : const Text('试听会暂停正文，返回后可继续播放'),
-            selected: selectedVoice == null,
-            selectedColor: palette.accentText,
-            onTap: () => Navigator.pop(sheetContext, ''),
-          ),
-          if (voices.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '当前引擎未返回可选音色列表（部分第三方引擎如 MultiTTS 仅支持在引擎应用内切换音色）。',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: palette.muted,
-                      height: 1.5,
-                    ),
-                  ),
-                  if (onOpenSystemSettings != null) ...[
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(sheetContext);
-                        onOpenSystemSettings();
-                      },
-                      icon: const Icon(LucideIcons.settings_2, size: 15),
-                      label: const Text('打开系统语音设置'),
-                    ),
-                  ],
-                ],
-              ),
-            )
-          else
-            for (final voice in voices)
-              ListTile(
-                key: ValueKey('tts-voice-option-${voice.name}'),
-                leading: Icon(
-                  selectedVoice == voice.name
-                      ? LucideIcons.check
-                      : (voice.network
-                            ? LucideIcons.cloud
-                            : LucideIcons.audio_lines),
-                  size: 18,
-                ),
-                title: Text(
-                  voice.displayLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  voice.locale.isEmpty
-                      ? voice.name
-                      : '${voice.locale}${voice.isChinese ? ' · 中文优先' : ''}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                selected: selectedVoice == voice.name,
-                selectedColor: palette.accentText,
-                trailing: onSample == null
-                    ? null
-                    : IconButton(
-                        tooltip: '试听 ${voice.displayLabel}',
-                        icon: Icon(
-                          LucideIcons.volume_2,
-                          size: 19,
-                          color: palette.accentText,
+      body: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        child: AudioSettingsCard(
+          child: ListView(
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            children: [
+              option(null),
+              if (voices.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '当前引擎未返回可选音色列表（部分第三方引擎如 MultiTTS 仅支持在引擎应用内切换音色）。',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: palette.muted,
+                          height: 1.5,
                         ),
-                        onPressed: () => onSample(voice.name),
                       ),
-                onTap: () => Navigator.pop(sheetContext, voice.name),
-              ),
-        ],
+                      if (onOpenSystemSettings != null) ...[
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            onOpenSystemSettings();
+                          },
+                          icon: const Icon(LucideIcons.settings_2, size: 15),
+                          label: const Text('打开系统语音设置'),
+                        ),
+                      ],
+                    ],
+                  ),
+                )
+              else
+                for (final voice in voices) option(voice),
+            ],
+          ),
+        ),
       ),
     );
   });

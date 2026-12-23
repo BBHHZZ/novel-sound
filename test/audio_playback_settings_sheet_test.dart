@@ -174,7 +174,9 @@ void main() {
       expect(timerRect.right, lessThan(toneRect.left));
 
       // 下方单卡走统一 SettingsRow + SettingsSwitch，移除书籍目录和冗余「不跳过」副标题。
-      expect(find.byType(SettingsRow), findsNWidgets(6));
+      expect(find.byType(SettingsRow), findsNWidgets(8));
+      expect(find.widgetWithText(SettingsRow, '离线识别字幕'), findsOneWidget);
+      expect(find.text('听书统计'), findsOneWidget);
       expect(find.text('智能跳过重复片段'), findsOneWidget);
       expect(find.text('听书书签'), findsOneWidget);
       expect(find.byType(SettingsSwitch), findsNWidgets(3));
@@ -195,6 +197,13 @@ void main() {
       expect(find.text('自动下一章'), findsOneWidget);
       expect(find.text('后台听书与保活'), findsOneWidget);
       expect(find.text('切到后台或锁屏时继续播放'), findsOneWidget);
+      final stats = find.text('听书统计');
+      await tester.ensureVisible(stats);
+      await tester.tap(stats);
+      await tester.pumpAndSettle();
+      expect(find.text('今日听书'), findsOneWidget);
+      expect(find.text('最近收听'), findsOneWidget);
+      expect(find.text('睡眠定时记录'), findsOneWidget);
     },
   );
 

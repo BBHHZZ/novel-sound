@@ -1,0 +1,105 @@
+import 'reading_stats.dart' show readingDayKey;
+
+/// 随听书历史一起保存和删除。只在收到章末、定时到期事件时追加。
+void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
+  final old = previous is Map && previous['kind'] == 'audio'
+      ? previous
+      : const {};
+  final completed = old['heardChapterIds'];
+  final chapter = entry['chapterId'];
+  if (entry['completed'] == true && chapter is String && chapter.isNotEmpty) {
+    entry['heardChapterIds'] = <String>{
+      if (completed is List) ...completed.whereType<String>(),
+      chapter,
+    }.toList();
+  } else if (completed is List) {
+    entry['heardChapterIds'] = completed;
+  }
+  final timer = entry.remove('sleepStop');
+  final stops = old['sleepStops'];
+  if (timer is String) {
+    entry['sleepStops'] = <Map>[
+      {
+        'time': entry['time'],
+        'label': timer,
+        'chapter': entry['chapterTitle'],
+        'position': entry['position'],
+      },
+      if (stops is List) ...stops.whereType<Map>().take(9),
+    ];
+  } else if (stops is List) {
+    entry['sleepStops'] = stops;
+  }
+}
+
+typedef ListeningStop = ({
+  DateTime at,
+  String title,
+  String chapter,
+  String label,
+  int seconds,
+});
+
+class ListeningStats {
+  ListeningStats({
+    required List<Map<String, dynamic>> history,
+    required Map<String, Map<String, double>> times,
+    required Map<String, String> kinds,
+    required DateTime today,
+  }) {
+    for (final book in history.where((e) => e['kind'] == 'audio')) {
+      final title = book['title']?.toString() ?? '未命名听书';
+      final ids = book['heardChapterIds'];
+      final count = ids is List ? ids.whereType<String>().toSet().length : 0;
+      completed += count;
+      if (recent.length < 10) {
+        recent.add((
+          title: title,
+          chapter: book['chapterTitle']?.toString() ?? '',
+          count: count,
+        ));
+      }
+      final records = book['sleepStops'];
+      if (records is! List) continue;
+      for (final record in records.whereType<Map>()) {
+        final time = record['time'];
+        if (time is! int || time <= 0 || time >= 8640000000000000) continue;
+        final position = record['position'];
+        stops.add((
+          at: DateTime.fromMillisecondsSinceEpoch(time),
+          title: title,
+          chapter: record['chapter']?.toString() ?? '',
+          label: record['label']?.toString() ?? '',
+          seconds: position is num && position.isFinite
+              ? position.clamp(0, 864000).floor()
+              : 0,
+        ));
+      }
+    }
+    stops.sort((a, b) => b.at.compareTo(a.at));
+    for (final entry in times.entries) {
+      if (kinds[entry.key] != 'audio' &&
+          !(kinds[entry.key] == null && entry.key.startsWith('audio:'))) {
+        continue;
+      }
+      for (final day in entry.value.entries) {
+        if (day.value.isFinite && day.value > 0) {
+          seconds[day.key] = (seconds[day.key] ?? 0) + day.value;
+        }
+      }
+    }
+    for (var i = 6; i >= 0; i--) {
+      final date = DateTime(today.year, today.month, today.day - i);
+      week.add((
+        date: date,
+        seconds: (seconds[readingDayKey(date)] ?? 0).floor(),
+      ));
+    }
+  }
+  final seconds = <String, double>{};
+  final week = <({DateTime date, int seconds})>[];
+  final recent = <({String title, String chapter, int count})>[];
+  final stops = <ListeningStop>[];
+  int completed = 0;
+  int get total => seconds.values.fold<double>(0, (a, b) => a + b).floor();
+}
