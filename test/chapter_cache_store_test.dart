@@ -146,6 +146,26 @@ void main() {
     expect(reads, 1);
   });
 
+  test(
+    'replacing a mismatched body charges its full size without a foreign pin',
+    () async {
+      final store = ChapterCacheStore(maxBytes: 8);
+      await _write(store, 'a', '1', 'abc');
+      final data = Hive.lazyBox('chapter_cache_v1');
+      await data.put('chapter:["a","2"]', {
+        'bookId': 'other',
+        'chapterId': '2',
+        'text': 'xxx',
+        'pinned': true,
+      });
+      expect((await store.verifiedBooks()).single.verifiedChapterIds, {'1'});
+      await _write(store, 'a', '2', '123456');
+      expect(await store.cachedChapterIds('a'), {'2'});
+      expect((await store.stats()).byteCount, 6);
+      expect((await store.books()).single.pinned, isFalse);
+    },
+  );
+
   test('one invalid chapter does not trigger repeated full scans', () async {
     var reads = 0;
     Hive.registerAdapter(_BodyMarkerAdapter(() => reads++), override: true);

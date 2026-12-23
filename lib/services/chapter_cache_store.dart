@@ -396,6 +396,11 @@ class ChapterCacheStore
       value['text'] is String &&
       (value['text'] as String).trim().isNotEmpty;
 
+  bool _matchesChapter(dynamic raw, String bookId, String chapterId) =>
+      _isChapter(raw) &&
+      raw['bookId'] == bookId &&
+      raw['chapterId'] == chapterId;
+
   int _bytes(Map entry) => _byteCounter.bytesOf(entry);
 
   int _accessedAt(Map entry) {
@@ -431,9 +436,7 @@ class ChapterCacheStore
       _serialize((box) async {
         final key = _key(bookId, chapterId);
         final raw = await box.get(key);
-        if (!_isChapter(raw) ||
-            raw['bookId'] != bookId ||
-            raw['chapterId'] != chapterId) {
+        if (!_matchesChapter(raw, bookId, chapterId)) {
           return null;
         }
         final entry = _map(raw);
@@ -525,15 +528,16 @@ class ChapterCacheStore
     final hadPrevious = box.containsKey(key);
     final previous = await box.get(key);
     if (token != null && !_isWriteTokenCurrent(token)) return false;
-    final previousValid = _isChapter(previous);
+    // Verification omits mismatched records. A replacement must neither
+    // subtract their bytes from another chapter nor inherit a foreign pin.
+    final previousValid = _matchesChapter(previous, bookId, chapterId);
     final previousBytes = previousValid ? _bytes(previous as Map) : 0;
-    final keepPinned = pinned || (previous is Map && _isPinned(previous));
+    final wasPinned = previousValid && _isPinned(previous as Map);
+    final keepPinned = pinned || wasPinned;
     // Replacing a value leaves the key count unchanged. Invalidate the
     // independent size check before touching the body, including a promotion
     // of an automatic chapter to a manual download.
-    if (previousValid &&
-        !_isPinned(previous as Map) &&
-        (previousBytes != bytes || keepPinned)) {
+    if (previousValid && !wasPinned && (previousBytes != bytes || keepPinned)) {
       final catalog = await _catalogBox();
       await catalog.put('size:$bookId', -1);
       _budgetChecked = false;
@@ -713,11 +717,13 @@ class ChapterCacheStore
             'cover': '',
             'chapters': <dynamic>[],
           };
-    final ids = _cachedIds(record).toSet()..add(chapterId);
+    final ids = _cachedIds(record).toSet();
+    final added = ids.add(chapterId);
     record['cachedChapterIds'] = ids.toList();
     record['cachedChapterCount'] = ids.length;
     final oldBytes = (record['cachedByteCount'] as num?)?.toInt() ?? 0;
-    record['cachedByteCount'] = oldBytes + bytes - (previousBytes ?? 0);
+    record['cachedByteCount'] =
+        oldBytes + bytes - (added ? 0 : previousBytes ?? 0);
     record['pinned'] = record['pinned'] == true || pinned;
     record['lastAccessedAt'] = DateTime.now().millisecondsSinceEpoch;
     final chapters = record['chapters'];
@@ -839,9 +845,7 @@ class ChapterCacheStore
         final parts = _chapterKeyParts(key);
         if (parts == null) continue;
         final raw = await data.get(key);
-        if (!_isChapter(raw) ||
-            raw['bookId'] != parts[0] ||
-            raw['chapterId'] != parts[1]) {
+        if (!_matchesChapter(raw, parts[0], parts[1])) {
           _invalidChapterKeys.add(key as String);
           continue;
         }
@@ -1194,7 +1198,11 @@ class ChapterCacheStore
       var meta = _trimMetadata[key];
       if (meta == null) {
         final raw = await box.get(key);
-        if (!_isChapter(raw) || _isPinned(raw as Map)) continue;
+        if (!_matchesChapter(raw, parts[0], parts[1])) {
+          _invalidChapterKeys.add(key as String);
+          continue;
+        }
+        if (_isPinned(raw as Map)) continue;
         meta = (bytes: _bytes(raw), accessedAt: _accessedAt(raw));
         _trimMetadata[key as String] = meta;
       }
@@ -1357,9 +1365,7 @@ class ChapterCacheStore
       final parts = _chapterKeyParts(key);
       if (parts == null || (only != null && !only.contains(parts[0]))) continue;
       final raw = await data.get(key);
-      if (!_isChapter(raw) ||
-          raw['bookId'] != parts[0] ||
-          raw['chapterId'] != parts[1]) {
+      if (!_matchesChapter(raw, parts[0], parts[1])) {
         _invalidChapterKeys.add(key as String);
         continue;
       }
