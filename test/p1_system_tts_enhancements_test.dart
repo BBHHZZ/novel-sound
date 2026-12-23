@@ -133,6 +133,27 @@ void main() {
     expect(loaded.relatedLines(0), [0]);
   });
 
+  test('别名与角色画像跨章生效，配置迁移不包含正文', () async {
+    final roles = NarrationRoles('novel', 'a', '小玉问：“台词甲”', 'e')
+      ..enabled = true;
+    roles.setIdentity('玉儿', '小玉，阿玉', '青年女声');
+    expect(roles.autoAssign({'a': '男声', 'b': '青年女声'}), 1);
+    expect(roles.speaker(0), '玉儿');
+    await roles.save();
+    final next = NarrationRoles('novel', 'b', '阿玉说：“台词乙”', 'e');
+    await next.load();
+    expect(next.speaker(0), '玉儿');
+    expect(next.segment(4, 9).voice, 'b');
+    final exported = roles.exportCast();
+    expect(exported, isNot(contains('台词甲')));
+    final other = NarrationRoles('another', 'a', '', null)
+      ..importCast(exported, {'a'});
+    expect(other.voices, isEmpty);
+    expect(other.canonical('小玉'), '玉儿');
+    expect(() => other.importCast('{"version":1}', {}), throwsFormatException);
+    expect(other.canonical('小玉'), '玉儿');
+  });
+
   test('多角色串行切换对话与旁白，原文和队列顺序保持不变', () async {
     const text = '韩立说道：“你来了。”她点了点头。';
     final script = NarrationRoles('roles', 'c', text, null)..enabled = true;

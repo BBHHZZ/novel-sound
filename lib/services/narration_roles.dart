@@ -48,12 +48,168 @@ class NarrationRoles {
     return lines;
   }
 
-  String speaker(int i) => manual[i] ?? inferred[i] ?? lines[i].suggested;
+  final aliases = <String, String>{};
+  final profiles = <String, String>{};
+  final remembered = <String>{};
+  String get _profileKey => 'tts_profiles_v1_$bookId';
+  String canonical(String name) => aliases[name] ?? name;
+  String speaker(int i) =>
+      canonical(manual[i] ?? inferred[i] ?? lines[i].suggested);
+
+  void setIdentity(String name, String aliasText, String profile) {
+    final list = aliasText
+        .split(RegExp(r'[,，、\s]+'))
+        .where((s) => s.isNotEmpty)
+        .toSet();
+    if (aliases.containsKey(name) ||
+        list.any(
+          (a) =>
+              a == name ||
+              a.length > 24 ||
+              a == fallback ||
+              a == narrator ||
+              aliases.containsValue(a) ||
+              aliases[a] != null && aliases[a] != name,
+        ))
+      throw const FormatException('别名重复或存在循环');
+    aliases.removeWhere((_, target) => target == name);
+    for (final a in list) {
+      aliases[a] = name;
+      final old = voices.remove(a);
+      if (old != null) voices.putIfAbsent(name, () => old);
+      profiles.remove(a);
+    }
+    if (profile.isEmpty) {
+      profiles.remove(name);
+    } else {
+      profiles[name] = profile;
+    }
+  }
+
+  int autoAssign(Map<String, String> options) {
+    var changed = 0;
+    for (final name in cast.where((n) => n != fallback)) {
+      if (voices.containsKey(name)) continue;
+      final tag = profiles[name] ?? name;
+      final gender = RegExp('女|姑娘|小姐|婆婆').hasMatch(tag)
+          ? '女'
+          : RegExp('男|公子|老爷|大叔').hasMatch(tag)
+          ? '男'
+          : '';
+      final age = RegExp('童|孩').hasMatch(tag)
+          ? '童'
+          : RegExp('老|爷爷|婆婆').hasMatch(tag)
+          ? '老'
+          : RegExp('青|少').hasMatch(tag)
+          ? '青'
+          : '';
+      if (gender.isEmpty && age.isEmpty) continue;
+      int best = 0;
+      String? choice;
+      for (final v in options.entries) {
+        final label = v.value.toLowerCase();
+        final female = RegExp(r'女|female|woman').hasMatch(label);
+        final male = !female && RegExp(r'男|male|man\b').hasMatch(label);
+        if (gender == '男' && female || gender == '女' && male) continue;
+        final matched =
+            age.isNotEmpty &&
+            (age == '童'
+                    ? RegExp('童|孩|child')
+                    : age == '老'
+                    ? RegExp('老|elder|senior')
+                    : RegExp('青|少|young'))
+                .hasMatch(label);
+        final score =
+            (matched ? 4 : 0) +
+            (gender == '男' && male || gender == '女' && female ? 3 : 0);
+        if (score > best) {
+          best = score;
+          choice = v.key;
+        }
+      }
+      if (choice != null) {
+        voices[name] = choice;
+        changed++;
+      }
+    }
+    return changed;
+  }
+
+  Map<String, Object> get _identity => {
+    'aliases': aliases,
+    'profiles': profiles,
+    'names': cast.where((n) => n != fallback).take(300).toList(),
+  };
+  String exportCast() =>
+      jsonEncode({'version': 1, ..._identity, 'voices': voices});
+  void importCast(String input, Set<String> available) {
+    if (input.length > 64000) throw const FormatException();
+    final data = jsonDecode(input);
+    if (data is! Map || data['version'] != 1 || data['voices'] is! Map)
+      throw const FormatException();
+    final candidate = NarrationRoles(bookId, chapterId, '', engine);
+    candidate._readIdentity(data);
+    for (final e in (data['voices'] as Map).entries) {
+      if (e.key is! String ||
+          (e.key as String).trim().isEmpty ||
+          e.key.length > 24 ||
+          e.value is! String ||
+          e.key == narrator ||
+          candidate.aliases.containsKey(e.key))
+        throw const FormatException();
+      if (available.contains(e.value)) candidate.voices[e.key] = e.value;
+    }
+    aliases
+      ..clear()
+      ..addAll(candidate.aliases);
+    profiles
+      ..clear()
+      ..addAll(candidate.profiles);
+    remembered
+      ..clear()
+      ..addAll(candidate.remembered);
+    voices
+      ..clear()
+      ..addAll(candidate.voices);
+  }
+
+  void _readIdentity(dynamic data) {
+    bool valid(dynamic v) =>
+        v is String &&
+        v.trim().isNotEmpty &&
+        v.length <= 24 &&
+        v != fallback &&
+        v != narrator;
+    if (data is! Map ||
+        data['names'] is! List ||
+        data['aliases'] is! Map ||
+        data['profiles'] is! Map)
+      throw const FormatException();
+    for (final name in data['names']) {
+      if (!valid(name)) throw const FormatException();
+      remembered.add(name);
+    }
+    for (final entry in (data['aliases'] as Map).entries) {
+      if (!valid(entry.key) ||
+          !valid(entry.value) ||
+          data['aliases'].containsKey(entry.value))
+        throw const FormatException();
+      aliases[entry.key] = entry.value;
+    }
+    for (final entry in (data['profiles'] as Map).entries) {
+      if (!valid(entry.key) || !valid(entry.value))
+        throw const FormatException();
+      profiles[entry.key] = entry.value;
+    }
+  }
 
   Set<String> get cast => <String>{
     fallback,
     for (var i = 0; i < lines.length; i++) speaker(i),
     ...voices.keys,
+    ...aliases.values,
+    ...profiles.keys,
+    for (final name in remembered) canonical(name),
   }..remove(narrator);
 
   List<int> relatedLines(int i) {
@@ -100,6 +256,8 @@ class NarrationRoles {
       enabled = prefs.getBool(_bookKey) ?? false;
       final cast = jsonDecode(prefs.getString(_voiceKey) ?? '{}');
       if (cast is Map) voices.addAll(cast.cast<String, String>());
+      final savedIdentity = prefs.getString(_profileKey);
+      if (savedIdentity != null) _readIdentity(jsonDecode(savedIdentity));
       final saved = jsonDecode(prefs.getString(_lineKey) ?? '{}');
       if (saved is! Map) return;
       for (final key in ['manual', 'inferred']) {
@@ -127,7 +285,8 @@ class NarrationRoles {
       'manual': manual.map((i, name) => MapEntry('$i', name)),
       'inferred': inferred.map((i, name) => MapEntry('$i', name)),
     });
-    if (!await prefs.setString(_voiceKey, jsonEncode(voices)) ||
+    if (!await prefs.setString(_profileKey, jsonEncode(_identity)) ||
+        !await prefs.setString(_voiceKey, jsonEncode(voices)) ||
         !await prefs.setString(_lineKey, data) ||
         !await prefs.setBool(_bookKey, enabled)) {
       throw StateError('角色配置保存失败');
@@ -137,6 +296,9 @@ class NarrationRoles {
   NarrationRoles draft() => NarrationRoles(bookId, chapterId, text, engine)
     ..enabled = enabled
     ..voices.addAll(voices)
+    ..remembered.addAll(remembered)
+    ..profiles.addAll(profiles)
+    ..aliases.addAll(aliases)
     ..manual.addAll(manual)
     ..inferred.addAll(inferred);
 
