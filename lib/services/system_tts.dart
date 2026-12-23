@@ -512,6 +512,40 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   String? _appliedVoice;
   NarrationRoles? _roles;
   NarrationRoles? get roles => _roles;
+  String? _sampleId;
+
+  // 试听不进正文队列。暂停和换章都会撤销尚未开始的试听。
+  Future<void> sampleRole(String? voice) async {
+    if (closed || loading || !_ready || !_appActive || isHttpTts) {
+      throw StateError('当前无法试听');
+    }
+    final stopped = pause();
+    final token = _generation;
+    final id = 'sample-${identityHashCode(this)}-${++_serial}';
+    _sampleId = id;
+    await stopped;
+    bool valid() => !closed && !wantPlay && token == _generation && _appActive;
+    if (!valid() || _sampleId != id) return;
+    await _engineCall<void>(() async {
+      if (!valid() || _sampleId != id) return;
+      final chosen = voice ?? _voice;
+      if (_appliedVoice != chosen) {
+        await SystemTts.setVoice(chosen);
+        _appliedVoice = chosen;
+      }
+      if (valid() && _sampleId == id) {
+        await SystemTts.speak('你好，这是我的声音。', id);
+      }
+    });
+  }
+
+  Future<void> stopRoleSample() async {
+    if (_sampleId == null) return;
+    _sampleId = null;
+    if (!closed && !wantPlay) {
+      await _engineCall<void>(SystemTts.stop).catchError((Object _) {});
+    }
+  }
 
   Future<void> applyRoles(NarrationRoles draft) async {
     if (closed ||
@@ -1180,6 +1214,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Drops the engine side of the session and rewinds the enqueue cursor.
   void _resetQueue(int offset) {
+    _sampleId = null;
     _queued.clear();
     _speakingId = null;
     _cursor = offset;
@@ -1522,6 +1557,12 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     }
     final id = value['id'];
     if (id is! String) return;
+    if (id == _sampleId) {
+      if (value['type'] == 'done' || value['type'] == 'error') {
+        unawaited(stopRoleSample());
+      }
+      return;
+    }
     final range = _queued[id];
     // A queued utterance that has not started yet, or a callback from the
     // piece that is already behind us: neither may move the reader.
@@ -1981,6 +2022,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appActive = playbackAppIsActive(state);
+    if (!_appActive) unawaited(stopRoleSample());
     if (isLinuxDesktop && state == AppLifecycleState.detached) {
       _visibilityResumeGeneration = null;
       unawaited(close());

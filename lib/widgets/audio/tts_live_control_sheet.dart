@@ -44,6 +44,8 @@ Future<String?> showSystemTtsVoiceSheet(
   required List<SystemTtsVoice> voices,
   required String? selectedVoice,
   VoidCallback? onOpenSystemSettings,
+  ValueChanged<String>? onSample,
+  String? inheritLabel,
 }) async {
   // Returns '' for engine default, non-empty voice name, or null on cancel.
   return _showTtsSheet<String>(context, (sheetContext) {
@@ -64,8 +66,10 @@ Future<String?> showSystemTtsVoiceSheet(
                   : LucideIcons.audio_lines,
               size: 18,
             ),
-            title: const Text('引擎默认音色'),
-            subtitle: const Text('跟随系统或引擎内选定的默认中文音色'),
+            title: Text(inheritLabel ?? '引擎默认音色'),
+            subtitle: inheritLabel == null
+                ? const Text('跟随系统或引擎内选定的默认中文音色')
+                : const Text('试听会暂停正文，返回后可继续播放'),
             selected: selectedVoice == null,
             selectedColor: palette.accentText,
             onTap: () => Navigator.pop(sheetContext, ''),
@@ -124,6 +128,17 @@ Future<String?> showSystemTtsVoiceSheet(
                 ),
                 selected: selectedVoice == voice.name,
                 selectedColor: palette.accentText,
+                trailing: onSample == null
+                    ? null
+                    : IconButton(
+                        tooltip: '试听 ${voice.displayLabel}',
+                        icon: Icon(
+                          LucideIcons.volume_2,
+                          size: 19,
+                          color: palette.accentText,
+                        ),
+                        onPressed: () => onSample(voice.name),
+                      ),
                 onTap: () => Navigator.pop(sheetContext, voice.name),
               ),
         ],

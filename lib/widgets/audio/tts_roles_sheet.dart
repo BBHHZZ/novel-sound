@@ -23,6 +23,7 @@ class _RolesSheetState extends State<_RolesSheet> {
   @override
   void dispose() {
     _request?.cancel();
+    unawaited(widget.tts.stopRoleSample());
     super.dispose();
   }
 
@@ -31,7 +32,19 @@ class _RolesSheetState extends State<_RolesSheet> {
       context,
       voices: widget.voices,
       selectedVoice: script.voices[name],
+      inheritLabel: name == NarrationRoles.fallback ? '跟随旁白' : '跟随默认对话',
+      onSample: (voice) async {
+        try {
+          await widget.tts.sampleRole(voice);
+        } catch (_) {
+          if (mounted)
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(const SnackBar(content: Text('试听失败，请检查朗读引擎和音色')));
+        }
+      },
     );
+    await widget.tts.stopRoleSample();
     if (!mounted || choice == null) return;
     setState(() {
       if (choice.isEmpty) {
@@ -44,20 +57,38 @@ class _RolesSheetState extends State<_RolesSheet> {
 
   Future<void> _correct(int i) async {
     var name = script.speaker(i);
+    final related = script.relatedLines(i);
+    var batch = false;
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('修改说话人'),
         scrollable: true,
-        content: TextFormField(
-          initialValue: name,
-          autofocus: true,
-          maxLength: 20,
-          decoration: const InputDecoration(
-            labelText: '角色名',
-            helperText: '填“旁白”使用原来的朗读音色',
-          ),
-          onChanged: (value) => name = value.trim(),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              initialValue: name,
+              autofocus: true,
+              maxLength: 20,
+              decoration: const InputDecoration(
+                labelText: '角色名',
+                helperText: '填“旁白”使用原来的朗读音色',
+              ),
+              onChanged: (value) => name = value.trim(),
+            ),
+            if (related.length > 1)
+              StatefulBuilder(
+                builder: (context, update) => CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeColor: HomePalette.of(context).accentText,
+                  value: batch,
+                  title: Text('一起修改本章同角色的 ${related.length} 句'),
+                  subtitle: const Text('保留其他手动修改'),
+                  onChanged: (value) => update(() => batch = value == true),
+                ),
+              ),
+          ],
         ),
         actions: [
           TextButton(
@@ -80,7 +111,9 @@ class _RolesSheetState extends State<_RolesSheet> {
       if (result.isEmpty) {
         script.manual.remove(i);
       } else {
-        script.manual[i] = result;
+        for (final index in batch ? related : [i]) {
+          script.manual[index] = result;
+        }
       }
     });
   }
@@ -142,10 +175,7 @@ class _RolesSheetState extends State<_RolesSheet> {
   void _setEnabled(bool enabled) => setState(() => script.enabled = enabled);
 
   Widget _voiceSettings(HomePalette palette, bool busy) {
-    final names = <String>{
-      NarrationRoles.fallback,
-      for (var i = 0; i < script.lines.length; i++) script.speaker(i),
-    }..remove(NarrationRoles.narrator);
+    final names = script.cast;
     final canPick = !busy && widget.voices.isNotEmpty;
     return SettingsPresentation(
       child: AudioSettingsCard(
@@ -155,7 +185,7 @@ class _RolesSheetState extends State<_RolesSheet> {
             SettingsRow(
               icon: LucideIcons.users,
               title: '本书启用',
-              subtitle: '旁白沿用朗读音色，未分配音色的角色使用默认对话音色。',
+              subtitle: '角色音色全书通用。旁白沿用朗读音色，未分配的角色使用默认对话音色。',
               enabled: !busy,
               onTap: busy ? null : () => _setEnabled(!script.enabled),
               trailing: SettingsSwitch(

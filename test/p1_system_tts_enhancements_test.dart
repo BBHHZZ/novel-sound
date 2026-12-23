@@ -126,6 +126,11 @@ void main() {
     await changed.load();
     expect(changed.manual, isEmpty);
     expect(changed.voices['韩立'], 'v1');
+    final next = NarrationRoles('a', 'next', '“你好”', 'engine');
+    await next.load();
+    expect(next.cast, contains('韩立'));
+    expect(next.manual, isEmpty);
+    expect(loaded.relatedLines(0), [0]);
   });
 
   test('多角色串行切换对话与旁白，原文和队列顺序保持不变', () async {
@@ -238,6 +243,17 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('韩立').first);
       await tester.pumpAndSettle();
+      if (!compact) {
+        final progress = playback.progress;
+        await tester.tap(find.byTooltip('试听 中文 (离线) · 晓晓'));
+        await tester.pumpAndSettle();
+        expect(
+          calls.lastWhere((c) => c.method == 'speak').arguments['text'],
+          '你好，这是我的声音。',
+        );
+        expect(playback.progress, progress);
+        expect(playback.wantPlay, isFalse);
+      }
       await tester.tap(
         find.byKey(const ValueKey('tts-voice-option-zh-cn-local-1')),
       );
@@ -248,6 +264,7 @@ void main() {
       await tester.tap(line);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '南宫婉');
+      if (!compact) await tester.tap(find.text('一起修改本章同角色的 2 句'));
       await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
       if (compact) {
@@ -263,6 +280,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(playback.roles!.voices['韩立'], 'zh-cn-local-1');
       expect(playback.roles!.speaker(0), '南宫婉');
+      expect(playback.roles!.speaker(1), compact ? '韩立' : '南宫婉');
       await playback.close();
       await tester.pumpWidget(const SizedBox.shrink());
     });

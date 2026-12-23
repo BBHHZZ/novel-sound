@@ -50,6 +50,21 @@ class NarrationRoles {
 
   String speaker(int i) => manual[i] ?? inferred[i] ?? lines[i].suggested;
 
+  Set<String> get cast => <String>{
+    fallback,
+    for (var i = 0; i < lines.length; i++) speaker(i),
+    ...voices.keys,
+  }..remove(narrator);
+
+  List<int> relatedLines(int i) {
+    final source = speaker(i);
+    if (source == fallback || source == narrator) return [i];
+    return [
+      for (var j = 0; j < lines.length; j++)
+        if (j == i || (!manual.containsKey(j) && speaker(j) == source)) j,
+    ];
+  }
+
   /// 找到当前或下一个对白，把旁白和台词切开，暂停后从句中恢复也能匹配。
   ({int end, String? voice}) segment(int start, int end) {
     if (!enabled) return (end: end, voice: null);
