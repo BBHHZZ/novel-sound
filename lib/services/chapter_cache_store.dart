@@ -505,6 +505,67 @@ class ChapterCacheStore
     );
   });
 
+  /// Commit fresh pinned chapters with a single catalogue update. Check for
+  /// intervening reader writes inside the queue. On a collision the caller
+  /// must re-read and merge each chapter through the normal single-write path.
+  Future<bool> tryWriteNewDownloads({
+    required ChapterCacheWriteToken token,
+    required List<({Chapter chapter, String text})> entries,
+    required bool Function() isActive,
+  }) => _serialize((box) async {
+    final bookId = token.bookId;
+    final catalog = await _catalogBox();
+    if (!isActive() || bookId.isEmpty || entries.isEmpty) return false;
+    if (!_isWriteTokenCurrent(token)) throw StateError('缓存已清理，下载已停止');
+    final raw = catalog.get('book:$bookId');
+    if (raw is! Map) return false;
+    final chapters = raw['chapters'];
+    if (chapters is! List || chapters.isEmpty) return false;
+    final record = _map(raw);
+    final ids = _cachedIds(record).toSet();
+    final bodies = <String, Map<String, dynamic>>{};
+    var bytes = _statsOf(record).byteCount;
+    for (final (:chapter, :text) in entries) {
+      final id = chapter.itemId;
+      final key = _key(bookId, id);
+      if (id.isEmpty ||
+          text.trim().isEmpty ||
+          box.containsKey(key) ||
+          !ids.add(id)) {
+        return false;
+      }
+      final size = utf8.encode(text).length;
+      if (size > maxBytes) return false;
+      bytes += size;
+      bodies[key] = {
+        'bookId': bookId,
+        'chapterId': id,
+        'title': chapter.title,
+        'text': text,
+        'bytes': size,
+        'accessedAt': DateTime.now().microsecondsSinceEpoch,
+        'pinned': true,
+      };
+    }
+    await box.putAll(bodies);
+    try {
+      if (!_isWriteTokenCurrent(token)) throw StateError('缓存已清理，下载已停止');
+      record['cachedChapterIds'] = ids.toList();
+      record['cachedChapterCount'] = ids.length;
+      record['cachedByteCount'] = bytes;
+      record['pinned'] = true;
+      record['lastAccessedAt'] = DateTime.now().millisecondsSinceEpoch;
+      await _storeCounts(catalog, bookId, record);
+    } catch (_) {
+      // All keys were absent and the queue still excludes other writers.
+      await box.deleteAll(bodies.keys);
+      rethrow;
+    }
+    _invalidChapterKeys.removeAll(bodies.keys);
+    changes.value++;
+    return true;
+  });
+
   Future<bool> _writeChapter(
     LazyBox<dynamic> box, {
     required String bookId,
