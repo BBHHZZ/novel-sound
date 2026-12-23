@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../models/media_item.dart';
 import '../../../services/ai_reading/ai_book_proofread.dart';
 import '../../../services/ai_reading/ai_controller.dart';
+import '../../../services/ai_reading/ai_request_foreground.dart';
 import '../../../services/api_client.dart';
 import '../../../services/chapter_cache_store.dart';
 import '../../../services/library_store.dart';
@@ -28,6 +29,8 @@ enum _BudgetPauseAction { openBudget, stop, currentChapter, wholeBatch }
 /// 运行进度、预算暂停、结果筛选和续跑动作都做成显式状态，避免用户面对一个
 /// 一键确认后就开始花钱、还不知道怎么停的黑盒。
 class AiBookProofreadPage extends StatefulWidget {
+  static String routeName(String bookId) => 'ai-proofread/$bookId';
+
   const AiBookProofreadPage({
     super.key,
     required this.bookId,
@@ -79,7 +82,9 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   bool _aiReady = false;
   bool _loading = true;
   bool _pauseDialogOpen = false;
+  bool _routeCurrent = false;
   bool _compactHeader = false;
+  bool _supportsLiveUpdates = false;
   String? _loadError;
   Set<String> _priorCachedIds = const <String>{};
   _EntryFilter _filter = _EntryFilter.all;
@@ -89,6 +94,11 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(
+      AiRequestForeground.supportsLiveUpdates().then((supported) {
+        if (mounted && supported) setState(() => _supportsLiveUpdates = true);
+      }),
+    );
     _unsubscribeOrder = ReaderChapterOrder.instance.subscribe(
       widget.bookId,
       _onOrderChanged,
@@ -104,6 +114,41 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _messenger = ScaffoldMessenger.maybeOf(context);
+    _routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    if (_routeCurrent && !_loading) _syncPauseDialog();
+  }
+
+  Future<void> _toggleTracking(AiBookProofread runner) async {
+    final enabled = !runner.trackLive;
+    runner.setTrackLive(enabled);
+    final allowed = !enabled || await AiRequestForeground.canPromote();
+    if (!mounted || _runner != runner || runner.trackLive != enabled) return;
+    _messenger?.clearSnackBars();
+    _messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          !enabled
+              ? '已切换为普通进度通知'
+              : allowed
+              ? '校对期间将请求实况跟踪，展示方式由系统决定'
+              : '系统未允许实况跟踪，将尝试显示普通进度通知',
+        ),
+        action: allowed
+            ? null
+            : SnackBarAction(
+                label: '去设置',
+                onPressed: () async {
+                  final opened =
+                      await AiRequestForeground.openPromotionSettings();
+                  if (mounted && !opened) {
+                    _messenger?.showSnackBar(
+                      const SnackBar(content: Text('请在系统的应用通知设置中查看实况权限')),
+                    );
+                  }
+                },
+              ),
+      ),
+    );
   }
 
   void _onPopInvokedWithResult(bool didPop, Object? result) {
@@ -115,7 +160,7 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       messenger.clearSnackBars();
       messenger.showSnackBar(
-        const SnackBar(content: Text('校对将在后台继续，可在系统通知或本页停止')),
+        const SnackBar(content: Text('校对将在后台继续，超出预算时请回本页确认')),
       );
     });
   }
@@ -321,6 +366,7 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
     final api = widget.api ?? ApiClient.instance;
     final runner = AiBookProofread.shared(
       bookId: widget.bookId,
+      bookTitle: widget.title,
       chapters: _sourceChapters,
       loader:
           _shuqiLoader ??
@@ -345,11 +391,13 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
 
   void _syncPauseDialog() {
     final runner = _runner;
-    if (runner == null || _pauseDialogOpen) return;
+    if (!_routeCurrent || runner == null || _pauseDialogOpen) return;
     if (runner.phase != AiProofreadPhase.pausedBudget) return;
     _pauseDialogOpen = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _runner?.phase != AiProofreadPhase.pausedBudget) {
+      if (!mounted ||
+          !_routeCurrent ||
+          _runner?.phase != AiProofreadPhase.pausedBudget) {
         _pauseDialogOpen = false;
         return;
       }
@@ -1050,6 +1098,18 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
       onPopInvokedWithResult: _onPopInvokedWithResult,
       child: Scaffold(
         appBar: AppBar(
+          actions: [
+            if (_supportsLiveUpdates && runner != null)
+              IconButton(
+                tooltip: runner.trackLive ? '关闭实况跟踪' : '开启实况跟踪',
+                icon: Icon(
+                  runner.trackLive
+                      ? Icons.notifications_active
+                      : Icons.notifications_outlined,
+                ),
+                onPressed: () => _toggleTracking(runner),
+              ),
+          ],
           title: _compactHeader && runner != null
               ? FittedBox(
                   key: const ValueKey('ai_proofread_compact_status'),

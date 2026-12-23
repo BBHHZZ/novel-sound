@@ -52,6 +52,8 @@ import 'services/app_style_tokens.dart';
 import 'services/classic_shelf_header_preferences.dart';
 import 'services/api_client.dart';
 import 'services/ai_reading/ai_controller.dart';
+import 'services/ai_reading/ai_request_foreground.dart';
+import 'pages/ai_reading/settings/ai_task_routes.dart';
 import 'services/sync/multi_device_sync_service.dart';
 import 'services/audio_download_store.dart';
 import 'services/audio_floating_routes.dart';
@@ -519,6 +521,14 @@ class _FqAppState extends State<FqApp> {
   final _localDataReady = Completer<void>();
   bool _lastMaterialEink = einkModeNotifier.value;
 
+  @override
+  void initState() {
+    super.initState();
+    AiRequestForeground.onOpen = _aiTaskRoutes.open;
+  }
+
+  final _aiTaskRoutes = AiTaskRoutes();
+
   Future<void> _initializeData() async {
     await (widget.initializer ?? _initializeLocalData)();
     if (!_localDataReady.isCompleted) _localDataReady.complete();
@@ -534,6 +544,9 @@ class _FqAppState extends State<FqApp> {
 
   @override
   void dispose() {
+    if (AiRequestForeground.onOpen == _aiTaskRoutes.open) {
+      AiRequestForeground.onOpen = null;
+    }
     if (!_localDataReady.isCompleted) _localDataReady.complete();
     BackendService.instance.cancelStartupTimeout();
     _audioRoutes.dispose();
@@ -577,6 +590,7 @@ class _FqAppState extends State<FqApp> {
                       navigatorKey: _navigatorKey,
                       navigatorObservers: [
                         _audioRoutes,
+                        _aiTaskRoutes,
                         if (isWindowsDesktop) _desktopRoutes,
                       ],
                       builder: (context, child) {

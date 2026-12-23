@@ -65,13 +65,14 @@ class ListenKeepAliveService : Service() {
     private var currentEpisode: String = ""
     private var owner: String = ""
     private var chapterId: String = ""
+    private var hasPrev = false
+    private var hasNext = false
     private var seekSupported = false
     private val canSeek: Boolean
         get() = seekSupported && owner.isNotBlank() && chapterId.isNotBlank() && progress.durationMs > 0
     private var mediaSession: MediaSessionCompat? = null
     private var progress = ListenProgress(0, 0, 1f, false, 0)
     private var textPercent: Int? = null
-    private var subtitle = ""
     private data class NotificationContent(
         val owner: String,
         val chapterId: String,
@@ -79,18 +80,16 @@ class ListenKeepAliveService : Service() {
         val subtitle: String,
         val cover: Bitmap?,
         val durationMs: Long,
-        val showPause: Boolean
+        val showPause: Boolean,
+        val hasPrev: Boolean,
+        val hasNext: Boolean
     )
     private var published: NotificationContent? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val updateProgress = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            val text = progressText(now)
-            if (text != subtitle) {
-                subtitle = text
-                refreshNotification()
-            }
+            refreshNotification(now)
             scheduleProgress(now)
         }
     }
@@ -102,9 +101,9 @@ class ListenKeepAliveService : Service() {
         }
     }
 
-    private fun progressText(now: Long): String {
+    private fun progressText(now: Long, percent: Int?): String {
         val episode = currentEpisode.ifBlank { getString(R.string.listen_notification_text) }
-        val percent = progress.percentAt(now) ?: textPercent ?: return episode
+        if (percent == null) return episode
         val minutes = progress.remainingMinutesAt(now)
         return if (minutes > 0) {
             getString(R.string.listen_progress_remaining, episode, percent, minutes)
@@ -170,12 +169,12 @@ class ListenKeepAliveService : Service() {
                 }
 
                 ACTION_PREV -> {
-                    NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PREV)
+                    if (hasPrev) NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PREV)
                     return START_NOT_STICKY
                 }
 
                 ACTION_NEXT -> {
-                    NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_NEXT)
+                    if (hasNext) NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_NEXT)
                     return START_NOT_STICKY
                 }
 
@@ -209,25 +208,27 @@ class ListenKeepAliveService : Service() {
         currentEpisode = episode
         owner = intent?.getStringExtra(EXTRA_OWNER).orEmpty()
         chapterId = intent?.getStringExtra(EXTRA_CHAPTER_ID).orEmpty()
+        hasPrev = intent?.getBooleanExtra(EXTRA_HAS_PREV, true) == true
+        hasNext = intent?.getBooleanExtra(EXTRA_HAS_NEXT, true) == true
         seekSupported = intent?.getBooleanExtra(EXTRA_SEEK_SUPPORTED, false) == true
         currentCoverUrl = coverUrl
-        subtitle = progressText(now)
         ensureCover(coverUrl)
         // Position corrections still reach the system clock even when none
         // of the visible notification fields have changed.
-        refreshNotification()
+        refreshNotification(now)
         syncPlaybackState()
         scheduleProgress(now)
         return START_NOT_STICKY
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(subtitle: String, percent: Int?): Notification {
         val showPause = progress.playWhenReady
 
         val contentPendingIntent = contentIntent()
 
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
+        val compactActions = 1 + (if (hasPrev) 1 else 0) + (if (hasNext) 1 else 0)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(currentTitle)
@@ -243,8 +244,14 @@ class ListenKeepAliveService : Service() {
             .setStyle(
                 MediaStyle()
                     .setMediaSession(ensureMediaSession().sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2)
+                    .setShowActionsInCompactView(*IntArray(compactActions) { it })
             )
+
+        // ROMs that read standard notification extras instead of extrapolating
+        // the media clock can still display the same chapter percentage.
+        percent?.let {
+            builder.setProgress(100, it, false)
+        }
 
         // 大图 = 当前作品封面。没封面（或还没下载完）时不设，系统会用应用
         // 图标补位——这正是 issue #123 里「一大一小两个应用图标」的现状。
@@ -257,7 +264,7 @@ class ListenKeepAliveService : Service() {
             Intent(this, ListenKeepAliveService::class.java).apply { action = ACTION_PREV },
             flags
         )
-        builder.addAction(
+        if (hasPrev) builder.addAction(
             NotificationCompat.Action.Builder(
                 android.R.drawable.ic_media_previous,
                 getString(R.string.listen_prev),
@@ -291,7 +298,7 @@ class ListenKeepAliveService : Service() {
             Intent(this, ListenKeepAliveService::class.java).apply { action = ACTION_NEXT },
             flags
         )
-        builder.addAction(
+        if (hasNext) builder.addAction(
             NotificationCompat.Action.Builder(
                 android.R.drawable.ic_media_next,
                 getString(R.string.listen_next),
@@ -341,14 +348,18 @@ class ListenKeepAliveService : Service() {
     }
 
     /** 封面和文案刷新不应重置媒体会话的播放时钟。 */
-    private fun refreshNotification() {
+    private fun refreshNotification(now: Long = SystemClock.elapsedRealtime()) {
+        // Cover callbacks may arrive between clock ticks. Publish one sample
+        // for SystemUI's progress extras, subtitle and media metadata.
+        val percent = progress.percentAt(now) ?: textPercent
+        val subtitle = progressText(now, percent)
         val content = NotificationContent(
             owner, chapterId, currentTitle, subtitle, coverCache.value,
-            progress.durationMs, progress.playWhenReady
+            progress.durationMs, progress.playWhenReady, hasPrev, hasNext
         )
         if (published == content) return
-        val notification = buildNotification()
-        syncMetadata()
+        val notification = buildNotification(subtitle, percent)
+        syncMetadata(subtitle)
         if (published != null) {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.notify(NOTIFICATION_ID, notification)
@@ -418,9 +429,13 @@ class ListenKeepAliveService : Service() {
 
             override fun onPause() = NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PAUSE)
 
-            override fun onSkipToPrevious() = NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PREV)
+            override fun onSkipToPrevious() {
+                if (hasPrev) NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_PREV)
+            }
 
-            override fun onSkipToNext() = NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_NEXT)
+            override fun onSkipToNext() {
+                if (hasNext) NativePlayerPlugin.dispatchNotificationAction(ACTION_NAME_NEXT)
+            }
 
             override fun onSeekTo(pos: Long) {
                 if (!canSeek) return
@@ -442,9 +457,11 @@ class ListenKeepAliveService : Service() {
         return session
     }
 
-    private fun syncMetadata() {
+    private fun syncMetadata(subtitle: String) {
         val session = ensureMediaSession()
         val metadata = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, currentTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, subtitle)
         if (progress.durationMs > 0) {
@@ -463,9 +480,9 @@ class ListenKeepAliveService : Service() {
         var actions = PlaybackStateCompat.ACTION_PLAY or
             PlaybackStateCompat.ACTION_PAUSE or
             PlaybackStateCompat.ACTION_PLAY_PAUSE or
-            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-            PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
             PlaybackStateCompat.ACTION_STOP
+        if (hasPrev) actions = actions or PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+        if (hasNext) actions = actions or PlaybackStateCompat.ACTION_SKIP_TO_NEXT
         if (canSeek) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
         session.setPlaybackState(
             PlaybackStateCompat.Builder()
