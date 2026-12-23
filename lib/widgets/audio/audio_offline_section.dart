@@ -21,6 +21,7 @@ class AudioOfflineSection extends StatefulWidget {
     required this.toneId,
     required this.chapters,
     this.readingOrder,
+    this.currentIndex = 0,
     this.downloader,
     this.store,
   });
@@ -34,6 +35,9 @@ class AudioOfflineSection extends StatefulWidget {
   final List<Chapter> chapters;
   final List<Chapter>? readingOrder;
 
+  /// Position in readingOrder, which can be reversed relative to chapters.
+  final int currentIndex;
+
   /// 测试注入用；生产走单例。
   final AudioDownloader? downloader;
   final AudioDownloadStore? store;
@@ -42,7 +46,22 @@ class AudioOfflineSection extends StatefulWidget {
   State<AudioOfflineSection> createState() => _AudioOfflineSectionState();
 }
 
+enum _AudioRange {
+  ten('10 章', 10),
+  fifty('50 章', 50),
+  hundred('100 章', 100),
+  remaining('到末章'),
+  whole('全书');
+
+  const _AudioRange(this.label, [this.count]);
+
+  final String label;
+  final int? count;
+}
+
 class _AudioOfflineSectionState extends State<AudioOfflineSection> {
+  _AudioRange _range = _AudioRange.remaining;
+
   AudioDownloader get _downloader =>
       widget.downloader ?? AudioDownloader.instance;
   AudioDownloadStore get _store =>
@@ -105,10 +124,77 @@ class _AudioOfflineSectionState extends State<AudioOfflineSection> {
     }
   }
 
-  List<Chapter> get _pending => [
-    for (final chapter in widget.readingOrder ?? widget.chapters)
-      if (!_downloaded.contains(chapter.itemId)) chapter,
-  ];
+  List<Chapter> get _ordered => widget.readingOrder ?? widget.chapters;
+
+  int get _current =>
+      widget.currentIndex >= 0 && widget.currentIndex < _ordered.length
+      ? widget.currentIndex
+      : 0;
+
+  _AudioRange get _selected => _current == 0 && _range == _AudioRange.remaining
+      ? _AudioRange.whole
+      : _range;
+
+  int get _start => _selected == _AudioRange.whole ? 0 : _current;
+  int get _end => (_start + (_selected.count ?? _ordered.length)).clamp(
+    _start,
+    _ordered.length,
+  );
+
+  List<Chapter> get _pending {
+    // Slice first: a cached chapter in a ten-chapter range must not cause
+    // chapter eleven to be fetched instead.
+    final seen = <String>{};
+    return [
+      for (final chapter in _ordered.getRange(_start, _end))
+        if (!_downloaded.contains(chapter.itemId) && seen.add(chapter.itemId))
+          chapter,
+    ];
+  }
+
+  Widget _rangeSelector(ThemeData theme) {
+    final remaining = _ordered.length - _current;
+    final choices = [
+      for (final range in _AudioRange.values)
+        if (range == _AudioRange.whole ||
+            (range == _AudioRange.remaining && _current > 0) ||
+            (range.count != null && range.count! < remaining))
+          range,
+    ];
+    if (choices.length < 2) return const SizedBox.shrink();
+    final description = _selected == _AudioRange.whole
+        ? '全书'
+        : _end == _start + 1
+        ? '当前章 · 第 ${_start + 1} 章'
+        : '从当前章开始 · 第 ${_start + 1} 至 $_end 章';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        Text('$description，跳过已下载章节', style: theme.textTheme.bodySmall),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final range in choices)
+              ChoiceChip(
+                key: ValueKey('audio_range_${range.name}'),
+                label: Text(range.label),
+                selected: range == _selected,
+                showCheckmark: false,
+                onSelected: _busy
+                    ? null
+                    : (_) => setState(() {
+                        _range = range;
+                        _notice = null;
+                      }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
 
   List<AudioDownloadTask> get _mine => [
     for (final task in _downloader.value)
@@ -124,6 +210,17 @@ class _AudioOfflineSectionState extends State<AudioOfflineSection> {
       _notice = null;
     });
     try {
+      // The initial inventory or a background download may still be in flight.
+      final saved = await _store.downloadedIds(
+        widget.bookId,
+        toneId: widget.toneId,
+      );
+      if (!mounted) return;
+      pending.removeWhere((chapter) => saved.contains(chapter.itemId));
+      if (pending.isEmpty) {
+        await _refresh();
+        return;
+      }
       await _downloader.enqueue(
         book: CachedAudioBook(
           bookId: widget.bookId,
@@ -217,6 +314,7 @@ class _AudioOfflineSectionState extends State<AudioOfflineSection> {
           '正文缓存与音频缓存互不影响。',
           style: theme.textTheme.bodySmall,
         ),
+        if (!running && downloaded < total) _rangeSelector(theme),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
@@ -241,7 +339,11 @@ class _AudioOfflineSectionState extends State<AudioOfflineSection> {
                     ? null
                     : () => unawaited(_startDownload()),
                 child: Text(
-                  pending.isEmpty ? '本音色已全部下载' : '下载剩余 ${pending.length} 章音频',
+                  pending.isNotEmpty
+                      ? '下载剩余 ${pending.length} 章音频'
+                      : downloaded < total
+                      ? '所选范围已下载'
+                      : '本音色已全部下载',
                 ),
               ),
               if (tasks.any(
@@ -284,7 +386,7 @@ class _AudioOfflineSectionState extends State<AudioOfflineSection> {
         ],
         if (running) ...[
           const SizedBox(height: 12),
-          Text('正在下载 ${total - pending.length} / $total 章'),
+          Text('正在下载 · 全书已下载 $downloaded / $total 章'),
         ],
         if (failed.error != null)
           Padding(
