@@ -650,6 +650,7 @@ class _ReaderPageState extends State<ReaderPage>
     _autoRead.removeListener(_autoReadChangedListener);
     DramaFeaturePreferences.instance.enabled.removeListener(_onDramaChanged);
     _desktopReturnTimer?.cancel();
+    _desktopFontHint?.cancel();
     _desktopExitHint?.cancel();
     if (_desktopImmersive) {
       DesktopPlatform.fullscreen.removeListener(_desktopFullscreenListener);

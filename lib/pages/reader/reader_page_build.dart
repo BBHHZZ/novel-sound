@@ -261,6 +261,7 @@ extension _ReaderPageBuild on _ReaderPageState {
         null) {
       return KeyEventResult.ignored;
     }
+    if (_desktopFontKey(key, keyboard)) return KeyEventResult.handled;
     if (_handleMouseSelectionKey(event)) return KeyEventResult.handled;
     if (_desktopImmersive &&
         noModifiers &&
@@ -342,7 +343,7 @@ extension _ReaderPageBuild on _ReaderPageState {
     }
     final chromeColors = _desktopChromePalette();
     final hasFrame = DesktopShellScope.hasFrameOf(context);
-    return ListenableBuilder(
+    final desktop = ListenableBuilder(
       listenable: Listenable.merge([
         DesktopPlatform.fullscreen,
         DesktopPlatform.miniWindowMode,
@@ -562,6 +563,12 @@ extension _ReaderPageBuild on _ReaderPageState {
           },
         );
       },
+    );
+    return MouseRegion(
+      onEnter: (event) => _desktopPointer = event.position,
+      onHover: (event) => _desktopPointer = event.position,
+      onExit: (_) => _desktopPointer = null,
+      child: desktop,
     );
   }
 
