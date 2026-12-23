@@ -101,6 +101,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
   _MoreStatus _moreStatus = _MoreStatus.idle;
   BookCommentPage? _heldPage;
 
+  bool _quoteExpanded = false;
   bool _loading = false;
   bool _failed = false;
   String _loadError = '';
@@ -151,6 +152,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
   @override
   void didUpdateWidget(ReaderIdeasSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.quote != widget.quote) _quoteExpanded = false;
     if (oldWidget.hideImages != widget.hideImages) {
       _hideImages = widget.hideImages;
     }
@@ -350,50 +352,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
                 ],
               ),
             ),
-            if (quote != null && quote.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Tooltip(
-                  message: '回到原段落',
-                  child: Ink(
-                    decoration: BoxDecoration(
-                      color: palette.accentColor.withValues(alpha: .08),
-                      border: Border(
-                        left: BorderSide(width: 2, color: palette.accentColor),
-                      ),
-                    ),
-                    child: InkWell(
-                      key: const Key('reader-ideas-quote'),
-                      onTap: widget.onLocate,
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                quote,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: _textColor,
-                                  fontSize: 14,
-                                  height: 1.5,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Icon(
-                              LucideIcons.undo_2,
-                              size: 16,
-                              color: palette.accentColor,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            if (quote != null && quote.isNotEmpty) _quoteCard(quote),
             Expanded(child: _commentArea()),
           ],
         ),
@@ -436,10 +395,120 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
               ],
             ),
           ),
-          Expanded(child: _commentArea()),
+          Expanded(child: _bottomComments()),
         ],
       ),
     );
+  }
+
+  Widget _bottomComments() {
+    final quote = widget.quote;
+    final comments = _commentArea();
+    if (quote == null || quote.isEmpty) return comments;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Even a chapter-length paragraph must leave the discussion usable.
+        final height = constraints.maxHeight * .4;
+        return Column(
+          children: [
+            if (height >= 48)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: height),
+                child: _quoteCard(quote),
+              ),
+            Expanded(child: comments),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _quoteCard(String quote) {
+    final accent = widget.preset.paletteOf(context).accentColor;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Ink(
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: .08),
+          border: Border(left: BorderSide(width: 2, color: accent)),
+        ),
+        child: LayoutBuilder(
+          builder: (context, limits) => _quoteContent(context, quote, limits),
+        ),
+      ),
+    );
+  }
+
+  Widget _quoteContent(
+    BuildContext context,
+    String quote,
+    BoxConstraints limits,
+  ) {
+    const padding = EdgeInsets.all(10);
+    final style = TextStyle(color: _textColor, fontSize: 14, height: 1.5);
+    final docked = widget.onDockClose != null;
+    String? hint;
+    IconData? icon;
+    VoidCallback? action;
+    var expanded = false;
+    if (docked) {
+      hint = '回到原段落';
+      icon = LucideIcons.undo_2;
+      action = widget.onLocate;
+    } else {
+      // Measure without the chevron so a short quote needs no extra control.
+      final space = limits.deflate(padding);
+      final painter = TextPainter(
+        text: TextSpan(
+          text: quote,
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 2,
+        ellipsis: '…',
+      )..layout(maxWidth: space.maxWidth);
+      if (painter.didExceedMaxLines || painter.height > space.maxHeight) {
+        expanded = _quoteExpanded;
+        hint = expanded ? '收起原文' : '展开原文';
+        icon = expanded ? LucideIcons.chevron_up : LucideIcons.chevron_down;
+        action = () => setState(() => _quoteExpanded = !_quoteExpanded);
+      }
+      painter.dispose();
+    }
+    final card = InkWell(
+      key: Key(docked ? 'reader-ideas-quote' : 'reader-ideas-bottom-quote'),
+      onTap: action,
+      child: Padding(
+        padding: padding,
+        child: Row(
+          children: [
+            Expanded(
+              child: expanded
+                  ? SingleChildScrollView(
+                      primary: false,
+                      child: Text(quote, style: style),
+                    )
+                  : Text(
+                      quote,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: style,
+                    ),
+            ),
+            if (icon != null) ...[
+              const SizedBox(width: 8),
+              Icon(
+                icon,
+                size: 16,
+                color: widget.preset.paletteOf(context).accentColor,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    return hint == null ? card : Tooltip(message: hint, child: card);
   }
 
   Widget _commentArea() {
