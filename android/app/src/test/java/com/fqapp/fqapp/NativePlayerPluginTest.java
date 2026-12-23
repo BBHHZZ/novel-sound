@@ -73,6 +73,20 @@ public class NativePlayerPluginTest {
     }
 
     @Test
+    public void notificationWakesForPercentOrMinuteOnlyDuringPlayback() {
+        ListenProgress clip = new ListenProgress(0, 120_000, 1f, true, 300);
+        assertEquals(Long.valueOf(1200), clip.nextUpdateDelayMs(300));
+        assertEquals(Long.valueOf(1000), clip.nextUpdateDelayMs(1200));
+        assertNull(clip.nextUpdateDelayMs(120_300));
+        ListenProgress chapter = new ListenProgress(0, 6_010_000, 2f, true, 0);
+        assertEquals(Long.valueOf(5000), chapter.nextUpdateDelayMs(0));
+        assertEquals(Long.valueOf(25050), chapter.nextUpdateDelayMs(5000));
+        assertNull(new ListenProgress(0, 0, 1f, true, 0).nextUpdateDelayMs(0));
+        assertNull(new ListenProgress(0, 5000, 1f, false, 0).nextUpdateDelayMs(0));
+        assertNull(new ListenProgress(0, 5000, 1f, false, 0, true).nextUpdateDelayMs(0));
+    }
+
+    @Test
     public void pausedAndUnknownLengthMediaDoNotAdvance() {
         ListenProgress paused = new ListenProgress(12_000, 60_000, 0.5f, false, 200);
         assertEquals(Integer.valueOf(20), paused.percentAt(100_000));

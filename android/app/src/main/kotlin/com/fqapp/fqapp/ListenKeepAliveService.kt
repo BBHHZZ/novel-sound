@@ -96,15 +96,16 @@ class ListenKeepAliveService : Service() {
 
     private fun scheduleProgress(now: Long) {
         mainHandler.removeCallbacks(updateProgress)
-        if (progress.advancing && progress.positionAt(now) < progress.durationMs) {
-            mainHandler.postDelayed(updateProgress, 10_000L)
-        }
+        // Speech progress follows engine callbacks even if the estimated clock drifts.
+        if (textPercent != null) return
+        val delay = progress.nextUpdateDelayMs(now) ?: return
+        mainHandler.postDelayed(updateProgress, delay)
     }
 
     private fun progressText(now: Long, percent: Int?): String {
         val episode = currentEpisode.ifBlank { getString(R.string.listen_notification_text) }
         if (percent == null) return episode
-        val minutes = progress.remainingMinutesAt(now)
+        val minutes = progress.remainingMinutesAt(if (textPercent == null) now else progress.updatedAtMs)
         return if (minutes > 0) {
             getString(R.string.listen_progress_remaining, episode, percent, minutes)
         } else {
@@ -351,7 +352,7 @@ class ListenKeepAliveService : Service() {
     private fun refreshNotification(now: Long = SystemClock.elapsedRealtime()) {
         // Cover callbacks may arrive between clock ticks. Publish one sample
         // for SystemUI's progress extras, subtitle and media metadata.
-        val percent = progress.percentAt(now) ?: textPercent
+        val percent = textPercent ?: progress.percentAt(now)
         val subtitle = progressText(now, percent)
         val content = NotificationContent(
             owner, chapterId, currentTitle, subtitle, coverCache.value,
@@ -489,7 +490,11 @@ class ListenKeepAliveService : Service() {
                 .setActions(actions)
                 .setState(
                     progress.playbackState,
-                    if (textPercent != null) PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN else progress.positionMs,
+                    if (textPercent != null && progress.durationMs == 0L) {
+                        PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
+                    } else {
+                        progress.positionMs
+                    },
                     if (progress.advancing) progress.speed else 0f,
                     progress.updatedAtMs
                 )
