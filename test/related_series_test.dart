@@ -12,6 +12,27 @@ import 'package:fqapp/widgets/home/home_sheet.dart';
 import 'package:fqapp/widgets/player/related_series_sheet.dart';
 
 void main() {
+  test('only unambiguous season ordinals change server order', () {
+    List<RelatedSeries> parse(Object? n) => RelatedSeries.fromPayload({
+      'data': [
+        {
+          'video_data': [
+            {'series_id': '33', 'title': '同名', 'season_number': 3},
+            {
+              'series_id': '22',
+              'title': '同名',
+              'season_number': n,
+              'disable_play': true,
+            },
+          ],
+        },
+      ],
+    }, currentSeriesId: '11');
+    expect(parse(2).first.id, '22');
+    expect(parse(2).first.unavailable, isTrue);
+    expect(parse(null).first.id, '33');
+    expect(parse(3).first.id, '33');
+  });
   test(
     'official plan cell preserves series IDs and excludes unrelated videos',
     () {

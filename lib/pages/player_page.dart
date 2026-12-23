@@ -258,6 +258,7 @@ class _PlayerPageState extends State<_PlayerSession>
   int _commentCount = 0;
   bool _externalPanelOpen = false;
   bool _switchingSeries = false;
+  int? _offeredSeason;
 
   /// 选集面板头部用的剧信息（官方 `aa8.xml:7-15`）。
   String _seriesTitle = '';
@@ -355,7 +356,7 @@ class _PlayerPageState extends State<_PlayerSession>
     } else {
       unawaited(_loadVideo());
     }
-    unawaited(_loadBandExtras());
+    if (!_page.bookId.startsWith('plugin:')) unawaited(_loadBandExtras());
     unawaited(_loadHotComments());
     unawaited(_loadDanmakuPreference());
     unawaited(_loadDanmakuSettings());
@@ -1249,6 +1250,7 @@ class _PlayerPageState extends State<_PlayerSession>
             _playing = false;
           });
           _syncWatchClock();
+          _offerSeason(generation, player);
           return;
         }
         if (_paging) {

@@ -248,7 +248,9 @@ class _RelatedSeriesBlockState extends State<RelatedSeriesBlock> {
             ),
             const SizedBox(height: 6),
             Text(
-              item.title,
+              item.season == null
+                  ? item.title
+                  : '第${item.season}季 · ${item.title}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(

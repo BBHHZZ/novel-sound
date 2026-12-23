@@ -8,6 +8,7 @@ class RelatedSeries {
     this.episodeCount = 0,
     this.kind = 'video',
     this.unavailable = false,
+    this.season,
   });
 
   final String id;
@@ -16,6 +17,7 @@ class RelatedSeries {
   final int episodeCount;
   final String kind;
   final bool unavailable;
+  final int? season;
 
   static List<RelatedSeries> fromPayload(
     Map<String, dynamic> payload, {
@@ -38,11 +40,13 @@ class RelatedSeries {
       // Upcoming series stay visible as unavailable; no reservation endpoint.
       if (type != null && !{1, 1002, 1004, 1007}.contains(type)) continue;
       seen.add(id);
+      final season = _integer(entry['season_number'] ?? entry['season_no']);
       final episodes = _integer(entry['episode_cnt']) ?? 0;
       result.add(
         RelatedSeries(
           id: id,
           title: title,
+          season: season != null && season > 0 ? season : null,
           cover: _text(entry['cover']),
           episodeCount: episodes > 0 ? episodes : 0,
           kind: type == 1004 || type == 1007 ? 'manju' : 'video',
@@ -53,6 +57,11 @@ class RelatedSeries {
               type == 1007,
         ),
       );
+    }
+    // Preserve service order for anthologies, extras, or conflicting ordinals.
+    final numbers = result.map((item) => item.season).toSet();
+    if (!numbers.contains(null) && numbers.length == result.length) {
+      result.sort((a, b) => a.season!.compareTo(b.season!));
     }
     return List.unmodifiable(result);
   }
