@@ -53,12 +53,13 @@ class ReaderHistory {
       // A download may have replaced the stored chapter while this page
       // stayed idle. Do not turn a lifecycle flush into a fresh read.
       // Compare inside the queue, and retry if the previous write failed.
-      final progress = skipUnchanged
-          ? (Map<String, dynamic>.of(snapshot)..remove('time'))
-          : null;
-      if (!createHistory &&
-          progress != null &&
-          mapEquals(_lastSavedProgress, progress)) {
+      if (skipUnchanged &&
+          !createHistory &&
+          _lastSavedProgress != null &&
+          mapEquals({
+            ..._lastSavedProgress!,
+            'time': snapshot['time'],
+          }, snapshot)) {
         return;
       }
       try {
@@ -66,7 +67,7 @@ class ReaderHistory {
         // retries a failed first insert; a partial update could otherwise
         // overwrite a legacy record belonging to another media kind.
         await store.addHistory(snapshot);
-        _lastSavedProgress = progress;
+        _lastSavedProgress = snapshot;
       } catch (_) {
         // Storage errors must not interrupt reading or poison later saves.
       }

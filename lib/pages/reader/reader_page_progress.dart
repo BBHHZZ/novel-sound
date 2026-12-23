@@ -699,7 +699,10 @@ extension _ReaderPageProgress on _ReaderPageState {
     }
   }
 
-  Future<void> _persistProgress({bool createHistory = false}) async {
+  Future<void> _persistProgress({
+    bool createHistory = false,
+    bool lifecycleFlush = false,
+  }) async {
     if (!_progressReady || _progressPreviewActive || _settingsPreviewActive) {
       return;
     }
@@ -753,7 +756,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     await _history.save(
       entry,
       createHistory: createHistory,
-      skipUnchanged: true,
+      skipUnchanged: lifecycleFlush,
     );
   }
 

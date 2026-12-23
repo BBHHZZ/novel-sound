@@ -18,11 +18,14 @@ void main() {
       }, skipUnchanged: true);
       await Future.wait([save(1), save(2), save(3)]);
       expect(store.writes.single['time'], 2);
+      // An explicit settings commit may intentionally save the same location.
+      await history.save({...store.writes.single, 'time': 3});
+      expect(store.writes.last['time'], 3);
       store.entry = null;
       await save(4);
       expect(store.entry, isNull);
       await ReaderHistory(store).save(
-        {...store.writes.single, 'time': 5},
+        {...store.writes.last, 'time': 5},
         skipUnchanged: true,
         createHistory: true,
       );

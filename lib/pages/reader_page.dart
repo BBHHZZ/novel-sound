@@ -723,7 +723,7 @@ class _ReaderPageState extends State<ReaderPage>
     _saveTimer?.cancel();
     _settleReadTime();
     _sessionActive = false;
-    unawaited(_persistProgress());
+    unawaited(_persistProgress(lifecycleFlush: true));
     EinkRefreshService.instance.flashRequest.removeListener(
       _onEinkFlashRequest,
     );
@@ -763,7 +763,7 @@ class _ReaderPageState extends State<ReaderPage>
       _settleReadTime();
       _sessionActive = false;
       _appActive = false;
-      unawaited(_persistProgress());
+      unawaited(_persistProgress(lifecycleFlush: true));
     } else if (resumed && !_appActive) {
       _appActive = true;
       if (!_loading && _content.isNotEmpty) {
