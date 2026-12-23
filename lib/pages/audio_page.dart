@@ -21,6 +21,8 @@ import '../models/media_item.dart';
 import '../services/api_client.dart';
 import '../services/app_log.dart';
 import '../services/app_theme.dart';
+import '../services/audio_bookmark_store.dart';
+import '../services/audio_time_format.dart';
 import '../services/audio_download_store.dart';
 import '../services/audio_history.dart';
 import '../services/audio_floating_routes.dart';
@@ -72,6 +74,7 @@ import '../widgets/comment_emoji.dart';
 import '../widgets/comment_images.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/home/home_sheet.dart';
+import '../widgets/wenku/wenku_overlay.dart' show confirmArchiveAction;
 import '../widgets/settings/settings_presentation.dart';
 import '../widgets/settings/settings_widgets.dart';
 import 'detail_page.dart';
@@ -79,6 +82,7 @@ import 'reader_page.dart';
 import 'system_tts_settings_page.dart';
 
 part 'audio_listening_layout.dart';
+part '../widgets/audio/audio_bookmarks.dart';
 part '../services/audio_playback_guard.dart';
 part '../services/audio_playback_controller.dart';
 part '../services/audio_source_selection.dart';
@@ -800,6 +804,7 @@ class _AudioPageState extends State<AudioPage> {
           AudioTopBar(
             onCollapse: () => Navigator.maybePop(context),
             onMore: _showMore,
+            trailing: _bookmarkButton(palette.ink),
           ),
           Expanded(
             child: Row(
@@ -1560,6 +1565,20 @@ class _AudioPageState extends State<AudioPage> {
                                 );
                               },
                             ),
+                          ),
+                          Divider(
+                            height: 1,
+                            indent: 48,
+                            endIndent: 16,
+                            color: dividerColor,
+                          ),
+                          SettingsRow(
+                            icon: LucideIcons.bookmark,
+                            title: '听书书签',
+                            onTap: () {
+                              Navigator.pop(context);
+                              unawaited(_showBookmarks());
+                            },
                           ),
                         ],
                       ),

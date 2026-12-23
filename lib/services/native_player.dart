@@ -942,6 +942,9 @@ class NativePlayer {
         'speed': settings?['rate'] ?? speed,
       });
     } on PlatformException catch (error) {
+      if (isAndroidPlatform) {
+        AppLog.w('media', 'Android 听书前台服务启动失败 ${error.code}');
+      }
       if (isLinuxDesktop) AppLog.w('media', 'Linux 媒体会话不可用: ${error.code}');
     } catch (_) {
       // Optional platform integration.

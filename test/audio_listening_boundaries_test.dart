@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fqapp/models/chapter_media.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/audio_page.dart';
+import 'package:fqapp/services/audio_bookmark_store.dart';
 import 'package:fqapp/services/audio_preferences.dart';
 import 'package:fqapp/services/desktop_platform.dart';
 import 'package:fqapp/services/listening_session.dart';
@@ -109,6 +112,167 @@ void main() {
     await tester.tap(find.text('原速'));
     await tester.pumpAndSettle();
     expect(player.rate, 1);
+  });
+
+  for (final action in [null, 'pause', 'playPause']) {
+    testWidgets(
+      'Android keeps the session buffering between chapters, action=$action',
+      (tester) async {
+        const channel = MethodChannel('fqapp/native_player');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final updates = <Map>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'startListenForeground') {
+            updates.add(call.arguments as Map);
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final first = _NativeEndingPlayer();
+        final second = _NativeEndingPlayer();
+        final next = Completer<AudioSource>();
+        await _mount(
+          tester,
+          player: first,
+          secondPlayer: second,
+          nextSource: next.future,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await _flush(tester);
+        updates.clear();
+        first.endPlayback();
+        await _flush(tester);
+        await tester.pump(const Duration(seconds: 5));
+        expect(updates, isNotEmpty);
+        expect(
+          updates.map((update) => update['playWhenReady']),
+          everyElement(true),
+        );
+        expect(updates.last['playing'], isFalse);
+        expect(updates.last['seekSupported'], isFalse);
+        if (action != null) {
+          await PlatformChannels.notify(channel.name, 'onNotificationAction', {
+            'action': action,
+          });
+          await _flush(tester);
+          expect(updates.last['playWhenReady'], isFalse);
+        }
+        next.complete(_source('2'));
+        await _flush(tester);
+        expect(
+          second.calls.where((call) => call == 'play'),
+          hasLength(action == null ? 1 : 0),
+        );
+        expect(updates.last['chapterId'], '2');
+        expect(updates.last['playWhenReady'], action == null);
+        expect(updates.last['seekSupported'], isTrue);
+        if (action == null) {
+          second.endPlayback();
+          await _flush(tester);
+          expect(updates.last['playWhenReady'], isFalse);
+        }
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+  }
+
+  test('听书书签写盘重开，保留原位置、字幕和备注，按书隔离', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'fqapp-audio-marks-',
+    );
+    Hive.init(directory.path);
+    addTearDown(() async {
+      await Hive.close();
+      await directory.delete(recursive: true);
+    });
+    const mark = AudioBookmark(
+      bookId: 'boundary-book',
+      chapterId: '1',
+      title: '第一章',
+      toneId: '123',
+      position: Duration(milliseconds: 12345),
+      createdAt: 12,
+      excerpt: '原声字幕',
+    );
+    expect(await AudioBookmarkStore.add(mark), isTrue);
+    await AudioBookmarkStore.updateNote(mark, '伏笔');
+    expect(await AudioBookmarkStore.add(mark), isFalse);
+    await Hive.close();
+    final marks = await AudioBookmarkStore.load('boundary-book');
+    expect(marks.single.toMap(), {...mark.toMap(), 'note': '伏笔'});
+    expect(await AudioBookmarkStore.load('another-book'), isEmpty);
+    await AudioBookmarkStore.remove(marks.single);
+    await Hive.close();
+    expect(await AudioBookmarkStore.load('boundary-book'), isEmpty);
+  });
+
+  testWidgets('听书书签固定点击位置，编辑后仍能回跳和删除', (tester) async {
+    await Hive.openBox<dynamic>(
+      AudioBookmarkStore.boxName,
+      bytes: Uint8List(0),
+    );
+    addTearDown(Hive.close);
+    final player = ControlledNativePlayer();
+    final next = ControlledNativePlayer();
+    await _mount(tester, player: player, secondPlayer: next);
+    Future<void> settle() async {
+      await _flush(tester);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openList() async {
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('听书书签'));
+      await tester.tap(find.text('听书书签'));
+      await settle();
+    }
+
+    player.emitPosition(const Duration(milliseconds: 12345));
+    await tester.tap(find.byTooltip('添加听书书签'));
+    player.emitPosition(const Duration(seconds: 24));
+    await settle();
+    expect(find.text('已添加书签 · 00:12'), findsOneWidget);
+    await tester.tap(find.text('查看'));
+    await settle();
+    await tester.tap(find.byTooltip('编辑备注'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '伏笔');
+    player.emitPosition(const Duration(seconds: 38));
+    await tester.tap(find.text('保存'));
+    await settle();
+    expect(find.text('伏笔'), findsOneWidget);
+    await tester.tap(find.text('伏笔'));
+    await settle();
+    expect(player.calls, contains('seek:12345ms'));
+    await tester.tap(find.byTooltip('添加听书书签'));
+    await settle();
+    expect(find.text('已有书签 · 00:12'), findsOneWidget);
+    await AudioBookmarkStore.add(
+      const AudioBookmark(
+        bookId: 'boundary-book',
+        chapterId: '2',
+        title: '第二章',
+        toneId: '0',
+        position: Duration(seconds: 45),
+        createdAt: 1,
+        excerpt: '下一章内容',
+      ),
+    );
+    await openList();
+    await tester.tap(find.text('下一章内容'));
+    await settle();
+    expect(next.calls, contains('seek:45000ms'));
+    await openList();
+    await tester.tap(find.byTooltip('删除书签').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除书签').last);
+    await settle();
+    expect(find.text('伏笔'), findsNothing);
+    expect(find.text('下一章内容'), findsOneWidget);
   });
 
   for (final savedRate in <double?>[null, 1.25]) {

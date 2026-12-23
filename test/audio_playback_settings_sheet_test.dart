@@ -174,7 +174,8 @@ void main() {
       expect(timerRect.right, lessThan(toneRect.left));
 
       // 下方单卡走统一 SettingsRow + SettingsSwitch，移除书籍目录和冗余「不跳过」副标题。
-      expect(find.byType(SettingsRow), findsNWidgets(4));
+      expect(find.byType(SettingsRow), findsNWidgets(5));
+      expect(find.text('听书书签'), findsOneWidget);
       expect(find.byType(SettingsSwitch), findsNWidgets(2));
       expect(find.text('书籍目录'), findsNothing);
       expect(find.text('不跳过'), findsNothing);

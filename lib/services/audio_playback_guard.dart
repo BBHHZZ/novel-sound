@@ -211,7 +211,7 @@ void _onChapterFinished(
     c._update(() => c._sleepChoice = next);
     c._publishMoreState();
   }
-  if (shouldAdvance && c._index + 1 < c._chapters.length) {
+  if (shouldAdvance) {
     unawaited(
       c._switchChapter(
         c._index + 1,
@@ -250,10 +250,16 @@ void _handleChapterCompleted(
         'skip_outro=${c._skipOutroFired}',
   );
   _cancelTrackRecovery(c);
-  final shouldAdvance = c._wantPlay && c._autoAdvance;
+  final shouldAdvance =
+      c._wantPlay &&
+      c._autoAdvance &&
+      !c._sleepChoice.endOfChapter &&
+      !c.atLastChapter;
   c._update(() {
     c._completed = true;
-    c._wantPlay = false;
+    // 本章照常记为听完。Android 媒体会话在下一章准备好前仍可暂停。
+    c._advancing = isAndroidPlatform && shouldAdvance;
+    c._wantPlay = c._advancing;
     c._position.value = _AudioPlaybackController._boundedPosition(
       player.position,
       c._duration,

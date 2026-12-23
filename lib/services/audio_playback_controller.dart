@@ -77,6 +77,7 @@ class _AudioPlaybackController extends ChangeNotifier
   bool _loading = true;
   bool _wantPlay = true;
   bool _completed = false;
+  bool _advancing = false;
   bool _autoAdvance = true;
   String? _error;
   String _toneId = '0';
@@ -785,7 +786,9 @@ class _AudioPlaybackController extends ChangeNotifier
         coverUrl: _cover,
         playing: isPlaying,
         playWhenReady:
-            _wantPlay && !_completed && (player?.playWhenReady ?? false),
+            _wantPlay &&
+            (_advancing || (!_completed && (player?.playWhenReady ?? false))),
+        seekEnabled: !_advancing,
         hasPrev: _index > 0,
         hasNext: _index < _chapters.length - 1,
         // 位置 + 倍速交给系统外推，媒体卡片的进度条才会动；总时长是两侧时间的来源。
@@ -798,6 +801,15 @@ class _AudioPlaybackController extends ChangeNotifier
 
   void _handleRemoteAction(String action) {
     if (_closed) return;
+    if (_advancing && (action == 'playPause' || action == 'play')) {
+      if (action == 'playPause' && _wantPlay) {
+        unawaited(_pauseForOtherMedia());
+      } else {
+        _update(() => _wantPlay = true);
+        _syncForeground();
+      }
+      return;
+    }
     switch (action) {
       case 'interruptionResume':
       case 'play':
@@ -951,6 +963,7 @@ class _AudioPlaybackController extends ChangeNotifier
       await _openChapter(
         target,
         automaticAdvance: automatic,
+        automaticRetry: refreshSource,
         autoplay: refreshSource ? _wantPlay : true,
         refreshSource: refreshSource,
       );
@@ -1111,9 +1124,16 @@ class _AudioPlaybackController extends ChangeNotifier
     bool persistCurrent = true,
     bool refreshSource = false,
     bool automaticAdvance = false,
+    bool automaticRetry = false,
+    bool skipIntro = true,
     AudioSource? resolvedSource,
   }) async {
+    final generationBeforeCancel = _generation;
     await _cancelSourceSelection();
+    if ((automaticAdvance || automaticRetry) &&
+        generationBeforeCancel != _generation) {
+      return;
+    }
     IosAudioSession.cancelInterruption(_mediaOwner);
     if (_closed || index < 0 || index >= _chapters.length) return;
     final chapterId = _chapters[index].itemId;
@@ -1141,8 +1161,10 @@ class _AudioPlaybackController extends ChangeNotifier
       _subtitlesEstimated = false;
       _timeTrack = AudioTimeTrack.empty;
       _timeTrackReady = false;
+      // 自动换章及失败重试期间，以最新的锁屏/耳机操作为准。
+      _advancing = isAndroidPlatform && (automaticAdvance || automaticRetry);
       _wantPlay =
-          autoplay &&
+          (_advancing ? _wantPlay : autoplay) &&
           (_appActive || AudioPreferences.instance.backgroundPlayback.value);
     });
     _publishReadAlong();
@@ -1257,7 +1279,7 @@ class _AudioPlaybackController extends ChangeNotifier
         introSeconds: AudioPreferences.instance.skipIntroSeconds(_bookId),
         outroSeconds: AudioPreferences.instance.skipOutroSeconds(_bookId),
       );
-      final introSeek = resume <= Duration.zero
+      final introSeek = skipIntro && resume <= Duration.zero
           ? _skipPoints.introSeek(duration)
           : null;
       // 段落锚定（从本段听/从本页播放，正文没有 `<span start_time>` 的章）：
@@ -1320,6 +1342,7 @@ class _AudioPlaybackController extends ChangeNotifier
         _duration = duration;
         _position.value = _boundedPosition(player.position, duration);
         _completed = wasCompleted;
+        _advancing = false;
         if (wasCompleted) _wantPlay = false;
         _loading = false;
       });
@@ -1938,6 +1961,7 @@ class _AudioPlaybackController extends ChangeNotifier
     unawaited(_releasePlayer());
     _update(() {
       _loading = false;
+      _advancing = false;
       _wantPlay = false;
       // Signed URLs and backend response bodies must not appear in the UI.
       // 官方对「音色下架 / 章节审核中」有专门文案（ug / uj），能识别就用它，
