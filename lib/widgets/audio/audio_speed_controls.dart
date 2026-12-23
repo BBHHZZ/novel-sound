@@ -19,7 +19,7 @@ class AudioSpeedControls extends StatelessWidget {
   final ValueChanged<double>? onChanged;
 
   static const _presets = <double>[0.75, 1, 1.2, 1.25, 1.5, 1.75, 2, 2.5];
-  // 用整数档位计算，避免从 1.25 连续微调后出现浮点尾数。
+
   static const _ticksPerUnit = 20;
 
   static String _number(double value) =>
@@ -28,9 +28,25 @@ class AudioSpeedControls extends StatelessWidget {
   static String _label(double value) => '${_number(value)}×';
 
   void _select(double value) {
-    final tick = (value * _ticksPerUnit).round();
-    final next = (tick / _ticksPerUnit).clamp(minRate, maxRate);
+    final next = value.clamp(minRate, maxRate);
     if (next != rate) onChanged?.call(next);
+  }
+
+  // 历史记录和系统媒体控制可传入 1.23 等非整档值。微调只消除浮点
+  // 尾数，不能像拖动滑杆一样把结果吸附到 0.05 的整数倍。
+  void _step(int direction) {
+    final next = rate + direction / _ticksPerUnit;
+    _select(double.parse(next.toStringAsFixed(12)));
+  }
+
+  int get _divisions => ((maxRate - minRate) * _ticksPerUnit).round();
+
+  String _sliderLabel(double value) {
+    // 离散滑杆会先量化当前值，且用同一回调生成相邻档位的读屏提示。
+    // 仅当前档位回读真实倍速，保留相邻档位的实际目标值。
+    final span = maxRate - minRate;
+    int tick(double v) => ((v - minRate) / span * _divisions).round();
+    return '${_number(tick(value) == tick(rate) ? rate : value)} 倍';
   }
 
   @override
@@ -65,7 +81,9 @@ class AudioSpeedControls extends StatelessWidget {
     );
     final selectedStyle = presetStyle.copyWith(
       foregroundColor: WidgetStatePropertyAll(palette.onAccent),
-      backgroundColor: WidgetStatePropertyAll(palette.accentFill),
+      backgroundColor: WidgetStatePropertyAll(
+        HomePalette.accentStrongOf(context),
+      ),
     );
     final caption = TextStyle(color: palette.muted, fontSize: 13);
     return Column(
@@ -76,9 +94,7 @@ class AudioSpeedControls extends StatelessWidget {
             IconButton(
               tooltip: '减慢 0.05 倍',
               style: stepStyle,
-              onPressed: enabled && rate > minRate
-                  ? () => _select(rate - 1 / _ticksPerUnit)
-                  : null,
+              onPressed: enabled && rate > minRate ? () => _step(-1) : null,
               icon: const Icon(LucideIcons.minus, size: 21),
             ),
             Flexible(
@@ -102,9 +118,7 @@ class AudioSpeedControls extends StatelessWidget {
             IconButton(
               tooltip: '加快 0.05 倍',
               style: stepStyle,
-              onPressed: enabled && rate < maxRate
-                  ? () => _select(rate + 1 / _ticksPerUnit)
-                  : null,
+              onPressed: enabled && rate < maxRate ? () => _step(1) : null,
               icon: const Icon(LucideIcons.plus, size: 21),
             ),
           ],
@@ -127,10 +141,10 @@ class AudioSpeedControls extends StatelessWidget {
                   value: rate,
                   min: minRate,
                   max: maxRate,
-                  divisions: ((maxRate - minRate) * _ticksPerUnit).round(),
+                  divisions: _divisions,
                   activeColor: palette.accentFill,
                   inactiveColor: palette.line,
-                  semanticFormatterCallback: (value) => '${_number(value)} 倍',
+                  semanticFormatterCallback: _sliderLabel,
                   onChanged: enabled ? _select : null,
                 ),
               ),
@@ -156,18 +170,20 @@ class AudioSpeedControls extends StatelessWidget {
                 for (final value in _presets)
                   SizedBox(
                     width: width,
-                    child: Semantics(
-                      selected: value == rate,
-                      child: TextButton(
-                        style: value == rate ? selectedStyle : presetStyle,
-                        onPressed: enabled ? () => _select(value) : null,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            value == 1 ? '原速' : _label(value),
-                            semanticsLabel: value == 1
-                                ? '恢复原速'
-                                : '${_number(value)} 倍',
+                    child: MergeSemantics(
+                      child: Semantics(
+                        selected: value == rate,
+                        child: TextButton(
+                          style: value == rate ? selectedStyle : presetStyle,
+                          onPressed: enabled ? () => _select(value) : null,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              value == 1 ? '原速' : _label(value),
+                              semanticsLabel: value == 1
+                                  ? '恢复原速'
+                                  : '${_number(value)} 倍',
+                            ),
                           ),
                         ),
                       ),

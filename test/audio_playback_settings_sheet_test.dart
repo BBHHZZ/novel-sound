@@ -62,8 +62,10 @@ void main() {
         ),
       );
       expect(
-        tester.getTopLeft(find.text('1.25×')).dy,
-        greaterThan(tester.getTopLeft(find.text('原速')).dy),
+        tester.getTopLeft(find.widgetWithText(TextButton, '1.25×')).dy,
+        greaterThanOrEqualTo(
+          tester.getBottomLeft(find.widgetWithText(TextButton, '原速')).dy,
+        ),
       );
       final slider = find.byKey(const ValueKey('audio-speed-slider'));
       expect(tester.widget<Slider>(slider).divisions, 50);
