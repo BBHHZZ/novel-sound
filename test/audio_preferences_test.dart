@@ -7,6 +7,29 @@ import 'package:fqapp/services/audio_source_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('预加载按缓冲情况提前，自动切声不会覆盖用户选择', () async {
+    final o = ListeningOptions()
+      ..wifiOnly = true
+      ..backupTone = true;
+    await o.save('a');
+    final loaded = ListeningOptions();
+    await loaded.load('a');
+    expect(loaded.wifiOnly, isTrue);
+    expect(loaded.preloadLeadSeconds(0), 120);
+    expect(loaded.preloadLeadSeconds(2), 240);
+    loaded.preload = false;
+    expect(loaded.preloadLeadSeconds(2), 0);
+    const voices = ['0', 'a', 'b'];
+    expect(loaded.alternative(voices, 'a', automatic: true, fixed: false), 'b');
+    expect(
+      loaded.alternative(voices, 'a', automatic: false, fixed: false),
+      isNull,
+    );
+    expect(
+      loaded.alternative(voices, 'a', automatic: true, fixed: true),
+      isNull,
+    );
+  });
   test('睡前预设按书保存，取消定时立即取消渐弱', () async {
     final o = ListeningOptions()
       ..fade = true

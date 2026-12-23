@@ -7,6 +7,28 @@ class ListeningOptions {
   int bedtime = 30;
   bool fade = false;
   bool shake = false;
+  bool preload = true;
+  bool wifiOnly = false;
+  bool backupTone = false;
+
+  /// Never keep a second decoder for more than the source freshness window.
+  int preloadLeadSeconds(int stalls) => !preload
+      ? 0
+      : stalls >= 2
+      ? 240
+      : 120;
+
+  String? alternative(
+    Iterable<String> voices,
+    String failed, {
+    required bool automatic,
+    required bool fixed,
+  }) {
+    if (!backupTone || !automatic || fixed) return null;
+    return voices
+        .where((id) => id.isNotEmpty && id != '0' && id != failed)
+        .firstOrNull;
+  }
 
   double fadeFactor(Duration? remaining) => !fade || remaining == null
       ? 1
@@ -20,6 +42,9 @@ class ListeningOptions {
       bedtime = (prefs.getInt(_key(book, 'bedtime')) ?? 30).clamp(5, 120);
       fade = prefs.getBool(_key(book, 'fade')) ?? false;
       shake = prefs.getBool(_key(book, 'shake')) ?? false;
+      preload = prefs.getBool(_key(book, 'preload')) ?? true;
+      wifiOnly = prefs.getBool(_key(book, 'wifiOnly')) ?? false;
+      backupTone = prefs.getBool(_key(book, 'backupTone')) ?? false;
     } catch (_) {
       /* Unavailable optional preferences never block playback. */
     }
@@ -32,7 +57,10 @@ class ListeningOptions {
           await prefs.setBool(_key(book, 'snap'), snap) &&
           await prefs.setInt(_key(book, 'bedtime'), bedtime) &&
           await prefs.setBool(_key(book, 'fade'), fade) &&
-          await prefs.setBool(_key(book, 'shake'), shake);
+          await prefs.setBool(_key(book, 'shake'), shake) &&
+          await prefs.setBool(_key(book, 'preload'), preload) &&
+          await prefs.setBool(_key(book, 'wifiOnly'), wifiOnly) &&
+          await prefs.setBool(_key(book, 'backupTone'), backupTone);
     } catch (_) {
       return false;
     }

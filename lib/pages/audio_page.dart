@@ -7,6 +7,7 @@ import '../widgets/desktop_chapter_sidebar.dart';
 
 import 'dart:async';
 import 'dart:io';
+import 'package:connectivity_plus/connectivity_plus.dart';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -1702,6 +1703,14 @@ class _AudioPageState extends State<AudioPage> {
                             onTap: () {
                               Navigator.pop(context);
                               unawaited(_showListeningTools());
+                            },
+                          ),
+                          SettingsRow(
+                            icon: LucideIcons.wifi,
+                            title: '预加载与备用音色',
+                            onTap: () {
+                              Navigator.pop(context);
+                              unawaited(_showNetworkOptions());
                             },
                           ),
                           SettingsRow(

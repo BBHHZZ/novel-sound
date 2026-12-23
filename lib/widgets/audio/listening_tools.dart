@@ -1,6 +1,69 @@
 part of '../../pages/audio_page.dart';
 
 extension _ListeningTools on _AudioPageState {
+  Future<void> _showNetworkOptions() async {
+    final session = c;
+    final o = session._options;
+    await showHomeSheet<void>(
+      context: context,
+      title: '预加载与备用音色',
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+      children: [
+        StatefulBuilder(
+          builder: (ctx, refresh) {
+            void change(VoidCallback action) {
+              refresh(action);
+              session._watchPreloadNetwork();
+              unawaited(
+                o.save(session.request.bookId).then((ok) {
+                  if (!ok && mounted) _bookmarkMessage('未能保存本书设置');
+                }),
+              );
+            }
+
+            return AudioSettingsCard(
+              child: Column(
+                children: [
+                  SettingsRow(
+                    icon: LucideIcons.download,
+                    title: '预加载下一章',
+                    subtitle: '提前 2 分钟准备，频繁缓冲时提前 4 分钟。切章后释放旧缓存，保留手动下载。',
+                    trailing: SettingsSwitch(
+                      value: o.preload,
+                      semanticLabel: '预加载下一章',
+                      onChanged: (v) => change(() => o.preload = v),
+                    ),
+                  ),
+                  if (o.preload)
+                    SettingsRow(
+                      icon: LucideIcons.wifi,
+                      title: '仅在 Wi-Fi 下预加载',
+                      subtitle: '不限制正在播放的章节',
+                      trailing: SettingsSwitch(
+                        value: o.wifiOnly,
+                        semanticLabel: '仅在 Wi-Fi 下预加载',
+                        onChanged: (v) => change(() => o.wifiOnly = v),
+                      ),
+                    ),
+                  SettingsRow(
+                    icon: LucideIcons.volume_2,
+                    title: '连播失败时尝试备用音色',
+                    subtitle: '仅限自动选声，保留手动指定的音色',
+                    trailing: SettingsSwitch(
+                      value: o.backupTone,
+                      semanticLabel: '连播失败时尝试备用音色',
+                      onChanged: (v) => change(() => o.backupTone = v),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _bedtimeOptions(_AudioPlaybackController session) => StatefulBuilder(
     builder: (ctx, refresh) {
       final o = session._options;

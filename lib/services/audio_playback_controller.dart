@@ -232,7 +232,50 @@ class _AudioPlaybackController extends ChangeNotifier
 
   // Prefetch near the end so the age limit doesn't add a second request to
   // every long chapter. The remaining time accounts for playback speed.
-  static const _nextAudioLeadTime = Duration(minutes: 2);
+  int _stalls = 0;
+  String? _attemptedTone;
+  bool _onWifi = false;
+  StreamSubscription<List<ConnectivityResult>>? _network;
+  int _networkEpoch = 0;
+
+  void _watchPreloadNetwork() {
+    final epoch = ++_networkEpoch;
+    unawaited(_network?.cancel());
+    _network = null;
+    _onWifi = false;
+    _discardNextAudio();
+    if (_closed ||
+        !_options.preload ||
+        !_options.wifiOnly ||
+        request.sourceLoader != null)
+      return;
+    var observed = false;
+    void update(List<ConnectivityResult> states) {
+      if (_closed || epoch != _networkEpoch) return;
+      observed = true;
+      _onWifi =
+          states.isNotEmpty &&
+          states.every((s) => s == ConnectivityResult.wifi);
+      if (!_onWifi) _discardNextAudio();
+    }
+
+    final network = Connectivity();
+    _network = network.onConnectivityChanged.listen(
+      update,
+      onError: (Object _) => update([]),
+    );
+    unawaited(
+      network
+          .checkConnectivity()
+          .then((states) {
+            if (!observed) update(states);
+          })
+          .catchError((Object _) {
+            if (!observed) update([]);
+          }),
+    );
+  }
+
   static const _nextAudioFreshness = Duration(minutes: 5);
 
   void _discardNextAudio() {
@@ -259,7 +302,10 @@ class _AudioPlaybackController extends ChangeNotifier
   }
 
   void _prefetchNextAudioChapter() {
-    if ((isIOSPlatform && !_appActive) ||
+    if (_closed ||
+        !_options.preload ||
+        (_options.wifiOnly && !_onWifi) ||
+        (isIOSPlatform && !_appActive) ||
         request.sourceLoader != null ||
         !_autoAdvance ||
         _position.value < const Duration(seconds: 1) ||
@@ -270,7 +316,7 @@ class _AudioPlaybackController extends ChangeNotifier
     }
     if (_duration > Duration.zero &&
         (_duration - _position.value).inMilliseconds / _rate >
-            _nextAudioLeadTime.inMilliseconds) {
+            _options.preloadLeadSeconds(_stalls) * 1000) {
       return;
     }
     final itemId = _chapters[_index + 1].itemId;
@@ -282,7 +328,11 @@ class _AudioPlaybackController extends ChangeNotifier
 
   Future<AudioSource?> _prepareNextAudio(_NextAudioChapter next) async {
     try {
-      final source = await _loadSourceWithRetry(next.itemId, next.toneId);
+      final source = await _loadSourceWithRetry(
+        next.itemId,
+        next.toneId,
+        prefetch: next,
+      );
       if (next.cancelled) return null;
       next.receivedAt = DateTime.now();
       _validateAudioSource(source, next.itemId);
@@ -579,6 +629,8 @@ class _AudioPlaybackController extends ChangeNotifier
     unawaited(extras.then((value) => readyExtras = value));
     final saved = await history;
     await _options.load(request.bookId);
+    if (_closed) return;
+    _watchPreloadNetwork();
     final bookSettings = await AudioPreferences.instance.bookPlayback(
       request.bookId,
     );
@@ -1171,6 +1223,8 @@ class _AudioPlaybackController extends ChangeNotifier
       );
       if (!_current(generation, player)) return;
       _validateAudioSource(source, itemId);
+      _attemptedTone = source.toneId;
+      _stalls = 0;
       _toneSwitchedForChapter =
           lookupTone != '0' && source.toneId != lookupTone;
       await player.reopen(source.url, source.keyHex);
@@ -1384,6 +1438,8 @@ class _AudioPlaybackController extends ChangeNotifier
                 ));
       _validateAudioSource(source, itemId);
       if (!_current(generation)) return;
+      _attemptedTone = source.toneId;
+      _stalls = 0;
       _toneSwitchedForChapter =
           lookupTone != '0' && source.toneId != lookupTone;
       await released;
@@ -1547,13 +1603,23 @@ class _AudioPlaybackController extends ChangeNotifier
     String itemId,
     String toneId, {
     bool refresh = false,
+    _NextAudioChapter? prefetch,
   }) async {
     final bookId = _bookId;
     final preferred = _preferredToneIds;
     final fallback = _hasFixedTone
         ? _extras.tones.narratorTones.firstOrNull?.id
         : _firstSelectableTone();
+    final alternate = refresh && toneId == '0'
+        ? _options.alternative(
+            [...preferred, ..._voices.map((v) => v.id).where(_selectableTone)],
+            _attemptedTone ?? _toneId,
+            automatic: _automaticTone,
+            fixed: _hasFixedTone,
+          )
+        : null;
     final candidates = <String>{
+      ?alternate,
       if (toneId != '0') toneId,
       ...preferred,
       if (toneId == '0') '0',
@@ -1563,6 +1629,7 @@ class _AudioPlaybackController extends ChangeNotifier
     ApiException? unavailable;
     for (final tone in candidates) {
       final local = await _localSource(itemId, tone, bookId: bookId);
+      if (prefetch?.cancelled == true) throw StateError('预加载已取消');
       if (local != null) {
         AppLog.d('audio', 'event=source origin=local');
         return local;
@@ -1576,7 +1643,7 @@ class _AudioPlaybackController extends ChangeNotifier
           throw StateError('该章节未缓存');
         }
         final source = await (loader == null
-            ? _fetchSource(bookId, itemId, tone)
+            ? _fetchSource(bookId, itemId, tone, prefetch: prefetch)
             : loader(
                 itemId,
                 toneId: tone,
@@ -1600,13 +1667,14 @@ class _AudioPlaybackController extends ChangeNotifier
   Future<AudioSource> _fetchSource(
     String bookId,
     String itemId,
-    String toneId,
-  ) => retryTransient(
-    () => ApiClient.instance
+    String toneId, {
+    _NextAudioChapter? prefetch,
+  }) => retryTransient(() {
+    if (prefetch?.cancelled == true) throw StateError('预加载已取消');
+    return ApiClient.instance
         .audioSource(itemId, bookId: bookId, toneId: toneId)
-        .timeout(const Duration(seconds: 30)),
-    shouldRetry: isTransientNetworkFailure,
-  );
+        .timeout(const Duration(seconds: 30));
+  }, shouldRetry: isTransientNetworkFailure);
 
   /// 离线命中：当前音色下这一章已下载完成时直接用本地文件。
   ///
@@ -2030,8 +2098,9 @@ class _AudioPlaybackController extends ChangeNotifier
         _publishListeningSession(playing: playing && _wantPlay);
         _update(() {});
       }),
-      player.bufferingStream.listen((_) {
+      player.bufferingStream.listen((buffering) {
         if (!_current(generation, player)) return;
+        if (buffering && _hasPlayed && _wantPlay && _stalls < 2) _stalls++;
         _syncListenClock();
         _update(() {});
       }),
@@ -2643,6 +2712,8 @@ class _AudioPlaybackController extends ChangeNotifier
   Future<void> _close() async {
     if (_closed) return;
     _closed = true;
+    ++_networkEpoch;
+    unawaited(_network?.cancel());
     _syncShake(this);
     await _cancelSourceSelection();
     _unsubscribeOrder?.call();
