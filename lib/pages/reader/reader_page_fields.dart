@@ -160,6 +160,9 @@ mixin _ReaderPageFields on State<ReaderPage> {
   final _desktopHover = ValueNotifier<bool>(false);
   ({bool fullscreen, bool controls})? _desktopImmersion;
   Timer? _desktopExitHint;
+  Timer? _desktopFontHint;
+  ({int generation, int source})? _desktopFontAnchor;
+  Offset? _desktopPointer;
   bool get _desktopImmersive => _desktopImmersion != null;
   _DesktopComments? _desktopComments;
   final _desktopCommentMemory =
