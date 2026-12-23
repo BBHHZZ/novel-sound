@@ -177,11 +177,6 @@ class _ClassicLayoutPicker extends StatelessWidget {
   };
 
   Future<void> _showLayouts(BuildContext context) async {
-    final anchor = context.findRenderObject()! as RenderBox;
-    final overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-    final rect =
-        anchor.localToGlobal(Offset.zero, ancestor: overlay) & anchor.size;
     final measureStyle = TextStyle(
       fontSize: 14,
       fontWeight: FontWeight.w600,
@@ -202,17 +197,15 @@ class _ClassicLayoutPicker extends StatelessWidget {
     final selectedBg = palette.eink
         ? Colors.transparent
         : palette.accentFill.withValues(alpha: palette.dark ? .16 : .10);
-    final selected = await showMenu<BookshelfLayout>(
+    final selected = await showAppMenu<BookshelfLayout>(
       context: context,
-      position: RelativeRect.fromSize(rect, overlay.size),
+      eink: palette.eink,
       color: palette.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: palette.line, width: .6),
       ),
-      elevation: 4,
-      constraints: BoxConstraints.tightFor(width: menuWidth),
-      menuPadding: const EdgeInsets.symmetric(vertical: 4),
+      width: menuWidth,
       items: [
         for (final layout in BookshelfLayout.values)
           PopupMenuItem(

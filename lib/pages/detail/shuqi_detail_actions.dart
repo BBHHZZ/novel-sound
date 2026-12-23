@@ -27,7 +27,7 @@ extension _ShuqiActions on _ShuqiDetailPageState {
   }
 
   Widget _moreActions({bool includeDownload = false}) =>
-      PopupMenuButton<_BookAction>(
+      AppPopupMenuButton<_BookAction>(
         key: const Key('shuqi-more'),
         tooltip: '更多操作',
         icon: const Icon(LucideIcons.ellipsis, size: 20),
@@ -46,17 +46,17 @@ extension _ShuqiActions on _ShuqiDetailPageState {
             const PopupMenuItem(
               key: Key('detail_action_下载'),
               value: _BookAction.download,
-              child: Text('下载与缓存'),
+              child: AppMenuLabel(LucideIcons.download, '下载与缓存'),
             ),
           const PopupMenuItem(
             key: Key('detail_action_ai'),
             value: _BookAction.ai,
-            child: Text('本书 AI 阅读优化'),
+            child: AppMenuLabel(LucideIcons.sparkles, '本书 AI 阅读优化'),
           ),
           const PopupMenuItem(
             key: Key('detail_action_export'),
             value: _BookAction.export,
-            child: Text('导出书籍'),
+            child: AppMenuLabel(LucideIcons.file_down, '导出书籍'),
           ),
         ],
       );

@@ -636,24 +636,12 @@ extension _ReaderDesktop on _ReaderPageState {
     }) => PopupMenuItem(
       value: value,
       enabled: enabled,
-      height: 42,
-      child: Row(
-        children: [
-          Icon(icon, color: palette.textColor, size: 18),
-          const SizedBox(width: 12),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              color: enabled ? palette.textColor : palette.mutedTextColor,
-            ),
-          ),
-        ],
-      ),
+      child: AppMenuLabel(icon, label),
     );
-    return PopupMenuButton<String>(
+    return AppPopupMenuButton<String>(
       key: const ValueKey('desktop-reader-listen-more'),
       tooltip: '听书选项',
+      eink: preset.isEink,
       color: palette.panelColor,
       shape: RoundedRectangleBorder(
         side: BorderSide(color: palette.borderColor),

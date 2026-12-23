@@ -1,3 +1,4 @@
+import '../widgets/app_popup_menu.dart';
 import '../widgets/desktop_volume_control.dart';
 import '../widgets/tablet_layout.dart';
 import '../widgets/video_player_chrome.dart';
@@ -3409,7 +3410,7 @@ class _TopBarState extends State<_TopBar> {
     final fg = widget.light
         ? (palette.dark ? Colors.white : const Color(0xFF1B1B1B))
         : Colors.white;
-    return PopupMenuButton<String>(
+    return AppPopupMenuButton<String>(
       key: const Key('drama_plugin_source_menu'),
       tooltip: '书源与扩展（${plugin.name}）',
       padding: EdgeInsets.zero,
@@ -3437,15 +3438,21 @@ class _TopBarState extends State<_TopBar> {
       itemBuilder: (_) => [
         PopupMenuItem<String>(
           value: 'source',
-          child: Text('切换书源（${plugin.name}）'),
+          child: AppMenuLabel(LucideIcons.library, '切换书源（${plugin.name}）'),
         ),
         PopupMenuItem<String>(
           value: 'category',
-          child: Text(plugin.supportsCategories ? '分类' : '分类（未支持）'),
+          child: AppMenuLabel(
+            LucideIcons.layout_grid,
+            plugin.supportsCategories ? '分类' : '分类（未支持）',
+          ),
         ),
         PopupMenuItem<String>(
           value: 'rank',
-          child: Text(plugin.supportsRankings ? '榜单' : '榜单（未支持）'),
+          child: AppMenuLabel(
+            LucideIcons.chart_column,
+            plugin.supportsRankings ? '榜单' : '榜单（未支持）',
+          ),
         ),
       ],
     );
