@@ -21,6 +21,8 @@ import 'package:fqapp/services/legado_http_tts_rule.dart';
 import 'package:fqapp/services/legado_http_tts_synthesizer.dart';
 import 'package:fqapp/services/listening_session.dart';
 import 'package:fqapp/services/system_tts.dart';
+import 'package:fqapp/services/narration_roles.dart';
+import 'package:fqapp/services/reader_ai_features.dart';
 import 'package:fqapp/widgets/audio/tts_live_control_sheet.dart';
 
 import 'support/controlled_player.dart';
@@ -97,6 +99,139 @@ void main() {
     messenger.setMockMethodCallHandler(_eventMethods, null);
     messenger.setMockMethodCallHandler(_methods, null);
     messenger.setMockMethodCallHandler(_playerMethods, null);
+  });
+
+  test('按句纠正对话，AI 只接收有效编号，正文变化后不沿用旧标注', () async {
+    const text = '韩立说道：“你来了。请坐！”她点了点头。';
+    final script = NarrationRoles('a', 'c', text, 'engine');
+    expect(script.lines, hasLength(2));
+    expect(script.speaker(0), '韩立');
+    script.enabled = true;
+    script.voices['韩立'] = 'v1';
+    script.manual[1] = '南宫婉';
+    final names = ReaderAiFeaturesStore.parseSpeakers(
+      '{"speakers":{"0":"韩立","1":"错误","999":"冒名"}}',
+      script.contexts.keys.toSet(),
+    );
+    expect(names, {0: '韩立'});
+    script.inferred.addAll(names);
+    await script.save();
+    final loaded = NarrationRoles('a', 'c', text, 'engine');
+    await loaded.load();
+    expect(loaded.speaker(1), '南宫婉');
+    expect(loaded.segment(text.indexOf('你'), text.length).voice, 'v1');
+    final changed = NarrationRoles('a', 'c', '新版$text', 'engine');
+    await changed.load();
+    expect(changed.manual, isEmpty);
+    expect(changed.voices['韩立'], 'v1');
+  });
+
+  test('多角色串行切换对话与旁白，原文和队列顺序保持不变', () async {
+    const text = '韩立说道：“你来了。”她点了点头。';
+    final script = NarrationRoles('roles', 'c', text, null)..enabled = true;
+    script.voices['韩立'] = 'zh-cn-local-1';
+    await script.save();
+    final playback = SystemTtsPlayback(
+      SystemTtsBook(
+        bookId: 'roles',
+        title: '测试',
+        chapters: [Chapter(itemId: 'c', title: '', volumeName: '')],
+        startIndex: 0,
+        initialContent: ChapterContent.fromCacheText(text),
+        historyStore: MemoryReaderStore(),
+      ),
+      beforePlay: () async {},
+      onStop: () {},
+    );
+    addTearDown(playback.close);
+    playback.start();
+    Future<void> waitFor(int count) async {
+      for (
+        var i = 0;
+        i < 100 && calls.where((c) => c.method == 'speak').length < count;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(calls.where((c) => c.method == 'speak'), hasLength(count));
+    }
+
+    await waitFor(1);
+    for (var i = 1; i <= 2; i++) {
+      final id = calls.lastWhere((c) => c.method == 'speak').arguments['id'];
+      await emitTtsEvent({'type': 'done', 'id': id});
+      await waitFor(i + 1);
+    }
+    expect(
+      calls
+          .where((c) => c.method == 'speak')
+          .map((c) => c.arguments['text'])
+          .join(),
+      text,
+    );
+    expect(
+      calls
+          .where((c) => c.method == 'setVoice')
+          .map((c) => c.arguments['voice']),
+      ['zh-cn-local-1', null],
+    );
+  });
+
+  testWidgets('系统朗读面板可分配人物音色并手动纠正台词', (tester) async {
+    final playback = SystemTtsPlayback(
+      SystemTtsBook(
+        bookId: 'cast',
+        title: '测试',
+        chapters: [Chapter(itemId: 'c', title: '', volumeName: '')],
+        startIndex: 0,
+        initialContent: ChapterContent.fromCacheText('韩立说道：“你来了。”'),
+        historyStore: MemoryReaderStore(),
+      ),
+      beforePlay: () async {},
+      onStop: () {},
+    );
+    playback.start();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showTtsLiveControlSheet(context, playback),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    final entry = find.byKey(const ValueKey('tts-live-roles'));
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('本书启用'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('韩立').first);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('tts-voice-option-zh-cn-local-1')),
+    );
+    await tester.pumpAndSettle();
+    final line = find.text('“你来了。”');
+    await tester.ensureVisible(line);
+    await tester.tap(line);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '南宫婉');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    expect(playback.roles!.voices['韩立'], 'zh-cn-local-1');
+    expect(playback.roles!.speaker(0), '南宫婉');
+    await playback.close();
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   test(

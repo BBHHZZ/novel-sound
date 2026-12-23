@@ -5,11 +5,17 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../../services/audio_playback_choice.dart';
 import '../../services/system_tts.dart';
+import '../../services/narration_roles.dart';
+import '../../services/reader_ai_features.dart';
+import '../../services/ai_reading/ai_client.dart' show AiNetworkException;
+import '../wenku/wenku_overlay.dart' show confirmArchiveAction;
 import '../../services/desktop_platform.dart';
 import 'desktop_listening_volume_button.dart';
 import '../home/home_design.dart';
 import 'audio_quick_rows.dart';
 import 'audio_sleep_timer.dart';
+
+part 'tts_roles_sheet.dart';
 
 /// Shared voice selector sheet used by both [SystemTtsSettingsPage] and
 /// [showTtsLiveControlSheet]. Prioritizes Chinese local voices and displays a
@@ -419,6 +425,35 @@ class _TtsLiveControlSheetState extends State<_TtsLiveControlSheet> {
                     trailing: const Icon(LucideIcons.chevron_right, size: 16),
                     onTap: _pickVoice,
                   ),
+                  if (!tts.isHttpTts && tts.roles != null)
+                    ListTile(
+                      key: const ValueKey('tts-live-roles'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(LucideIcons.users, size: 20),
+                      title: const Text('多角色朗读'),
+                      subtitle: Text(
+                        tts.roles!.enabled
+                            ? '已开启 · 本章 ${tts.roles!.lines.length} 句对话'
+                            : '给人物分配音色，逐句修改说话人',
+                      ),
+                      trailing: const Icon(LucideIcons.chevron_right, size: 16),
+                      onTap: _loadingVoices
+                          ? null
+                          : () {
+                              final draft = tts.roles?.draft();
+                              if (draft == null) return;
+                              showModalBottomSheet<void>(
+                                context: context,
+                                useSafeArea: true,
+                                isScrollControlled: true,
+                                builder: (_) => _RolesSheet(
+                                  tts: tts,
+                                  voices: _voices,
+                                  draft: draft,
+                                ),
+                              );
+                            },
+                    ),
                 ],
               ),
             );
