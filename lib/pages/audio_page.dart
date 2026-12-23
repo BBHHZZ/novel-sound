@@ -1705,7 +1705,7 @@ class _AudioPageState extends State<AudioPage> {
                                 unawaited(_showSubtitleTiming());
                               },
                             ),
-                          if (isAndroidPlatform)
+                          if (OfflineTranscript.isSupported())
                             SettingsRow(
                               icon: LucideIcons.captions,
                               title: '离线识别字幕',

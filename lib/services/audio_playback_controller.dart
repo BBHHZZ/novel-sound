@@ -1645,7 +1645,7 @@ class _AudioPlaybackController extends ChangeNotifier
     if (!_current(generation)) return;
     var estimated = false;
     CachedAudioChapter? local;
-    if (isAndroidPlatform && track.isEmpty) {
+    if (track.isEmpty && OfflineTranscript.isSupported()) {
       local = await _downloadedForTranscript(itemId, toneId);
       if (!_current(generation)) return;
       if (local != null && local.keyHex.isEmpty) {

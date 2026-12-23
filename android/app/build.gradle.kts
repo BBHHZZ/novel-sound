@@ -107,6 +107,9 @@ android {
             useLegacyPackaging = true
             // Keep the pinned core byte-for-byte identical to prebuilt/core.
             keepDebugSymbols += "**/libfqapi_core.so"
+            // Vosk 0.3.75 ships a 4 KiB-only ARMv7 ELF. Keep the 16 KiB
+            // requirement and omit only this optional speech recognizer.
+            excludes += "**/armeabi-v7a/libvosk.so"
         }
     }
 

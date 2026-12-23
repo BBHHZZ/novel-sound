@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:fqapp/models/audio_extra.dart';
@@ -81,6 +82,11 @@ class _MemoryAudioStore implements AudioDownloadStore {
 }
 
 void main() {
+  test('离线字幕识别仅在打包了 Vosk 的 Android 架构上可用', () {
+    expect(OfflineTranscript.isSupported(abi: Abi.androidArm), isFalse);
+    expect(OfflineTranscript.isSupported(abi: Abi.androidArm64), isTrue);
+  });
+
   late Directory temp;
   late _MemoryAudioStore store;
 

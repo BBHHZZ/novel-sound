@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/audio_extra.dart';
 import 'audio_download_store.dart';
+import 'desktop_platform.dart';
 import 'platform_channel.dart';
 
 class RecognizedTranscript extends SubtitleTrack {
@@ -45,6 +47,10 @@ class RecognizedTranscript extends SubtitleTrack {
 }
 
 class OfflineTranscript {
+  // Match the packaged native library, including 32-bit apps on 64-bit devices.
+  static bool isSupported({Abi? abi}) =>
+      isAndroidPlatform && (abi ?? Abi.current()) != Abi.androidArm;
+
   static const _channel = AppMethodChannel('fqapp/offline_transcript');
   static const _autoKey = 'audio_auto_transcript_v1';
   static int _serial = 0;
