@@ -743,6 +743,21 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   String _text = '';
+  int _estimatedDurationMs = 0;
+
+  // The Android media clock runs at _rate. Keep its 1x length stable across
+  // speed changes and map both directions using the reader's UTF-16 offsets.
+  static int _estimateSpeechMs(String text) {
+    var ms = 0;
+    final units = RegExp(r'[A-Za-z]+|[^\s]', unicode: true);
+    for (final match in units.allMatches(text)) {
+      final first = text.codeUnitAt(match.start);
+      final latin =
+          (first >= 65 && first <= 90) || (first >= 97 && first <= 122);
+      ms += latin ? 400 : 220;
+    }
+    return ms < 1000 ? 1000 : ms;
+  }
 
   /// Length of the spoken chapter-title prefix at the start of [_text], or 0
   /// when the chapter has no title (or it is already the first body text).
@@ -893,6 +908,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       },
       onSeek: isHttpTts
           ? (milliseconds) => unawaited(_httpSeek(milliseconds))
+          : isAndroidPlatform
+          ? _seekSpeech
           : null,
     );
     unawaited(_startOrdered());
@@ -964,6 +981,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     error = null;
     index = next;
     _text = '';
+    _estimatedDurationMs = 0;
     _spokenTitleLength = 0;
     _displayContent = null;
     // The old piece belongs to the previous chapter's coordinates; keeping it
@@ -1001,6 +1019,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       _text = spoken.text;
       _spokenTitleLength = spoken.titleLength;
       if (_text.trim().isEmpty) throw StateError('本章没有可朗读的文字');
+      if (isAndroidPlatform && !isHttpTts) {
+        _estimatedDurationMs = _estimateSpeechMs(_text);
+      }
       _offset = _safeOffset(_offset.clamp(0, _text.length));
       loading = false;
       unawaited(_persistProgress());
@@ -1068,6 +1089,34 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _current(int token) =>
       !closed && token == _generation && wantPlay && _allowed;
+
+  void _seekSpeech(int milliseconds) {
+    if (closed ||
+        loading ||
+        !_allowed ||
+        error != null ||
+        (wantPlay && !_ready) ||
+        _estimatedDurationMs == 0) {
+      return;
+    }
+    // Leave a playable character at the end. A whitespace-only suffix never
+    // produces an utterance, so there would be no completion callback.
+    final last = _text.trimRight().length - 1;
+    final target = (milliseconds / _estimatedDurationMs * _text.length).round();
+    final token = ++_generation;
+    _offset = _safeOffset(target.clamp(0, last));
+    _resetQueue(_offset);
+    _rangeSeen = false;
+    _pieceStart = _pieceEnd = _offset;
+    completed = false;
+    if (wantPlay) {
+      // The first utterance flushes both the playing and queued sentences.
+      _schedulePump(token);
+    } else {
+      _publish();
+    }
+    unawaited(_persistProgress());
+  }
 
   int _safeOffset(int offset) {
     if (offset > 0 && offset < _text.length) {
@@ -1767,7 +1816,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       // Range callbacks can arrive on every word. Coalesce them and send the
       // latest offset unless a pause, chapter or sentence update gets there first.
       _progressNotification ??= Timer(
-        const Duration(seconds: 5),
+        Duration(seconds: _estimatedDurationMs > 0 ? 1 : 5),
         _syncNotification,
       );
     }
@@ -1794,7 +1843,12 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           minimumRate: 0.25,
           maximumRate: 4,
           title: book.title,
-          episode: '系统朗读 · ${chapter.title}',
+          episode: _estimatedDurationMs > 0
+              ? '系统朗读（估时） · ${chapter.title}'
+              : '系统朗读 · ${chapter.title}',
+          positionMs: (progress * _estimatedDurationMs).round(),
+          durationMs: _estimatedDurationMs,
+          speed: _estimatedDurationMs > 0 ? _rate : 1.0,
           chapterId: chapter.itemId,
           textProgressPercent: _textPercent,
           coverUrl: book.coverUrl,

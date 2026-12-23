@@ -257,8 +257,70 @@ void main() {
     },
   );
 
+  testWidgets('Android speech seeking replaces the queue and respects pause', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    late Map notice;
+    messenger.setMockMethodCallHandler(_playerMethods, (call) async {
+      if (call.method == 'startListenForeground') {
+        notice = call.arguments as Map;
+      }
+      return null;
+    });
+    final playback = session(text: '甲😀乙丙丁');
+    Future<void> seek(double fraction, {String chapter = 'c1'}) async {
+      await messenger.handlePlatformMessage(
+        _playerMethods.name,
+        _codec.encodeMethodCall(
+          MethodCall('onNotificationAction', {
+            'action': 'seekTo',
+            'owner': notice['owner'],
+            'chapterId': chapter,
+            'positionMs': ((notice['durationMs'] as int) * fraction).round(),
+          }),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    try {
+      playback.start();
+      await tester.pump();
+      final original = spoken();
+      final oldId = (original.first.arguments as Map)['id'];
+      await seek(.6, chapter: 'old');
+      expect(spoken(), hasLength(original.length));
+      await seek(.6);
+      expect((spoken().last.arguments as Map)['text'], '😀乙丙丁');
+      expect((spoken().last.arguments as Map)['queue'], isFalse);
+      await event({'type': 'done', 'id': oldId});
+      await tester.pump();
+      expect(playback.progress, .5);
+      await playback.pause();
+      await tester.pump();
+      final count = spoken().length;
+      final duration = notice['durationMs'];
+      await seek(1);
+      expect(notice['playing'], isFalse);
+      expect(notice['textProgressPercent'], 90);
+      expect(spoken(), hasLength(count));
+      await playback.applyPreferences(const SystemTtsPreferences(rate: 2));
+      await tester.pump();
+      expect(notice['durationMs'], duration);
+      expect(notice['speed'], 2);
+      await playback.resume();
+      await tester.pump();
+      expect((spoken().last.arguments as Map)['text'], '丁');
+    } finally {
+      await playback.close();
+      await tester.pump();
+    }
+  });
+
   testWidgets(
-    'Android TTS coalesces text progress without inventing audio time',
+    'Android TTS coalesces ranges and anchors its estimated media clock',
     (tester) async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final updates = <Map>[];
@@ -284,12 +346,14 @@ void main() {
         for (final start in [1, 2]) {
           await event({'type': 'range', 'id': body['id'], 'start': start});
         }
-        await tester.pump(const Duration(milliseconds: 4900));
+        await tester.pump(const Duration(milliseconds: 900));
         expect(updates, isEmpty);
         await tester.pump(const Duration(milliseconds: 100));
         expect(updates.single['textProgressPercent'], 66);
-        expect(updates.single['durationMs'], 0);
-        expect(updates.single['seekSupported'], isFalse);
+        expect(updates.single['durationMs'], 1760);
+        expect(updates.single['positionMs'], (1760 * 6 / 9).round());
+        expect(updates.single['episode'], contains('估时'));
+        expect(updates.single['seekSupported'], isTrue);
         await event({'type': 'range', 'id': body['id'], 'start': 3});
         await playback.pause();
         await tester.pump();
