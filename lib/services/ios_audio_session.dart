@@ -22,6 +22,7 @@ class IosAudioSession {
   );
 
   static String? _owner;
+  static String? _publishedChapter;
   static int _generation = 0;
   static int _intent = 0;
   static int? _interruptedSession;
@@ -43,6 +44,7 @@ class IosAudioSession {
     _onAction = onAction;
     if (_owner == owner) return;
     _owner = owner;
+    _publishedChapter = null;
     _intent = 0;
     _interruptedSession = null;
     ++_generation;
@@ -90,6 +92,7 @@ class IosAudioSession {
         }
         final action = event['action']?.toString() ?? '';
         if (action.isEmpty) return;
+        if (action == 'seek' && event['chapterId'] != _publishedChapter) return;
         if ((action == 'interruptionPause' || action == 'interruptionResume') &&
             event['intent'] != _intent) {
           return;
@@ -162,6 +165,8 @@ class IosAudioSession {
     String cover = '',
     required bool playing,
     bool? playWhenReady,
+    String? chapterId,
+    bool seekSupported = true,
     required int positionMs,
     required int durationMs,
     required double rate,
@@ -173,6 +178,7 @@ class IosAudioSession {
     String mode = 'audio',
   }) async {
     if (!owns(owner)) return;
+    _publishedChapter = chapterId;
     try {
       await _channel.invokeMethod<void>('update', <String, dynamic>{
         ..._identity,
@@ -181,6 +187,8 @@ class IosAudioSession {
         'cover': cover,
         'playing': playing,
         'playWhenReady': playWhenReady ?? playing,
+        'chapterId': ?chapterId,
+        'seekSupported': seekSupported && durationMs > 0,
         'positionMs': positionMs,
         'durationMs': durationMs,
         'rate': rate,

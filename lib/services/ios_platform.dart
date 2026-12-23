@@ -44,6 +44,8 @@ class IosPlatform {
               cover: args['coverUrl'] as String? ?? '',
               playing: args['playing'] == true,
               playWhenReady: args['playWhenReady'] as bool?,
+              chapterId: args['chapterId'] as String?,
+              seekSupported: args['seekSupported'] == true,
               positionMs: (args['positionMs'] as num?)?.toInt() ?? 0,
               durationMs: (args['durationMs'] as num?)?.toInt() ?? 0,
               rate: (args['speed'] as num?)?.toDouble() ?? 1,

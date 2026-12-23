@@ -918,7 +918,7 @@ class NativePlayer {
       await _channel.invokeMethod<void>('startListenForeground', {
         if (isIOSPlatform || isLinuxDesktop || isAndroidPlatform)
           'owner': owner,
-        if (isLinuxDesktop || isAndroidPlatform) ...{
+        if (isLinuxDesktop || isAndroidPlatform || isIOSPlatform) ...{
           'chapterId': chapterId,
           'seekSupported': seekEnabled && _onRemoteSeek != null,
         },

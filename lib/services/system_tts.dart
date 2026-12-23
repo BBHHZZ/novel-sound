@@ -944,7 +944,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       },
       onSeek: isHttpTts
           ? (milliseconds) => unawaited(_httpSeek(milliseconds))
-          : isAndroidPlatform
+          : isAndroidPlatform || isIOSPlatform
           ? _seekSpeech
           : null,
     );
@@ -1056,7 +1056,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       _text = spoken.text;
       _spokenTitleLength = spoken.titleLength;
       if (_text.trim().isEmpty) throw StateError('本章没有可朗读的文字');
-      if (isAndroidPlatform && !isHttpTts) {
+      if ((isAndroidPlatform || isIOSPlatform) && !isHttpTts) {
         _estimatedDurationMs = _estimateSpeechMs(_text);
       }
       _offset = _safeOffset(_offset.clamp(0, _text.length));
@@ -1875,7 +1875,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     if (notification) {
       _syncNotification();
-    } else if (isAndroidPlatform &&
+    } else if ((isAndroidPlatform || isIOSPlatform) &&
         (_textPercent != _publishedPercent ||
             _remainingBucketSeconds != _publishedBucketSeconds)) {
       // Range callbacks can arrive on every word. Coalesce them and send the
@@ -1936,7 +1936,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
               ? _notificationChapter
               : '系统朗读 · ${chapter.title}',
           positionMs: _estimatedPositionMs,
-          seekEnabled: !isAndroidPlatform || isHttpTts || _canSeekSpeech,
+          seekEnabled: isIOSPlatform
+              ? !loading && _canSeekSpeech
+              : !isAndroidPlatform || isHttpTts || _canSeekSpeech,
           durationMs: _estimatedDurationMs,
           speed: _estimatedDurationMs > 0 ? _rate : 1.0,
           chapterId: chapter.itemId,

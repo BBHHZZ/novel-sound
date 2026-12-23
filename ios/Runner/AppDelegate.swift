@@ -650,6 +650,7 @@ final class AudioSessionBridge: NSObject {
   private static var nextBackgroundWindow = 0
   private static var artwork: MPMediaItemArtwork?
   private static var artworkKey: String?
+  private static var chapterID: String?
   private static var artworkTask: URLSessionDataTask?
 
   static func register(messenger: FlutterBinaryMessenger) {
@@ -816,18 +817,25 @@ final class AudioSessionBridge: NSObject {
     let hasPrev = arguments["hasPrev"] as? Bool ?? false
     let hasNext = arguments["hasNext"] as? Bool ?? false
     let cover = arguments["cover"] as? String ?? ""
+    chapterID = arguments["chapterId"] as? String
+    let canSeek = (arguments["seekSupported"] as? Bool ?? true) && durationMs > 0
 
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: title.isEmpty ? "什锦铺" : title,
       MPMediaItemPropertyAlbumTitle: episode,
-      MPMediaItemPropertyPlaybackDuration: Double(durationMs) / 1000.0,
-      MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(positionMs) / 1000.0,
+      MPMediaItemPropertyArtist: episode,
       MPNowPlayingInfoPropertyPlaybackRate: nowPlaying ? rate : 0.0,
       MPNowPlayingInfoPropertyDefaultPlaybackRate: rate,
       MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
       MPNowPlayingInfoPropertyIsLiveStream: false,
       MPMediaItemPropertyAlbumTrackNumber: 1,
     ]
+    if durationMs > 0 {
+      info[MPMediaItemPropertyPlaybackDuration] = Double(durationMs) / 1000.0
+      info[MPNowPlayingInfoPropertyElapsedPlaybackTime] =
+        Double(min(max(positionMs, 0), durationMs)) / 1000.0
+    }
+    if let chapterID { info[MPNowPlayingInfoPropertyExternalContentIdentifier] = chapterID }
     if cover != artworkKey {
       artwork = nil
       artworkKey = nil
@@ -837,9 +845,7 @@ final class AudioSessionBridge: NSObject {
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     MPNowPlayingInfoCenter.default().playbackState = nowPlaying ? .playing : .paused
 
-    MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtist] = episode
-
-    commands(enabled: true, hasPrev: hasPrev, hasNext: hasNext)
+    commands(enabled: true, hasPrev: hasPrev, hasNext: hasNext, canSeek: canSeek)
     if !cover.isEmpty { loadArtwork(coverURL: cover) }
   }
 
@@ -873,6 +879,7 @@ final class AudioSessionBridge: NSObject {
     MPNowPlayingInfoCenter.default().playbackState = .stopped
     commands(enabled: false, hasPrev: false, hasNext: false)
     artwork = nil
+    chapterID = nil
     artworkKey = nil
     artworkTask?.cancel()
     artworkTask = nil
@@ -897,13 +904,13 @@ final class AudioSessionBridge: NSObject {
 
   // MARK: - 远端命令
 
-  private static func commands(enabled: Bool, hasPrev: Bool, hasNext: Bool) {
+  private static func commands(enabled: Bool, hasPrev: Bool, hasNext: Bool, canSeek: Bool = false) {
     let center = MPRemoteCommandCenter.shared()
     center.playCommand.isEnabled = enabled
     center.pauseCommand.isEnabled = enabled
     center.togglePlayPauseCommand.isEnabled = enabled
     center.stopCommand.isEnabled = enabled
-    center.changePlaybackPositionCommand.isEnabled = enabled
+    center.changePlaybackPositionCommand.isEnabled = enabled && canSeek
     center.previousTrackCommand.isEnabled = enabled && hasPrev
     center.nextTrackCommand.isEnabled = enabled && hasNext
     center.skipForwardCommand.isEnabled = false
@@ -934,7 +941,11 @@ final class AudioSessionBridge: NSObject {
       guard let seek = event as? MPChangePlaybackPositionCommandEvent else {
         return .commandFailed
       }
-      emit(["action": "seek", "positionMs": Int(seek.positionTime * 1000)])
+      guard seek.positionTime.isFinite, seek.positionTime >= 0,
+            seek.positionTime < Double(Int.max) / 1000 else { return .commandFailed }
+      var payload: [String: Any] = ["action": "seek", "positionMs": Int(seek.positionTime * 1000)]
+      if let chapterID { payload["chapterId"] = chapterID }
+      emit(payload)
       return .success
     }
     commands(enabled: false, hasPrev: false, hasNext: false)

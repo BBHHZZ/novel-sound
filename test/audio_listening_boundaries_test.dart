@@ -14,6 +14,7 @@ import 'package:fqapp/pages/audio_page.dart';
 import 'package:fqapp/services/audio_bookmark_store.dart';
 import 'package:fqapp/services/audio_preferences.dart';
 import 'package:fqapp/services/desktop_platform.dart';
+import 'package:fqapp/services/ios_audio_session.dart';
 import 'package:fqapp/services/listening_session.dart';
 import 'package:fqapp/services/native_player.dart';
 import 'package:fqapp/services/platform_channel.dart';
@@ -234,13 +235,15 @@ void main() {
       await _flush(tester);
       expect(updates.last['playWhenReady'], true);
       expect(updates.last['playing'], false);
+      expect(updates.last['seekSupported'], false);
       final original = identity;
-      Future<void> send(String action) async {
+      Future<void> send(String action, {String? chapter}) async {
         await messenger.handlePlatformMessage(
           events.name,
           const StandardMethodCodec().encodeSuccessEnvelope({
             ...original,
             'action': action,
+            if (chapter != null) ...{'chapterId': chapter, 'positionMs': 12000},
           }),
           (_) {},
         );
@@ -254,6 +257,25 @@ void main() {
       next.complete(_source('2'));
       await _flush(tester);
       expect(player.calls, contains('reopen'));
+      expect(player.isPlaying, !manualPause);
+      expect(updates.last['chapterId'], '2');
+      expect(updates.last['seekSupported'], true);
+      await IosAudioSession.update(
+        owner: original['owner'] as String,
+        title: '听书',
+        episode: '第二章',
+        chapterId: '2',
+        playing: !manualPause,
+        positionMs: 0,
+        durationMs: 120000,
+        rate: 1,
+        hasPrev: true,
+        hasNext: false,
+      );
+      await send('seek', chapter: '1');
+      expect(player.calls, isNot(contains('seek:12000ms')));
+      await send('seek', chapter: '2');
+      expect(player.calls, contains('seek:12000ms'));
       expect(player.isPlaying, !manualPause);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpWidget(const SizedBox.shrink());
