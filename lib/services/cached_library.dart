@@ -185,7 +185,9 @@ class CachedLibrary {
             'book',
           ),
           chapters: summary.book.chapters,
-          cachedIds: await novels.cachedChapterIds(summary.book.id),
+          cachedIds:
+              summary.verifiedChapterIds ??
+              await novels.cachedChapterIds(summary.book.id),
           bytes: summary.stats.byteCount + (imageBytes[summary.book.id] ?? 0),
           pinned: summary.pinned,
           downloading:
