@@ -646,7 +646,12 @@ class _AiFeedbackDetailSheetState extends State<AiFeedbackDetailSheet> {
                           : Icons.radio_button_unchecked,
                       size: 18,
                       color: kind == _case.kind
-                          ? palette.accentText
+                          ? menuForeground(
+                              palette.accentText,
+                              palette.surface,
+                              palette.ink,
+                              minimum: 3,
+                            )
                           : palette.muted,
                     ),
                     const SizedBox(width: 10),

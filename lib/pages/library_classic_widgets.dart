@@ -197,6 +197,11 @@ class _ClassicLayoutPicker extends StatelessWidget {
     final selectedBg = palette.eink
         ? Colors.transparent
         : palette.accentFill.withValues(alpha: palette.dark ? .16 : .10);
+    final selectedInk = menuForeground(
+      palette.accentText,
+      Color.alphaBlend(selectedBg, palette.surface),
+      palette.ink,
+    );
     final selected = await showAppMenu<BookshelfLayout>(
       context: context,
       eink: palette.eink,
@@ -235,9 +240,7 @@ class _ClassicLayoutPicker extends StatelessWidget {
                       child: Icon(
                         layout.menuIcon,
                         size: 16,
-                        color: layout == current
-                            ? palette.accentText
-                            : palette.ink,
+                        color: layout == current ? selectedInk : palette.ink,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -251,9 +254,7 @@ class _ClassicLayoutPicker extends StatelessWidget {
                           fontWeight: layout == current
                               ? FontWeight.w600
                               : FontWeight.w400,
-                          color: layout == current
-                              ? palette.accentText
-                              : palette.ink,
+                          color: layout == current ? selectedInk : palette.ink,
                         ),
                       ),
                     ),
@@ -261,11 +262,7 @@ class _ClassicLayoutPicker extends StatelessWidget {
                     SizedBox(
                       width: 16,
                       child: layout == current
-                          ? Icon(
-                              Icons.check,
-                              size: 16,
-                              color: palette.accentText,
-                            )
+                          ? Icon(Icons.check, size: 16, color: selectedInk)
                           : null,
                     ),
                   ],

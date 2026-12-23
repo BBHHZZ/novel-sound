@@ -4,6 +4,7 @@ import 'dart:ui' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_theme.dart';
+import '../services/theme_package.dart';
 
 /// Route-backed menus keep the existing PopupMenuItem actions, back navigation
 /// and keyboard focus. Placement uses the measured panel, including wrapped text.
@@ -12,6 +13,7 @@ class AppPopupMenuButton<T> extends StatefulWidget {
     super.key,
     required this.itemBuilder,
     required this.onSelected,
+    this.onOpenChanged,
     this.tooltip,
     this.icon,
     this.child,
@@ -27,6 +29,7 @@ class AppPopupMenuButton<T> extends StatefulWidget {
 
   final PopupMenuItemBuilder<T> itemBuilder;
   final ValueChanged<T> onSelected;
+  final ValueChanged<bool>? onOpenChanged;
   final String? tooltip;
   final Widget? icon;
   final Widget? child;
@@ -51,7 +54,9 @@ class _AppPopupMenuButtonState<T> extends State<AppPopupMenuButton<T>> {
     final items = widget.itemBuilder(context);
     if (items.isEmpty) return;
     setState(() => _open = true);
+    final onOpenChanged = widget.onOpenChanged;
     try {
+      onOpenChanged?.call(true);
       final value = await showAppMenu<T>(
         context: context,
         items: items,
@@ -63,6 +68,7 @@ class _AppPopupMenuButtonState<T> extends State<AppPopupMenuButton<T>> {
       if (mounted && value != null) widget.onSelected(value);
     } finally {
       if (mounted) setState(() => _open = false);
+      onOpenChanged?.call(false);
     }
   }
 
@@ -109,87 +115,165 @@ Future<T?> showAppMenu<T>({
   final labels = MaterialLocalizations.of(context);
   final monochrome = eink || einkModeNotifier.value;
   final instant = monochrome || MediaQuery.disableAnimationsOf(context);
-  Rect bounds() => MatrixUtils.transformRect(
+  Rect buttonBounds() => MatrixUtils.transformRect(
     button.getTransformTo(overlay),
     Offset.zero & button.size,
   );
-  var anchor = bounds();
-  return showGeneralDialog<T>(
-    context: context,
-    useRootNavigator: false,
-    anchorPoint: anchor.center,
-    barrierDismissible: true,
-    barrierLabel: labels.menuDismissLabel,
-    barrierColor: Colors.transparent,
-    transitionDuration: instant
-        ? Duration.zero
-        : const Duration(milliseconds: 140),
-    pageBuilder: (context, _, _) {
-      final insets =
-          MediaQuery.paddingOf(context) + MediaQuery.viewInsetsOf(context);
-      final panel = themes.wrap(
-        Material(
-          type: MaterialType.card,
-          color: color ?? popup.color ?? theme.colorScheme.surface,
-          surfaceTintColor: Colors.transparent,
-          shape:
-              shape ??
-              popup.shape ??
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          clipBehavior: Clip.antiAlias,
-          elevation: monochrome ? 0 : 6,
-          shadowColor: Colors.black.withValues(
-            alpha: theme.brightness == Brightness.dark ? .5 : .22,
-          ),
-          child: Semantics(
-            role: SemanticsRole.menu,
-            namesRoute: true,
-            label: labels.popupMenuLabel,
-            explicitChildNodes: true,
-            child: ConstrainedBox(
-              constraints: width == null
-                  ? const BoxConstraints(minWidth: 160, maxWidth: 300)
-                  : BoxConstraints.tightFor(width: width),
-              child: IntrinsicWidth(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: ListBody(children: items),
+  var anchor = buttonBounds();
+  return navigator.push(
+    _AppMenuRoute<T>(
+      barrierLabel: labels.menuDismissLabel,
+      transitionDuration: instant
+          ? Duration.zero
+          : const Duration(milliseconds: 140),
+      builder: (context) {
+        final media = MediaQuery.of(context);
+        final panel = themes.wrap(
+          Material(
+            type: MaterialType.card,
+            color: color ?? popup.color ?? theme.colorScheme.surface,
+            surfaceTintColor: Colors.transparent,
+            shape:
+                shape ??
+                popup.shape ??
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            clipBehavior: Clip.antiAlias,
+            elevation: monochrome ? 0 : 6,
+            shadowColor: Colors.black.withValues(
+              alpha: theme.brightness == Brightness.dark ? .5 : .22,
+            ),
+            child: Semantics(
+              role: SemanticsRole.menu,
+              namesRoute: true,
+              label: labels.popupMenuLabel,
+              explicitChildNodes: true,
+              child: ConstrainedBox(
+                constraints: width == null
+                    ? const BoxConstraints(minWidth: 160, maxWidth: 300)
+                    : BoxConstraints.tightFor(width: width),
+                child: IntrinsicWidth(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: ListBody(children: items),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          // A trigger may have disappeared while its route is closing.
-          if (button.attached && button.hasSize && overlay.attached) {
-            anchor = bounds();
-          }
-          return CustomSingleChildLayout(
-            delegate: _MenuPlacement(anchor, insets),
-            child: panel,
-          );
-        },
-      );
-    },
+        );
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            // A trigger may have disappeared while its route is closing.
+            if (button.attached && button.hasSize && overlay.attached) {
+              anchor = buttonBounds();
+            }
+            final area = _menuArea(
+              media,
+              overlay,
+              constraints.biggest,
+              anchor.center,
+            );
+            return CustomSingleChildLayout(
+              delegate: _MenuPlacement(anchor, area),
+              child: panel,
+            );
+          },
+        );
+      },
+    ),
   );
 }
 
+// Keep display features, the trigger and the menu in overlay coordinates.
+// The closest visible pane also handles a trigger straddling a hinge.
+Rect _menuArea(
+  MediaQueryData media,
+  RenderBox overlay,
+  Size size,
+  Offset anchor,
+) {
+  final bounds = Offset.zero & size;
+  final safe = (media.padding + media.viewInsets).deflateRect(bounds);
+  final features = DisplayFeatureSubScreen.avoidBounds(media)
+      .map(
+        (rect) => Rect.fromPoints(
+          overlay.globalToLocal(rect.topLeft),
+          overlay.globalToLocal(rect.bottomRight),
+        ),
+      )
+      .where(bounds.overlaps);
+  var pane = bounds;
+  var distance = double.infinity;
+  for (final screen in DisplayFeatureSubScreen.subScreensInBounds(
+    bounds,
+    features,
+  )) {
+    final nearest = Offset(
+      anchor.dx.clamp(screen.left, screen.right),
+      anchor.dy.clamp(screen.top, screen.bottom),
+    );
+    final d = (nearest - anchor).distanceSquared;
+    if (d < distance) {
+      pane = screen;
+      distance = d;
+    }
+  }
+  return safe.intersect(pane).deflate(8);
+}
+
+// A dialog route adds its own sub-screen padding before laying out the menu.
+// Use the full overlay for placement and keep keyboard focus inside the menu.
+class _AppMenuRoute<T> extends PopupRoute<T> {
+  _AppMenuRoute({
+    required this.builder,
+    required this.barrierLabel,
+    required this.transitionDuration,
+  }) : super(
+         traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+         directionalTraversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+       );
+
+  final WidgetBuilder builder;
+  @override
+  final String barrierLabel;
+  @override
+  final Duration transitionDuration;
+  @override
+  bool get barrierDismissible => true;
+  @override
+  Color get barrierColor => Colors.transparent;
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => Semantics(
+    scopesRoute: true,
+    explicitChildNodes: true,
+    child: builder(context),
+  );
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => FadeTransition(opacity: animation, child: child);
+}
+
 class _MenuPlacement extends SingleChildLayoutDelegate {
-  const _MenuPlacement(this.anchor, this.insets);
+  const _MenuPlacement(this.anchor, this.area);
 
   final Rect anchor;
-  final EdgeInsets insets;
+  final Rect area;
 
-  Rect _area(Size size) =>
-      (insets + const EdgeInsets.all(8)).deflateRect(Offset.zero & size);
   double get _below => anchor.bottom + 4;
   double get _above => anchor.top - 4;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    final area = _area(constraints.biggest);
     final room = math.max(area.bottom - _below, _above - area.top);
     return BoxConstraints(
       maxWidth: math.max(0, area.width),
@@ -199,11 +283,11 @@ class _MenuPlacement extends SingleChildLayoutDelegate {
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
-    final area = _area(size);
     final x = anchor.center.dx > area.center.dx
         ? anchor.right - childSize.width
         : anchor.left;
-    final y = _below + childSize.height <= area.bottom
+    // Compare with the exact constraint to avoid a rounding error at fractional DPR.
+    final y = childSize.height <= area.bottom - _below
         ? _below
         : _above - childSize.height;
     return Offset(
@@ -214,10 +298,24 @@ class _MenuPlacement extends SingleChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_MenuPlacement oldDelegate) =>
-      anchor != oldDelegate.anchor || insets != oldDelegate.insets;
+      anchor != oldDelegate.anchor || area != oldDelegate.area;
 }
 
-/// Icons and labels inherit the item's disabled styling together.
+/// Preserve the accent when possible, including on custom menu surfaces.
+Color menuForeground(
+  Color preferred,
+  Color surface,
+  Color ink, {
+  double minimum = 4.5,
+}) {
+  if (ThemeColors.contrast(preferred, surface) >= minimum) return preferred;
+  if (ThemeColors.contrast(ink, surface) >= minimum) return ink;
+  return ThemeColors.contrast(Colors.white, surface) >= minimum
+      ? Colors.white
+      : Colors.black;
+}
+
+/// Selected items can be disabled because the choice is already active.
 class AppMenuLabel extends StatelessWidget {
   const AppMenuLabel(
     this.icon,
@@ -235,12 +333,15 @@ class AppMenuLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final color = selected == true
-        ? colors.primary
-        : destructive
-        ? colors.error
+    final color = selected == true || destructive
+        ? menuForeground(
+            selected == true ? colors.primary : colors.error,
+            context.findAncestorWidgetOfExactType<Material>()?.color ??
+                colors.surface,
+            colors.onSurface,
+          )
         : null;
-    return Semantics(
+    final item = Semantics(
       selected: selected,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -266,5 +367,10 @@ class AppMenuLabel extends StatelessWidget {
         ),
       ),
     );
+    // Keep the current choice and its check readable even when the menu
+    // disables re-selecting it. Other disabled actions retain their dimming.
+    return selected == true
+        ? IconTheme.merge(data: const IconThemeData(opacity: 1), child: item)
+        : item;
   }
 }

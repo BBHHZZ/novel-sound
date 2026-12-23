@@ -1076,6 +1076,13 @@ class _ReaderDirectorySheetState extends State<ReaderDirectorySheet>
   );
 
   Widget _menu(_TocPalette palette) {
+    final activeIcon = menuForeground(
+      palette.accent,
+      palette.surface,
+      palette.ink,
+      minimum: 3,
+    );
+
     PopupMenuItem<_TocMenu> item(
       _TocMenu action,
       IconData icon,
@@ -1099,7 +1106,7 @@ class _ReaderDirectorySheetState extends State<ReaderDirectorySheet>
               Icon(
                 icon,
                 size: 18,
-                color: highlighted ? palette.accent : foreground,
+                color: highlighted ? activeIcon : foreground,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1117,7 +1124,7 @@ class _ReaderDirectorySheetState extends State<ReaderDirectorySheet>
                 Icon(
                   active ? Icons.toggle_on_rounded : Icons.toggle_off_rounded,
                   size: 34,
-                  color: highlighted ? palette.accent : palette.muted,
+                  color: highlighted ? activeIcon : palette.muted,
                 ),
               ],
             ],

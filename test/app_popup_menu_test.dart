@@ -1,10 +1,12 @@
-import 'dart:ui' show Tristate;
+import 'dart:ui'
+    show Tristate, DisplayFeature, DisplayFeatureType, DisplayFeatureState;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fqapp/services/app_theme.dart';
+import 'package:fqapp/services/theme_package.dart';
 import 'package:fqapp/widgets/app_popup_menu.dart';
 
 final _trigger = find.byType(AppPopupMenuButton<int>);
@@ -190,4 +192,178 @@ void main() {
     expect(_panel, findsNothing);
     expect(_trigger, findsOneWidget);
   });
+
+  testWidgets('横屏小数像素比下长菜单仍向下展开', (tester) async {
+    tester.view.devicePixelRatio = 2.5625;
+    tester.view.physicalSize = const Size(2712, 1220);
+    tester.view.viewPadding = tester.view.padding = const FakeViewPadding(
+      top: 72,
+      bottom: 62,
+    );
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: AppPopupMenuButton<int>(
+                itemBuilder: (_) => [
+                  for (var i = 0; i < 10; i++)
+                    PopupMenuItem(value: i, child: Text('选项 $i')),
+                ],
+                onSelected: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(_trigger);
+    await tester.pumpAndSettle();
+    final panel = tester.getRect(_panel);
+    expect(panel.top, closeTo(tester.getRect(_trigger).bottom + 4, .01));
+    expect(panel.bottom, closeTo((1220 - 62) / 2.5625 - 8, .01));
+  });
+
+  for (final horizontal in [true, false]) {
+    testWidgets('折叠屏${horizontal ? "下" : "右"}半屏菜单保持相对按钮的位置', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(800, 800);
+      tester.view.displayFeatures = [
+        DisplayFeature(
+          bounds: horizontal
+              ? const Rect.fromLTWH(0, 390, 800, 20)
+              : const Rect.fromLTWH(390, 0, 20, 800),
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+      addTearDown(tester.view.reset);
+      await _open(
+        tester,
+        alignment: horizontal
+            ? const Alignment(.9, .8)
+            : const Alignment(.2, 0),
+      );
+      final panel = tester.getRect(_panel);
+      final button = tester.getRect(_trigger);
+      expect(panel.overlaps(button), isFalse);
+      if (horizontal) {
+        expect(panel.bottom, closeTo(button.top - 4, .01));
+        expect(panel.top, greaterThanOrEqualTo(418));
+      } else {
+        expect(panel.left, closeTo(button.left, .01));
+        expect(panel.right, lessThanOrEqualTo(792));
+      }
+    });
+  }
+
+  testWidgets('嵌套导航器的菜单内正向和反向 Tab 都不会触发外部按钮', (tester) async {
+    final values = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              TextButton(
+                onPressed: () => values.add(-1),
+                child: const Text('外部'),
+              ),
+              Expanded(
+                child: Navigator(
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      body: Center(
+                        child: AppPopupMenuButton<int>(
+                          onSelected: values.add,
+                          itemBuilder: (_) => [
+                            for (var i = 1; i <= 3; i++)
+                              PopupMenuItem(value: i, child: Text('选项 $i')),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (final reverse in [false, true]) {
+      await tester.tap(_trigger);
+      await tester.pumpAndSettle();
+      if (reverse) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      for (var i = 0; i < 4; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      if (reverse) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(values.last, reverse ? 3 : 1);
+      expect(_panel, findsNothing);
+    }
+  });
+
+  for (final selected in [true, false]) {
+    testWidgets('自定义主题的${selected ? "选中" : "删除"}项与菜单底色有足够对比度', (tester) async {
+      final base = AppTheme.createTheme(Brightness.light);
+      final card = selected ? Colors.white : base.colorScheme.error;
+      final ink = selected ? Colors.black : Colors.white;
+      final colors = ThemeColors(
+        accent: Colors.white,
+        card: card,
+        background: card,
+        text: ink,
+        muted: ink,
+      );
+      final icon = selected ? Icons.grid_view : Icons.delete;
+      final label = selected ? '切换为宫格' : '删除';
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: colors.apply(base),
+          home: Scaffold(
+            body: AppPopupMenuButton<int>(
+              onSelected: (_) {},
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 1,
+                  enabled: !selected,
+                  child: AppMenuLabel(
+                    icon,
+                    label,
+                    selected: selected,
+                    destructive: !selected,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.tap(_trigger);
+      await tester.pumpAndSettle();
+      final rich = tester.widget<RichText>(
+        find.descendant(of: find.text(label), matching: find.byType(RichText)),
+      );
+      final surface = tester.widget<Material>(_panel).color!;
+      expect(
+        ThemeColors.contrast(surface, rich.text.style!.color!),
+        greaterThanOrEqualTo(4.5),
+      );
+      for (final glyph in [icon, if (selected) Icons.check]) {
+        final rendered = tester.widget<RichText>(
+          find.descendant(
+            of: find.byIcon(glyph),
+            matching: find.byType(RichText),
+          ),
+        );
+        final color = Color.alphaBlend(rendered.text.style!.color!, surface);
+        expect(ThemeColors.contrast(surface, color), greaterThanOrEqualTo(3));
+      }
+    });
+  }
 }
