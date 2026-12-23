@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -18,6 +19,7 @@ class _StubStore implements AudioDownloadStore {
   final Directory dir;
   final Map<String, CachedAudioChapter> chapters = {};
   final List<String> removedBooks = [];
+  Completer<void>? inventoryGate;
 
   @override
   bool isReady = true;
@@ -54,10 +56,13 @@ class _StubStore implements AudioDownloadStore {
   Future<Set<String>> downloadedIds(
     String bookId, {
     required String toneId,
-  }) async => {
-    for (final entry in chapters.values)
-      if (entry.bookId == bookId && entry.toneId == toneId) entry.itemId,
-  };
+  }) async {
+    if (inventoryGate case final gate?) await gate.future;
+    return {
+      for (final entry in chapters.values)
+        if (entry.bookId == bookId && entry.toneId == toneId) entry.itemId,
+    };
+  }
 
   @override
   Future<void> removeChapter(String itemId, {required String toneId}) async {
@@ -197,6 +202,163 @@ void main() {
     expect(find.text('尚未下载音频'), findsOneWidget);
   });
 
+  group('audio download ranges', () {
+    late _RangeDownloader queue;
+    late List<Chapter> chapters;
+
+    setUp(() {
+      queue = _RangeDownloader(store);
+      chapters = [
+        for (var n = 1; n <= 120; n++)
+          Chapter(itemId: '$n', title: '第$n章', volumeName: ''),
+      ];
+    });
+
+    Future<void> open(
+      WidgetTester tester,
+      int index, {
+      bool reverse = false,
+    }) async {
+      await tester.pumpWidget(
+        harness(
+          child: AudioOfflineSection(
+            bookId: 'book',
+            title: '测试书',
+            cover: '',
+            toneId: 'toneA',
+            chapters: chapters,
+            readingOrder: reverse ? chapters.reversed.toList() : chapters,
+            currentIndex: index,
+            downloader: queue,
+            store: store,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> start(WidgetTester tester) async {
+      final button = find.byKey(const Key('audio_offline_start'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('starts at the current chapter in reversed reading order', (
+      tester,
+    ) async {
+      await open(tester, 117, reverse: true);
+      expect(find.textContaining('按当前顺序，从当前章起共 3 章'), findsOneWidget);
+      expect(find.textContaining('118 至 120'), findsNothing);
+      await start(tester);
+      expect(queue.ids, ['3', '2', '1']);
+      expect(
+        queue.book.chapters.map((c) => c.itemId),
+        chapters.map((c) => c.itemId),
+      );
+      expect(queue.book.toneId, 'toneA');
+    });
+
+    testWidgets('a replaced chapter does not hide whole-book backfill', (
+      tester,
+    ) async {
+      chapters = chapters.take(3).toList();
+      for (final id in ['old', '2', '3']) {
+        store.chapters['$id|toneA'] = cached(id);
+      }
+      await open(tester, 1);
+      expect(find.textContaining('已下载 2 / 3 章'), findsOneWidget);
+      expect(find.textContaining('旧目录 1 章'), findsOneWidget);
+      expect(find.text('所选范围已下载'), findsOneWidget);
+      await tester.tap(find.text('全书'));
+      await tester.pumpAndSettle();
+      await start(tester);
+      expect(queue.ids, ['1']);
+      expect(store.removedBooks, isEmpty);
+    });
+
+    testWidgets(
+      'stale-only audio can still be removed and duplicate IDs count once',
+      (tester) async {
+        chapters = [chapters.first, chapters.first];
+        store.chapters['old|toneA'] = cached('old');
+        await open(tester, 0);
+        expect(find.textContaining('已下载 0 / 1 章'), findsOneWidget);
+        expect(find.text('下载剩余 1 章音频'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('audio_offline_remove')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('已下载的 1 章音频'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('audio_offline_remove_confirm')));
+        await tester.pumpAndSettle();
+        expect(store.removedBooks, ['book|toneA']);
+        expect(find.text('尚未下载音频'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'confirmed range survives dismissal during the final inventory check',
+      (tester) async {
+        await open(tester, 117);
+        final gate = store.inventoryGate = Completer<void>();
+        await tester.tap(find.byKey(const Key('audio_offline_start')));
+        await tester.pump();
+        await tester.pumpWidget(const SizedBox.shrink());
+        store.chapters['119|toneA'] = cached('119');
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(queue.ids, ['118', '120']);
+        expect(queue.book.chapters, hasLength(120));
+        expect(queue.book.toneId, 'toneA');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final size in [10, 50, 100]) {
+      testWidgets(
+        '$size chapters includes the current one and skips saved IDs within the range',
+        (tester) async {
+          store.chapters['12|toneA'] = cached('12');
+          await open(tester, 10);
+          await tester.tap(find.text('$size 章'));
+          await tester.pumpAndSettle();
+          // A background download finishes after the range was picked.
+          store.chapters['13|toneA'] = cached('13');
+          await start(tester);
+          expect(queue.ids, [
+            for (var id = 11; id < 11 + size; id++)
+              if (id != 12 && id != 13) '$id',
+          ]);
+        },
+      );
+    }
+
+    testWidgets(
+      'a cached last chapter still allows downloading earlier chapters',
+      (tester) async {
+        store.chapters['120|toneA'] = cached('120');
+        await open(tester, 119);
+        expect(find.text('所选范围已下载'), findsOneWidget);
+        await tester.tap(find.text('全书'));
+        await tester.pumpAndSettle();
+        await start(tester);
+        expect(queue.ids, [for (var id = 1; id < 120; id++) '$id']);
+      },
+    );
+
+    testWidgets(
+      'invalid position falls back to the whole book on a narrow screen',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(320, 600));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await open(tester, -1);
+        await start(tester);
+        expect(queue.ids.length, 120);
+        expect(queue.ids.first, '1');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
   testWidgets('the chapter cache sheet renders the audio section it is given', (
     tester,
   ) async {
@@ -220,4 +382,20 @@ void main() {
 
     expect(find.text('离线音频占位'), findsOneWidget);
   });
+}
+
+class _RangeDownloader extends AudioDownloader {
+  _RangeDownloader(AudioDownloadStore store) : super(store: store);
+
+  late CachedAudioBook book;
+  late List<String> ids;
+
+  @override
+  Future<void> enqueue({
+    required CachedAudioBook book,
+    required List<Chapter> chapters,
+  }) async {
+    this.book = book;
+    ids = chapters.map((row) => row.itemId).toList();
+  }
 }
