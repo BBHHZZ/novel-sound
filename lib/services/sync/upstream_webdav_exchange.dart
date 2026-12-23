@@ -274,6 +274,8 @@ class UpstreamWebDavExchange {
         return false;
       }
 
+      var staleProgress = false;
+      var otherChanges = false;
       for (final key in {...before.keys, ...incoming.keys, ...removed.keys}) {
         final value = incoming[key];
         if (value == null && omittedDomain(key)) {
@@ -288,6 +290,15 @@ class UpstreamWebDavExchange {
         } else if (syncJson(value) == syncJson(before[key])) {
           continue;
         }
+        // A restored public file has no causal metadata. Promoting a stale
+        // read to an external edit would make it supersede the journal.
+        final readTime = bookProgressTime(key, value);
+        if (readTime != null &&
+            readTime < (bookProgressTime(key, before[key]) ?? 0)) {
+          staleProgress = true;
+          continue;
+        }
+        otherChanges = true;
         upstream.change(
           key,
           value,
@@ -296,6 +307,13 @@ class UpstreamWebDavExchange {
               removed[key] ??
               (value?['time'] ?? value?['addedAt'] ?? value?['at']) as int? ??
               remote.backup.createdAt.millisecondsSinceEpoch,
+        );
+      }
+      // Only repair a pure progress regression automatically. Replaying the
+      // rest of an old snapshot could delete new rows or resurrect old ones.
+      if (staleProgress && otherChanges) {
+        throw const SyncFailure(
+          '云端阅读进度较旧，其他记录也有变化，已停止本次写入。请检查 WebDAV 同步文件与合并日志是否来自同一份备份。',
         );
       }
     }

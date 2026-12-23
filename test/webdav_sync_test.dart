@@ -848,6 +848,182 @@ void main() {
       },
     );
 
+    Map<String, dynamic> progress(String chapter, int? time) => {
+      'id': 'progress',
+      'kind': 'book',
+      'chapterId': chapter,
+      'time': ?time,
+    };
+
+    test('equal read times converge and a concurrent removal still wins', () {
+      const key = 'h|book|progress';
+      const other = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      final a = SyncDocument()
+        ..change(key, progress('c2', 200), actor: local.actor, wall: 300);
+      final b = SyncDocument()
+        ..change(key, progress('c4', 200), actor: other, wall: 200);
+      final ab = a.copy()..merge(b);
+      final ba = b.copy()..merge(a);
+      expect(ab.visible[key], ba.visible[key]);
+      a.change(key, null, actor: local.actor, wall: 400);
+      b.merge(a);
+      expect(b.visible, isNot(contains(key)));
+      b.change(key, progress('c1', 100), actor: other, wall: 500);
+      expect(b.visible[key]?['chapterId'], 'c1');
+    });
+
+    test('undated reads cannot outrank dated reads; audio still uses wall', () {
+      const other = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      final a = SyncDocument()
+        ..change(
+          'h|book|progress',
+          progress('c2', null),
+          actor: local.actor,
+          wall: 900,
+        )
+        ..change(
+          'h|audio|progress',
+          {...progress('c2', 100), 'kind': 'audio'},
+          actor: local.actor,
+          wall: 900,
+        );
+      final b = SyncDocument()
+        ..change(
+          'h|book|progress',
+          progress('c4', 400),
+          actor: other,
+          wall: 400,
+        )
+        ..change(
+          'h|audio|progress',
+          {...progress('c4', 400), 'kind': 'audio'},
+          actor: other,
+          wall: 400,
+        );
+      a.merge(b);
+      expect(a.visible['h|book|progress']?['chapterId'], 'c4');
+      expect(a.visible['h|audio|progress']?['chapterId'], 'c2');
+    });
+
+    test('a delayed sync cannot win by capturing an earlier read last', () async {
+      const key = 'h|book|progress';
+      const other = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      final base = SyncDocument()
+        ..change(key, progress('c2', 200), actor: local.actor, wall: 200);
+      // Existing journals can timestamp versions when sync runs, not when read.
+      final early = base.copy()
+        ..change(key, progress('c5', 500), actor: local.actor, wall: 1200);
+      final late = base.copy()
+        ..change(key, progress('c9', 900), actor: other, wall: 1000);
+      for (final (first, second) in [(early, late), (late, early)]) {
+        final merged = first.copy()..merge(second);
+        expect(merged.visible[key]?['chapterId'], 'c9');
+        expect(merged.records[key], hasLength(2));
+      }
+
+      await exchange.sync(late);
+      final merged = await exchange.sync(early);
+      expect(merged.visible[key]?['chapterId'], 'c9');
+      expect(
+        WebDavSyncDocument.decode(
+          dav.public.bytes!,
+        ).backup.history.single['chapterId'],
+        'c9',
+      );
+      // A local reader who has seen both versions can still go back.
+      merged.change(key, progress('c3', 300), actor: local.actor, wall: 1300);
+      expect((await exchange.sync(merged)).visible[key]?['chapterId'], 'c3');
+    });
+
+    test(
+      'restoring only an old public file keeps newer progress and permits a later reread',
+      () async {
+        await LibraryStore.instance.addHistory(progress('c2', 200));
+        await local.sync(exchange);
+        final oldFile = dav.public.bytes!;
+        await LibraryStore.instance.addHistory(progress('c9', 900));
+        await local.sync(exchange);
+        dav.seed(oldFile);
+
+        final preview = await exchange.preview(SyncDocument());
+        expect(preview.document.visible['h|book|progress']?['chapterId'], 'c9');
+        expect(dav.public.bytes, oldFile);
+        await local.sync(exchange);
+        expect(
+          (await LibraryStore.instance.historyEntry('progress'))?['chapterId'],
+          'c9',
+        );
+        expect(
+          WebDavSyncDocument.decode(
+            dav.public.bytes!,
+          ).backup.history.single['chapterId'],
+          'c9',
+        );
+        final writes = (dav.public.writes, dav.journal.writes);
+        await local.sync(exchange);
+        expect((dav.public.writes, dav.journal.writes), writes);
+
+        dav.seed(
+          WebDavSyncDocument(backup(history: [progress('c4', 1100)])).encode(),
+        );
+        await local.sync(exchange);
+        expect(
+          (await LibraryStore.instance.historyEntry('progress'))?['chapterId'],
+          'c4',
+        );
+      },
+    );
+
+    test(
+      'a stale public file cannot implicitly delete newer records',
+      () async {
+        await LibraryStore.instance.addHistory(progress('c9', 900));
+        await ShelfStore.instance.add(item('keep'));
+        await local.sync(exchange);
+        dav.seed(
+          WebDavSyncDocument(backup(history: [progress('c2', null)])).encode(),
+        );
+        final writes = (dav.public.writes, dav.journal.writes);
+        await expectLater(local.sync(exchange), throwsA(isA<SyncFailure>()));
+        expect((dav.public.writes, dav.journal.writes), writes);
+        expect(ShelfStore.instance.contains('book', 'keep'), isTrue);
+        expect(
+          (await LibraryStore.instance.historyEntry('progress'))?['chapterId'],
+          'c9',
+        );
+      },
+    );
+
+    test('an old public file cannot resurrect a removed book', () async {
+      final book = item('removed');
+      await ShelfStore.instance.add(book);
+      await LibraryStore.instance.addHistory(progress('c2', 200));
+      await local.sync(exchange);
+      final oldFile = dav.public.bytes!;
+      await ShelfStore.instance.removeKeys([ShelfStore.keyOf(book)]);
+      await LibraryStore.instance.addHistory(progress('c9', 900));
+      await local.sync(exchange);
+      final current = dav.public.bytes!;
+      dav.seed(oldFile);
+
+      final writes = (dav.public.writes, dav.journal.writes);
+      await expectLater(
+        exchange.preview(local.document),
+        throwsA(isA<SyncFailure>()),
+      );
+      await expectLater(local.sync(exchange), throwsA(isA<SyncFailure>()));
+      expect((dav.public.writes, dav.journal.writes), writes);
+      expect(ShelfStore.instance.containsItem(book), isFalse);
+
+      dav.seed(current);
+      await local.sync(exchange);
+      expect(ShelfStore.instance.containsItem(book), isFalse);
+      expect(
+        (await LibraryStore.instance.historyEntry('progress'))?['chapterId'],
+        'c9',
+      );
+    });
+
     test('a later reader rewind supersedes the older synced chapter', () async {
       dav.seed(
         WebDavSyncDocument(
