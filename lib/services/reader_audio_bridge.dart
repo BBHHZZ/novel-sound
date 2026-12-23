@@ -614,6 +614,21 @@ abstract final class ReaderAudioBridge {
       (c) => c.itemId == audioChapterId,
     );
     if (index < 0) return false;
+    // Reopening the active chapter discards the very mapping needed to
+    // jump offline. Resolve against the requested text chapter, not just
+    // the paragraph number (one recording can span several chapters).
+    if (session._ready && index == session._index && ordinal >= 0) {
+      final ms = startMsForParagraph(
+        session._timeTrack,
+        novelChapterId: chapterId,
+        paraIndex: paraIndex,
+        ordinal: ordinal,
+      );
+      if (ms != null) {
+        unawaited(session._seekTo(Duration(milliseconds: ms)));
+        return true;
+      }
+    }
     unawaited(
       session._openChapter(
         index,
