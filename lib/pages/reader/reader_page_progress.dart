@@ -730,6 +730,21 @@ extension _ReaderPageProgress on _ReaderPageState {
         _chapterLayout!.pages.isNotEmpty &&
         _pageIndex >= _chapterLayout!.pages.length - 1;
     final completed = isLastChapter && (onPagedLastPage || progress >= 1.0);
+    final layout = joined?.chapter.layout ?? _chapterLayout;
+    final offset = joined != null
+        ? joined.chapter.layout.textOffsetAtScroll(joined.scroll)
+        : _textOffset;
+    final startMs = layout?.blockAtOffset(offset)?.startMs;
+    // Opening the reader at an audio checkpoint is not a new user move.
+    // Keep the tie so an immediate return to audio still has the exact second.
+    final saved = _savedPosition;
+    final listeningTime =
+        createHistory &&
+            saved != null &&
+            saved['chapterId'] == chapterId &&
+            saved['listeningFraction'] != null
+        ? saved['time']
+        : null;
     final entry = {
       'id': widget.bookId,
       'kind': 'book',
@@ -744,15 +759,14 @@ extension _ReaderPageProgress on _ReaderPageState {
       'position': position,
       'maxScroll': max,
       'positionVersion': 2,
-      'textOffset': joined != null
-          ? joined.chapter.layout.sourceOffsetForDisplay(
-              joined.chapter.layout.textOffsetAtScroll(joined.scroll),
-            )
-          : _chapterLayout?.sourceOffsetForDisplay(_textOffset) ?? _textOffset,
+      'textOffset': layout?.sourceOffsetForDisplay(offset) ?? offset,
+      if (layout != null && !_nativeEpub)
+        'sourceTextLength': layout.sourceTextLength,
+      'readingStartMs': ?startMs,
       'progress': progress,
       if (completed) 'completed': true,
       'cover': widget.cover,
-      'time': DateTime.now().millisecondsSinceEpoch,
+      'time': listeningTime ?? DateTime.now().millisecondsSinceEpoch,
     };
     await _history.save(
       entry,

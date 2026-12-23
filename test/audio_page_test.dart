@@ -388,6 +388,41 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a reading fraction overrides older audio seconds and saves the spoken paragraph',
+    (tester) async {
+      final session = _Session(
+        startFraction: 0.25,
+        timePoints: const AudioTimeTrack([
+          AudioSyncPoint(
+            startTime: 30000,
+            startPara: 7,
+            startParaOff: 2,
+            endPara: 7,
+            endParaOff: 9,
+          ),
+        ]),
+        store: ControlledReaderStore(
+          entry: {
+            'id': 'book',
+            'kind': 'audio',
+            'chapterId': '1',
+            'position': 90,
+            'duration': 120,
+          },
+        ),
+      );
+      await _mount(tester, session);
+      await _flush(tester);
+      expect(session.players.single.position, const Duration(seconds: 30));
+      await tester.tap(find.byTooltip('暂停'));
+      await _flush(tester);
+      expect(session.store.entry?['position'], 30.0);
+      expect(session.store.entry?['listeningParagraph'], 7);
+      expect(session.store.entry?['listeningOffset'], 2);
+    },
+  );
+
   // 从本段听 on a plain-text chapter (no `<span start_time>`): the reader
   // hands over the paragraph, the player resolves the spoken start from the
   // chapter's own /timepoints timeline. Wins over a completed history entry.

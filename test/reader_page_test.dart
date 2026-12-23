@@ -506,6 +506,36 @@ void main() {
     });
   }
 
+  testWidgets(
+    'listening seconds restore text and opening alone preserves the original time',
+    (tester) async {
+      final store = _FakeReaderStore()
+        ..entry = {
+          'id': 'audio:reader-test',
+          'kind': 'audio',
+          'time': 1234,
+          'chapterId': 'chapter-1',
+          'position': 60.0,
+          'duration': 120.0,
+        };
+      await pumpReaderWidget(
+        tester,
+        _readerApp(readerStore: store, chapterLoader: _longChapterLoader),
+      );
+      await pumpReaderAndSettle(tester);
+      final controller = tester
+          .widget<ListView>(find.byType(ListView))
+          .controller!;
+      expect(controller.offset, greaterThan(0));
+      final length = store.entry!['sourceTextLength'] as int;
+      expect(store.entry?['textOffset'], closeTo(length * 0.5, 1));
+      expect(store.entry?['time'], 1234);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(store.entry?['time'], 1234);
+    },
+  );
+
   testWidgets('restoration finishes before history is saved', (tester) async {
     final store = _FakeReaderStore()
       ..entry = {
