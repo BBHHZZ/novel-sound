@@ -1017,6 +1017,18 @@ class _AudioPageState extends State<AudioPage> {
     await _showSubtitleSheet();
   }
 
+  ValueChanged<int>? _subtitleSeekHandler(SubtitleTrack track) {
+    final session = c;
+    if (!session._ready || track.isEmpty) return null;
+    return (ms) {
+      if (mounted &&
+          identical(_session, session) &&
+          identical(session._subtitles, track)) {
+        unawaited(session._seekTo(Duration(milliseconds: ms)));
+      }
+    };
+  }
+
   Future<void> _showSubtitleTiming() async {
     final session = c;
     await showHomeSheet<void>(
@@ -1144,19 +1156,7 @@ class _AudioPageState extends State<AudioPage> {
                               track: snapshot.track,
                               position: snapshot.position,
                               viewportHeight: box.maxHeight,
-                              onSeek: c._ready
-                                  ? (ms) {
-                                      if (mounted &&
-                                          identical(
-                                            snapshot.track,
-                                            c._subtitles,
-                                          )) {
-                                        unawaited(
-                                          c._seekTo(Duration(milliseconds: ms)),
-                                        );
-                                      }
-                                    }
-                                  : null,
+                              onSeek: _subtitleSeekHandler(snapshot.track),
                               fontSize: 16,
                               // 官方字段 `o` 的默认值就是 3（`getInt` 的返回值
                               // 被丢弃后硬置 3），只有内联槽会 `setStartLine(1)`。

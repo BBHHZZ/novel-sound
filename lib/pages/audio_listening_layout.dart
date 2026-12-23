@@ -182,6 +182,7 @@ extension _AudioListeningLayout on _AudioPageState {
               else ...[
                 AudioRealSubtitle(
                   track: snapshot.track,
+                  onSeek: _subtitleSeekHandler(snapshot.track),
                   position: snapshot.position,
                   duration: snapshot.duration,
                   showExpand:

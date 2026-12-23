@@ -155,6 +155,19 @@ void main() {
     },
   );
 
+  testWidgets('听书主页面的内嵌字幕可以直接点句跳转', (tester) async {
+    final session = _AudioSession((_, _) async => _track);
+    await _mount(tester, session.app());
+    final line = find.descendant(
+      of: find.byKey(const Key('audio_real_subtitle')),
+      matching: find.text('第二句同步字幕'),
+    );
+    await tester.ensureVisible(line);
+    await tester.tap(line);
+    await tester.pumpAndSettle();
+    expect(session.players.first.calls, contains('seek:8000ms'));
+  });
+
   testWidgets('字幕校准后高亮和点句跳转共用新时间轴', (tester) async {
     final session = _AudioSession((_, _) async => _track);
     await _mount(tester, session.app());
