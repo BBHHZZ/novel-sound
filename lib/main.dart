@@ -1046,7 +1046,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   /// 首页头部是普通 sliver（不是折叠 AppBar），把 offset 归零即等价，吸顶的
   /// 分类栏会自己重新吸住。
   void _selectTab(int index) {
-    if (index == 1 && !DramaFeaturePreferences.instance.enabled.value) return;
+    if (index == 1 && !DramaFeaturePreferences.visible) return;
     _lastBackPressedAt = null;
     // 切 tab 是「回到入口」的明确动作：dock 收起时用户够不到它，必须在
     // 这类操作里无条件露出（与 DockAutoHide.reveal 的约定一致）。
@@ -1144,7 +1144,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
         // 切到短剧 tab。
         return LibraryPage(
           onBrowse: () => _selectTab(0),
-          onFindDrama: DramaFeaturePreferences.instance.enabled.value
+          onFindDrama: DramaFeaturePreferences.visible
               ? () => _selectTab(1)
               : null,
         );
@@ -1170,9 +1170,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       desktopTab.value = _index;
     }
     shellVisibleTab.value = _index;
-    DramaFeaturePreferences.instance.enabled.addListener(
-      _onDramaFeatureChanged,
-    );
+    DramaFeaturePreferences.visibility.addListener(_onDramaFeatureChanged);
     _scheduleAutoOpenLastRead();
     _startBackend();
   }
@@ -1246,7 +1244,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
 
   void _onDramaFeatureChanged() {
     if (!mounted) return;
-    final enabled = DramaFeaturePreferences.instance.enabled.value;
+    final enabled = DramaFeaturePreferences.visible;
     if (!enabled && desktopTab.value == 1) desktopTab.value = 0;
     setState(() {
       _tabCache.remove(2);
@@ -1255,7 +1253,11 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       _tabCache.remove(1);
       if (_index == 1 || _premount == 1) {
         ++_premountGeneration;
-        if (_index == 1) _index = 0;
+        if (_index == 1) {
+          _index = 0;
+          // 默认启动页可能就是短剧，此时首页还没挂载。
+          _visitedTabs.add(_index);
+        }
         _premount = null;
         _pageFrom = _index.toDouble();
         _pageMotion.value = 1;
@@ -1350,9 +1352,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
     PluginManager.instance.removeListener(_onDramaChromeChanged);
     LegadoSourceStore.instance.removeListener(_onDramaChromeChanged);
     einkModeNotifier.removeListener(_onEinkModeChanged);
-    DramaFeaturePreferences.instance.enabled.removeListener(
-      _onDramaFeatureChanged,
-    );
+    DramaFeaturePreferences.visibility.removeListener(_onDramaFeatureChanged);
     _dockReveal.detach();
     _homeScroll.dispose();
     _dockAutoHide.dispose();
@@ -1378,13 +1378,13 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
             index: index,
             children: [
               HomePage(cueLoader: ApiClient.instance.searchCue),
-              if (DramaFeaturePreferences.instance.enabled.value)
+              if (DramaFeaturePreferences.visible)
                 const PluginDramaTabPage()
               else
                 const SizedBox.shrink(),
               LibraryPage(
                 onBrowse: () => desktopTab.value = 0,
-                onFindDrama: DramaFeaturePreferences.instance.enabled.value
+                onFindDrama: DramaFeaturePreferences.visible
                     ? () => desktopTab.value = 1
                     : null,
               ),
@@ -1395,7 +1395,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       );
     }
     final tablet = TabletLayout.activeOf(context);
-    final showDrama = DramaFeaturePreferences.instance.enabled.value;
+    final showDrama = DramaFeaturePreferences.visible;
     AudioFloatingRouteScope.configure(
       context,
       hidden: _index == 1,
@@ -1539,7 +1539,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                     staticMaterial: shellDockStaticMaterial(
                       overVideo: dramaOnVideo,
                     ),
-                    showDrama: DramaFeaturePreferences.instance.enabled.value,
+                    showDrama: showDrama,
                   ),
                 ),
         ),

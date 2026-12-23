@@ -7,6 +7,7 @@ import '../models/book_comment.dart';
 import '../models/book_detail.dart';
 import '../models/media_item.dart';
 import '../models/search_discovery.dart';
+import '../services/drama_feature_preferences.dart';
 import '../services/library_store.dart';
 import '../services/plugin_manager.dart';
 import '../services/plugin_media_router.dart';
@@ -183,6 +184,7 @@ class _PluginNovelSearchPageState extends State<PluginNovelSearchPage> {
   }
 
   void _openDetail(PluginDiscoverItem item) {
+    if (!allowsPluginMedia(item.category, item.tags)) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PluginNovelDetailPage(
@@ -272,8 +274,14 @@ class _PluginNovelSearchPageState extends State<PluginNovelSearchPage> {
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: DramaFeaturePreferences.visibility,
+    builder: (context, _, _) => _buildSearch(context),
+  );
+
+  Widget _buildSearch(BuildContext context) {
     final palette = HomePalette.of(context);
+    final results = visiblePluginItems(_results);
     return Scaffold(
       backgroundColor: palette.canvas,
       appBar: AppBar(
@@ -361,7 +369,7 @@ class _PluginNovelSearchPageState extends State<PluginNovelSearchPage> {
                     ),
                   ),
                 ),
-                if (_results.isNotEmpty)
+                if (results.isNotEmpty)
                   IconButton(
                     tooltip: _listView ? '切换网格' : '切换列表',
                     onPressed: () => setState(() => _listView = !_listView),
@@ -409,7 +417,7 @@ class _PluginNovelSearchPageState extends State<PluginNovelSearchPage> {
                             ),
                           ),
                         ))
-                : _results.isEmpty
+                : results.isEmpty
                 ? Center(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(homeGutter),
@@ -428,9 +436,9 @@ class _PluginNovelSearchPageState extends State<PluginNovelSearchPage> {
                       homeGutter,
                       24,
                     ),
-                    itemCount: _results.length,
+                    itemCount: results.length,
                     itemBuilder: (_, i) {
-                      final item = _results[i];
+                      final item = results[i];
                       final media = item.toMediaItem(source: widget.plugin.id);
                       return ClassicSearchResultRow(
                         key: ValueKey(('plugin-search-row', item.bookId)),
@@ -451,9 +459,9 @@ class _PluginNovelSearchPageState extends State<PluginNovelSearchPage> {
                           24,
                         ),
                         gridDelegate: homeShelfDelegate(context, width),
-                        itemCount: _results.length,
+                        itemCount: results.length,
                         itemBuilder: (_, i) {
-                          final item = _results[i];
+                          final item = results[i];
                           final media = item.toMediaItem(
                             source: widget.plugin.id,
                           );
