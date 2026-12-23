@@ -35,6 +35,7 @@ import '../services/audio_subtitle_synth.dart';
 import '../services/audio_time_point_lookup.dart';
 import '../services/audio_preferences.dart';
 import '../services/audio_repeat_detector.dart';
+import '../services/audio_frame_match.dart';
 import '../services/audio_source_preferences.dart';
 import '../services/platform_capabilities.dart';
 import '../services/backend_transport.dart';
@@ -88,6 +89,7 @@ part 'audio_listening_layout.dart';
 part '../widgets/audio/audio_bookmarks.dart';
 part '../widgets/audio/offline_transcript_sheet.dart';
 part '../services/audio_playback_guard.dart';
+part '../services/audio_skip_actions.dart';
 part '../services/audio_playback_controller.dart';
 part '../services/audio_source_selection.dart';
 part '../widgets/audio/audio_playback_scope.dart';
@@ -422,6 +424,7 @@ class _AudioPageState extends State<AudioPage> {
     _themeSource = '';
     _coverDominant = null;
     session.addListener(_changed);
+    session._onSkip = _displaySkip;
     session._readAlong.addListener(_onReadAlongChanged);
     if (owner == null) session.start();
     owner?.registerView(this);
@@ -535,6 +538,8 @@ class _AudioPageState extends State<AudioPage> {
   void dispose() {
     final session = _session;
     session?.removeListener(_changed);
+    if (session != null && session._onSkip == _displaySkip)
+      session._onSkip = null;
     session?._readAlong.removeListener(_onReadAlongChanged);
     if (session != null && !session._closed) {
       unawaited(session._persistProgress());
@@ -1581,6 +1586,8 @@ class _AudioPageState extends State<AudioPage> {
                         children: [
                           // 按书保存的跳过片头 / 片尾（官方 du / dq），默认关闭。
                           AudioSkipPointsRows(
+                            position: c._position.value,
+                            duration: c._duration,
                             points: snapshot.skipPoints,
                             onChanged: (points) =>
                                 unawaited(c.setSkipPoints(points)),
@@ -1598,7 +1605,7 @@ class _AudioPageState extends State<AudioPage> {
                               return SettingsRow(
                                 icon: LucideIcons.sparkles,
                                 title: '智能跳过重复片段',
-                                subtitle: '比对本书相邻章节的同音色字幕，优先使用手动跳点',
+                                subtitle: '匹配相邻章节字幕或已下载的同音色 MP3。手动跳点优先，可撤销',
                                 trailing: SettingsSwitch(
                                   value: c._smartSkip,
                                   onChanged: toggle,

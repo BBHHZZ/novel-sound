@@ -13,6 +13,7 @@ import 'package:fqapp/models/audio_extra.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/audio_page.dart';
 import 'package:fqapp/services/audio_bookmark_store.dart';
+import 'package:fqapp/services/audio_frame_match.dart';
 import 'package:fqapp/services/audio_preferences.dart';
 import 'package:fqapp/services/desktop_platform.dart';
 import 'package:fqapp/services/ios_audio_session.dart';
@@ -24,6 +25,41 @@ import 'package:fqapp/widgets/audio/audio_control_rows.dart';
 import 'support/controlled_player.dart';
 
 void main() {
+  test('无字幕章节只匹配两端连续相同的音频帧', () async {
+    final folder = await Directory.systemTemp.createTemp('repeat-test-');
+    addTearDown(() => folder.delete(recursive: true));
+    Future<String> make(int offset) async {
+      final f = File('${folder.path}/$offset.mp3');
+      final out = f.openWrite();
+      for (var i = 0; i < 2400; i++) {
+        final v = i < 160 || i >= 2240 ? i : i + offset;
+        out.add([255, 251, 144, 0, ...List.filled(413, v % 251)]);
+      }
+      await out.close();
+      return f.path;
+    }
+
+    final a = await make(1), b = await make(2);
+    final points = await matchLocalAudio(a, b, const Duration(seconds: 63));
+    expect(points.introSeconds, 4);
+    expect(points.outroSeconds, 4);
+    expect(
+      (await matchLocalAudio(a, a, const Duration(seconds: 63))).isActive,
+      isFalse,
+    );
+  });
+  const fixture = String.fromEnvironment('REPEAT_FIXTURE');
+  if (fixture.isNotEmpty) {
+    test('检测真实 MP3 文件中的片头片尾', () async {
+      final result = await matchLocalAudio(
+        '$fixture/chap730.mp3',
+        '$fixture/chap810.mp3',
+        const Duration(seconds: 72),
+      );
+      expect(result.introSeconds, 6);
+      expect(result.outroSeconds, 6);
+    });
+  }
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     AudioPreferences.instance.resetForTest();
@@ -358,6 +394,12 @@ void main() {
       next.emitPosition(const Duration(milliseconds: 500));
       await _flush(tester);
       expect(next.calls.contains('seek:10000ms'), smart);
+      if (smart) {
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('撤销'));
+        await _flush(tester);
+        expect(next.calls, contains('seek:500ms'));
+      }
       next.emitPosition(const Duration(seconds: 109));
       await _flush(tester);
       expect(next.isPlaying, !smart);

@@ -55,6 +55,10 @@ class AudioRepeatDetector {
       for (; count < a.length && count < b.length; count++) {
         final line = b[count].text.replaceAll(_punctuation, '');
         if (line.isEmpty ||
+            ((b[count].startMs - b.first.startMs) -
+                        (a[count].startMs - a.first.startMs))
+                    .abs() >
+                1200 ||
             line != a[count].text.replaceAll(_punctuation, '')) {
           break;
         }

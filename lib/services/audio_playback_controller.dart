@@ -9,6 +9,7 @@ class _AudioPlaybackController extends ChangeNotifier
   bool _closed = false;
   Future<void>? _closing;
   VoidCallback? onStop;
+  void Function(String, Future<void> Function())? _onSkip;
 
   void _update(VoidCallback action) {
     if (_closed) return;
@@ -1184,6 +1185,7 @@ class _AudioPlaybackController extends ChangeNotifier
       if (intro != null) {
         await player.seek(intro);
         if (!_current(generation, player)) return;
+        _notifySkip(Duration.zero, intro);
       }
       _update(() {
         _activeIndex = _nullableChapterIndex(chapterId);
@@ -1231,6 +1233,7 @@ class _AudioPlaybackController extends ChangeNotifier
     bool automaticAdvance = false,
     bool automaticRetry = false,
     bool skipIntro = true,
+    bool replayOutro = false,
     AudioSource? resolvedSource,
   }) async {
     final generationBeforeCancel = _generation;
@@ -1292,7 +1295,7 @@ class _AudioPlaybackController extends ChangeNotifier
         _toneId = _requestedToneId = toneId;
         _automaticTone = toneId == '0';
       }
-      _skipOutroFired = false;
+      _skipOutroFired = replayOutro;
       _toneSwitchedForChapter = false;
       Map<String, dynamic>? saved;
       if (restoreHistory) {
@@ -1457,6 +1460,10 @@ class _AudioPlaybackController extends ChangeNotifier
         );
         await player.seek(restoredPosition);
         if (!_current(generation, player)) return;
+        if (introSeek == restoredPosition &&
+            paragraph == null &&
+            fraction == null)
+          _notifySkip(Duration.zero, restoredPosition);
       }
       _update(() {
         _activeIndex = _nullableChapterIndex(chapterId);
@@ -1470,6 +1477,7 @@ class _AudioPlaybackController extends ChangeNotifier
       });
       _publishReadAlong();
       _publishMoreState();
+      unawaited(_matchDownloads(generation, itemId, source.toneId));
       // Subtitles are decoration: they arrive whenever the book has generated
       // speech text and are ignored otherwise.
       unawaited(
@@ -1933,7 +1941,13 @@ class _AudioPlaybackController extends ChangeNotifier
             position <= const Duration(seconds: 2) &&
             _detected.introSeconds > 0) {
           _introGeneration = null;
-          unawaited(_seekTo(Duration(seconds: _detected.introSeconds)));
+          final target = Duration(seconds: _detected.introSeconds);
+          unawaited(
+            _seekTo(target).then((_) {
+              if (_current(generation, player) && _position.value == target)
+                _notifySkip(position, target);
+            }),
+          );
           return;
         }
         if (player.playing && !player.buffering && _wantPlay && !_loading) {
@@ -1957,6 +1971,7 @@ class _AudioPlaybackController extends ChangeNotifier
                     _skipPoints.outroSeconds == 0 &&
                     _detected.atOutro(_position.value, _duration)))) {
           _skipOutroFired = true;
+          _notifySkip(_position.value, _duration, outro: true);
           _handleChapterCompleted(this, player, generation);
         }
         // Publish the REAL playing state: a paused seek also fires this
