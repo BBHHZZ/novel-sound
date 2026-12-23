@@ -486,6 +486,7 @@ void main() {
           playback.start();
           await tester.pump();
           expect(notices.last['durationMs'], 1804000);
+          expect(notices.last['episode'], '第1章');
           notices.clear();
           await event({
             'type': 'range',
@@ -508,6 +509,29 @@ void main() {
         }
       },
     );
+    testWidgets('last ten seconds refresh within the same text percent', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final playback = session(text: '甲' * 200, chapterTitle: '');
+      try {
+        playback.start();
+        await tester.pump();
+        final id = (spoken().first.arguments as Map)['id'];
+        // 58/200 is exactly 29%. At 154 and 155 the label crosses ten
+        // seconds (10.12s to 9.90s), while the integer percent stays at 77.
+        for (final start in [58, 154, 155]) {
+          notices.clear();
+          await event({'type': 'range', 'id': id, 'start': start});
+          await tester.pump(const Duration(seconds: 1));
+          expect(notices.single['textProgressPercent'], start == 58 ? 29 : 77);
+          expect(notices.single['positionMs'], start * 220);
+        }
+      } finally {
+        await playback.close();
+        await tester.pump();
+      }
+    });
     testWidgets('minute changes use the Android float playback rate', (
       tester,
     ) async {
@@ -697,7 +721,8 @@ void main() {
         expect(updates.single['textProgressPercent'], 66);
         expect(updates.single['durationMs'], 1760);
         expect(updates.single['positionMs'], (1760 * 6 / 9).round());
-        expect(updates.single['episode'], contains('估时'));
+        // Android adds the estimate qualifier to the remaining time.
+        expect(updates.single['episode'], '第一章');
         expect(updates.single['seekSupported'], isTrue);
         await event({'type': 'range', 'id': body['id'], 'start': 3});
         await playback.pause();

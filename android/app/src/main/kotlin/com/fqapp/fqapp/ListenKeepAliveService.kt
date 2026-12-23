@@ -43,11 +43,8 @@ import java.util.concurrent.Executors
  * Note: 通知走 MediaStyle + MediaSessionCompat，不是普通通知——普通通知在 Android 12+
  * 折叠态不显示动作按钮，也不会进系统媒体卡片 / 锁屏媒体控制 / 耳机按键路由。
  *
- * 通知大图与媒体卡封面用当前作品封面（issue #123），对齐官方 `dn2/i.java`
- * （`PlayNotificationImpl`）：官方把 `bookInfo.thumbUrl` 交给
- * `ImageLoaderUtils.fetchBitmap` 下载解码，然后同一张 Bitmap 既写进通知的
- * `setLargeIcon`，也写进媒体会话的 `METADATA_KEY_ALBUM_ART`；拿不到或下载失败
- * 时回退成应用图标。
+ * 通知大图保留作品原封面。小米锁屏单独适配媒体会话封面，
+ * 无图时使用品牌渐变，其他设备仍由系统回退到应用图标。
  */
 class ListenKeepAliveService : Service() {
 
@@ -55,7 +52,12 @@ class ListenKeepAliveService : Service() {
     private var currentCoverUrl: String = ""
 
     /** 通知大图的缓存（同一张封面只下载 + 解码一次）。 */
-    private val coverCache = CoverBitmapCache<Bitmap>()
+    private data class Cover(val original: Bitmap, val artwork: Bitmap)
+    private val coverCache = CoverBitmapCache<Cover>()
+    private val fallbackArtwork by lazy {
+        val size = 160
+        Bitmap.createBitmap(defaultArtworkPixels(size), size, size, Bitmap.Config.ARGB_8888)
+    }
 
     /** 只是取封面，不阻塞 `onStartCommand`：网络请求不能跑在主线程。 */
     private val coverLoader = Executors.newSingleThreadExecutor { runnable ->
@@ -78,7 +80,7 @@ class ListenKeepAliveService : Service() {
         val chapterId: String,
         val title: String,
         val subtitle: String,
-        val cover: Bitmap?,
+        val cover: Cover?,
         val durationMs: Long,
         val showPause: Boolean,
         val hasPrev: Boolean,
@@ -103,14 +105,30 @@ class ListenKeepAliveService : Service() {
     }
 
     private fun progressText(now: Long, percent: Int?): String {
-        val episode = currentEpisode.ifBlank { getString(R.string.listen_notification_text) }
-        if (percent == null) return episode
-        val minutes = progress.remainingMinutesAt(if (textPercent == null) now else progress.updatedAtMs)
-        return if (minutes > 0) {
-            getString(R.string.listen_progress_remaining, episode, percent, minutes)
-        } else {
-            getString(R.string.listen_progress, episode, percent)
+        if (percent == null) return currentEpisode.ifBlank { getString(R.string.listen_notification_text) }
+        val estimated = textPercent != null
+        val seconds = progress.remainingBucketSecondsAt(if (estimated) progress.updatedAtMs else now)
+        return listenSubtitle(
+            currentTitle, currentEpisode, getString(R.string.listen_percent, percent),
+            remainingText(seconds, estimated)
+        )
+    }
+
+    private fun remainingText(seconds: Long, estimated: Boolean): String? {
+        when (seconds) {
+            0L -> return null
+            10L -> return getString(if (estimated) R.string.listen_estimated_ending else R.string.listen_ending)
+            59L -> return getString(
+                if (estimated) R.string.listen_estimated_under_minute else R.string.listen_under_minute
+            )
         }
+        val minutes = seconds / 60
+        val duration = when {
+            minutes < 60 -> getString(R.string.listen_minutes, minutes)
+            minutes % 60 == 0L -> getString(R.string.listen_hours, minutes / 60)
+            else -> getString(R.string.listen_hours_minutes, minutes / 60, minutes % 60)
+        }
+        return getString(if (estimated) R.string.listen_estimated_remaining else R.string.listen_remaining, duration)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -256,7 +274,7 @@ class ListenKeepAliveService : Service() {
 
         // 大图 = 当前作品封面。没封面（或还没下载完）时不设，系统会用应用
         // 图标补位——这正是 issue #123 里「一大一小两个应用图标」的现状。
-        coverCache.value?.let { builder.setLargeIcon(it) }
+        coverCache.value?.let { builder.setLargeIcon(it.original) }
 
         // 上一章 / 上一集
         val prevIntent = PendingIntent.getService(
@@ -338,11 +356,11 @@ class ListenKeepAliveService : Service() {
         // 带大图，不会把上一本的封面留在通知上；此刻也不需要提前 notify。
         if (url.isBlank()) return
         coverLoader.execute {
-            val bitmap = downloadCover(url)
+            val cover = downloadCover(url)?.let { Cover(it, listenArtwork(it)) }
             // 回到主线程再动通知 / 媒体会话。
             mainHandler.post {
                 // 下载期间又换了书：丢掉这份结果（官方用 URL 比较做同一件事）。
-                if (mediaSession == null || !coverCache.accept(url, bitmap)) return@post
+                if (mediaSession == null || !coverCache.accept(url, cover)) return@post
                 refreshNotification()
             }
         }
@@ -379,9 +397,10 @@ class ListenKeepAliveService : Service() {
 
     /** 下载 + 解码封面。失败一律返回 null，调用方按「没有封面」处理。 */
     private fun downloadCover(url: String): Bitmap? {
-        coverCache.value?.let { return it }
         return try {
-            val connection = URL(url).openConnection() as HttpURLConnection
+            val source = URL(url)
+            if (source.protocol != "https" && source.protocol != "http") return null
+            val connection = source.openConnection() as? HttpURLConnection ?: return null
             connection.connectTimeout = COVER_TIMEOUT_MS
             connection.readTimeout = COVER_TIMEOUT_MS
             connection.instanceFollowRedirects = true
@@ -468,11 +487,8 @@ class ListenKeepAliveService : Service() {
         if (progress.durationMs > 0) {
             metadata.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, progress.durationMs)
         }
-        // 系统媒体卡片 / 锁屏的封面来自这里（官方 `w06/a.java` 的
-        // `METADATA_KEY_ALBUM_ART`）。通知的 setLargeIcon 与它是同一张 Bitmap。
-        coverCache.value?.let {
-            metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it)
-        }
+        val artwork = coverCache.value?.artwork ?: if (useListenArtwork) fallbackArtwork else null
+        artwork?.let { metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) }
         session.setMetadata(metadata.build())
     }
 
