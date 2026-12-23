@@ -96,7 +96,43 @@ class _AudioPlaybackController extends ChangeNotifier
   VoiceDiscoveryState _voiceDiscoveryState = VoiceDiscoveryState.loading;
   // A selected version's family is known before its decorations arrive.
   bool? _versionHasFixedTone;
-  SubtitleTrack _subtitles = SubtitleTrack.empty;
+  int _subtitleDelay = 0;
+  SubtitleTrack _originalSubtitles = SubtitleTrack.empty;
+  SubtitleTrack _displaySubtitles = SubtitleTrack.empty;
+  SubtitleTrack get _subtitles => _displaySubtitles;
+  set _subtitles(SubtitleTrack track) {
+    _originalSubtitles = track;
+    if (track.isEmpty || _subtitleDelay == 0) {
+      _displaySubtitles = track;
+      return;
+    }
+    final cues = List<SubtitleCue>.unmodifiable(
+      track.cues.map((cue) {
+        final start = cue.startMs + _subtitleDelay;
+        return SubtitleCue(startMs: start < 0 ? 0 : start, text: cue.text);
+      }),
+    );
+    _displaySubtitles = track is RecognizedTranscript
+        ? RecognizedTranscript(cues)
+        : SubtitleTrack(cues);
+  }
+
+  void _calibrate(int delay) {
+    if (_closed) return;
+    _update(() {
+      _subtitleDelay = delay.clamp(-10000, 10000);
+      _subtitles = _originalSubtitles;
+    });
+    _publishReadAlong();
+    _publishListeningSession(playing: _player?.playing ?? false);
+    unawaited(
+      AudioPreferences.instance.saveBookPlayback(
+        request.bookId,
+        subtitleDelay: _subtitleDelay,
+      ),
+    );
+  }
+
   final _transcription = OfflineTranscript();
 
   /// 当前字幕轨是否由本地估算生成（服务端没有文稿时的兜底）。
@@ -578,6 +614,7 @@ class _AudioPlaybackController extends ChangeNotifier
         }
         _rate = bookSettings.rate ?? _rate;
         _bookVolume = bookSettings.volume;
+        _subtitleDelay = bookSettings.subtitleDelay;
         final initialRate = request.initialRate;
         if (initialRate != null && isSupportedRate(initialRate)) {
           _rate = initialRate;

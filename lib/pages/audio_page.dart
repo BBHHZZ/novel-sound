@@ -1015,6 +1015,69 @@ class _AudioPageState extends State<AudioPage> {
     await _showSubtitleSheet();
   }
 
+  Future<void> _showSubtitleTiming() async {
+    final session = c;
+    await showHomeSheet<void>(
+      context: context,
+      title: '字幕校准',
+      children: [
+        StatefulBuilder(
+          builder: (context, refresh) {
+            final ms = session._subtitleDelay;
+            void change(int value) => refresh(() => session._calibrate(value));
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  ms == 0
+                      ? '原始时间'
+                      : '字幕${ms < 0 ? "提前" : "延后"} ${(ms.abs() / 1000).toStringAsFixed(1)} 秒',
+                  style: TextStyle(
+                    color: HomePalette.of(context).accentText,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: '提前 0.1 秒',
+                      icon: const Icon(LucideIcons.minus),
+                      onPressed: ms <= -10000 ? null : () => change(ms - 100),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        min: -10000,
+                        max: 10000,
+                        divisions: 200,
+                        value: ms.toDouble(),
+                        onChanged: (v) => change(v.round()),
+                        semanticFormatterCallback: (v) =>
+                            '${(v / 1000).toStringAsFixed(1)} 秒',
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '延后 0.1 秒',
+                      icon: const Icon(LucideIcons.plus),
+                      onPressed: ms >= 10000 ? null : () => change(ms + 100),
+                    ),
+                  ],
+                ),
+                Text(
+                  '本书各章共用，正值让字幕晚一点出现。',
+                  style: TextStyle(color: HomePalette.of(context).muted),
+                ),
+                TextButton(
+                  onPressed: ms == 0 ? null : () => change(0),
+                  child: const Text('恢复原始时间'),
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
   Future<void> _showSubtitleSheet() async {
     final palette = HomePalette.of(context);
     await showModalBottomSheet<void>(
@@ -1031,12 +1094,23 @@ class _AudioPageState extends State<AudioPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    snapshot.chapterTitle,
-                    key: const ValueKey('audio-read-along-chapter'),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: palette.ink, fontSize: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          snapshot.chapterTitle,
+                          key: const ValueKey('audio-read-along-chapter'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: palette.ink, fontSize: 16),
+                        ),
+                      ),
+                      if (snapshot.track.isNotEmpty)
+                        TextButton(
+                          onPressed: _showSubtitleTiming,
+                          child: const Text('字幕校准'),
+                        ),
+                    ],
                   ),
                   // 官方只显示服务端文稿；这份是本地估算的，必须告诉用户，
                   // 否则会被当成官方时间轴相信。
@@ -1068,9 +1142,18 @@ class _AudioPageState extends State<AudioPage> {
                               track: snapshot.track,
                               position: snapshot.position,
                               viewportHeight: box.maxHeight,
-                              // 官方 `subtitle/x0` 对文稿页同样传
-                              // `setScrollingSeekEnable(false)`，drag/fling
-                              // 在本版本不可达，所以这里也不启用。
+                              onSeek: c._ready
+                                  ? (ms) {
+                                      if (mounted &&
+                                          identical(
+                                            snapshot.track,
+                                            c._subtitles,
+                                          ))
+                                        unawaited(
+                                          c._seekTo(Duration(milliseconds: ms)),
+                                        );
+                                    }
+                                  : null,
                               fontSize: 16,
                               // 官方字段 `o` 的默认值就是 3（`getInt` 的返回值
                               // 被丢弃后硬置 3），只有内联槽会 `setStartLine(1)`。
@@ -1576,6 +1659,15 @@ class _AudioPageState extends State<AudioPage> {
                               unawaited(_showBookmarks());
                             },
                           ),
+                          if (c._subtitles.isNotEmpty)
+                            SettingsRow(
+                              icon: LucideIcons.timer,
+                              title: '字幕校准',
+                              onTap: () {
+                                Navigator.pop(context);
+                                unawaited(_showSubtitleTiming());
+                              },
+                            ),
                           if (isAndroidPlatform)
                             ListTile(
                               leading: Icon(

@@ -829,7 +829,7 @@ extension _AudioSourceSelection on _AudioPlaybackController {
         previousCompleted = _completed;
     final oldPosition = transaction.oldPlayer?.position ?? _position.value;
     final oldDuration = _duration,
-        subtitles = _subtitles,
+        subtitles = _originalSubtitles,
         timeTrack = _timeTrack;
     final estimated = _subtitlesEstimated, trackReady = _timeTrackReady;
     final excerpt = _excerpt, played = _hasPlayed, skip = _skipPoints;
