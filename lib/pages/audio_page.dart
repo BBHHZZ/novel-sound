@@ -138,6 +138,7 @@ Future<void> showAudioDownloadSheet(
         toneId: toneId,
         chapters: chapters,
         readingOrder: readingOrder,
+        currentIndex: currentIndex,
       ),
     ),
   );
