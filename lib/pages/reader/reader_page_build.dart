@@ -564,11 +564,23 @@ extension _ReaderPageBuild on _ReaderPageState {
         );
       },
     );
+    void trackPointer(PointerEvent event) {
+      if (event.kind == PointerDeviceKind.mouse) {
+        _desktopPointer = event.position;
+      }
+    }
+
     return MouseRegion(
-      onEnter: (event) => _desktopPointer = event.position,
-      onHover: (event) => _desktopPointer = event.position,
+      onEnter: trackPointer,
+      onHover: trackPointer,
       onExit: (_) => _desktopPointer = null,
-      child: desktop,
+      // A pressed mouse sends move/up events instead of hover events.
+      child: Listener(
+        onPointerDown: trackPointer,
+        onPointerMove: trackPointer,
+        onPointerUp: trackPointer,
+        child: desktop,
+      ),
     );
   }
 

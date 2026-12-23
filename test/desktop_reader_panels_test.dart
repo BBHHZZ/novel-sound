@@ -28,6 +28,7 @@ void main() {
   Future<void> open(
     WidgetTester tester, {
     bool paged = true,
+    bool longParagraphs = false,
     bool left = true,
     bool docked = true,
     double fontSize = ReaderPreferences.defaultFontSize,
@@ -47,8 +48,9 @@ void main() {
       'reader_desktop_sidebar_open': left,
     });
     final body = List.generate(
-      80,
-      (i) => '<p idx="$i">第 $i 段，清晨的风从窗边吹来。远处的街道传来一阵清脆的铃声。</p>',
+      longParagraphs ? 12 : 80,
+      (i) =>
+          '<p idx="$i">第 $i 段，${'清晨的风从窗边吹来。远处的街道传来一阵清脆的铃声。' * (longParagraphs ? 24 : 1)}</p>',
     ).join();
     await pumpReaderWidget(
       tester,
@@ -116,6 +118,57 @@ void main() {
           scrollDelta: Offset(0, dy),
         ),
       );
+
+  testWidgets(
+    'Repeated zoom preserves the source line until the user scrolls',
+    (t) async {
+      await open(
+        t,
+        paged: false,
+        left: false,
+        longParagraphs: true,
+        fontSize: 18,
+      );
+      final list = find.byKey(const Key('reader-paragraph-list'));
+      ScrollController sc() => t.widget<ListView>(list).controller!;
+      for (final start in [2700.0, 4000.0]) {
+        sc().jumpTo(start);
+        await pumpReaderAndSettle(t);
+        await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        for (int n = 0; n < 6; n++) {
+          await wheel(t, surface, -120);
+          await pumpReaderAndSettle(t);
+          expect(font(t), 19);
+          await wheel(t, surface, 120);
+          await pumpReaderAndSettle(t);
+          expect(font(t), 18);
+          expect(sc().offset, closeTo(start, 50));
+        }
+        await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      }
+    },
+  );
+
+  testWidgets('mouse drag from body into panel', (t) async {
+    await open(t);
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    final body = t.getCenter(surface);
+    await mouse.addPointer(location: body);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(body + const Offset(5, 5));
+    await t.pump();
+    await mouse.down(body + const Offset(5, 5));
+    await mouse.moveTo(t.getCenter(directory));
+    await mouse.up();
+    await pumpReaderAndSettle(t);
+    expect(directory, findsOneWidget);
+    final before = font(t);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.equal);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await pumpReaderAndSettle(t);
+    expect(font(t), before);
+  });
 
   testWidgets('Ctrl+wheel only resizes the body, even with both panels open', (
     tester,

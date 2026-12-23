@@ -328,7 +328,10 @@ extension _ReaderDesktop on _ReaderPageState {
       unawaited(_savePreferences(applyKeepScreenOn: false));
     });
     if (size != _preferences.fontSize) {
-      _previewPreferences(_preferences.copyWith(fontSize: size));
+      _previewPreferences(
+        _preferences.copyWith(fontSize: size),
+        desktopFontChange: true,
+      );
     } else {
       _setState(() {});
     }

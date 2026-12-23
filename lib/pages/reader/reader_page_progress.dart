@@ -310,6 +310,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     // on screen in the new page mode; its scroll offset must not overwrite the
     // reading position before the fresh layout restores it.
     if (!_progressReady || _paged || _layoutInTransition) return;
+    _desktopFontAnchor = null;
     if (_progressPreviewActive || _settingsPreviewActive) {
       _captureScrollProgress(updateTextOffset: !_settingsPreviewActive);
       return;
