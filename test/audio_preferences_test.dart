@@ -77,17 +77,19 @@ void main() {
       autoAdvance: false,
     );
     await prefs.saveBookPlayback('A', volume: .8);
-    await prefs.saveBookPlayback('A', subtitleDelay: -500);
+    await prefs.saveBookPlayback('A', subtitleDelay: -500, smartSkip: true);
     await prefs.saveBookPlayback('A', rate: double.nan, volume: -1);
     prefs.resetForTest();
     expect(await prefs.bookPlayback('A'), (
       subtitleDelay: -500,
+      smartSkip: true,
       rate: 1.7,
       volume: .8,
       autoAdvance: false,
     ));
     expect(await prefs.bookPlayback('B'), (
       subtitleDelay: 0,
+      smartSkip: false,
       rate: null,
       volume: 1.0,
       autoAdvance: null,

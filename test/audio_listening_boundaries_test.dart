@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fqapp/models/chapter_media.dart';
+import 'package:fqapp/models/audio_extra.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/audio_page.dart';
 import 'package:fqapp/services/audio_bookmark_store.dart';
@@ -282,6 +283,39 @@ void main() {
       await _flush(tester);
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  for (final smart in [true, false]) {
+    testWidgets('同音色连续两章只在启用时跳过重复首尾 smart=$smart', (tester) async {
+      final first = _NativeEndingPlayer();
+      final next = _NativeEndingPlayer();
+      await AudioPreferences.instance.saveBookPlayback(
+        'boundary-book',
+        smartSkip: smart,
+      );
+      await _mount(
+        tester,
+        player: first,
+        secondPlayer: next,
+        subtitleLoader: (item, _) async => SubtitleTrack([
+          const SubtitleCue(startMs: 0, text: '欢迎收听长篇有声小说'),
+          const SubtitleCue(startMs: 5000, text: '本节目由听书工作室制作'),
+          SubtitleCue(startMs: 10000, text: '第$item章正文'),
+          const SubtitleCue(startMs: 108000, text: '今天的故事就讲到这里'),
+          const SubtitleCue(startMs: 114000, text: '感谢您的收听明天再见'),
+        ]),
+      );
+      await _flush(tester);
+      first.endPlayback();
+      await _flush(tester);
+      await _flush(tester);
+      next.emitPosition(const Duration(milliseconds: 500));
+      await _flush(tester);
+      expect(next.calls.contains('seek:10000ms'), smart);
+      next.emitPosition(const Duration(seconds: 109));
+      await _flush(tester);
+      expect(next.isPlaying, !smart);
+    });
+  }
 
   test('听书书签写盘重开，保留原位置、字幕和备注，按书隔离', () async {
     final directory = await Directory.systemTemp.createTemp(
@@ -931,6 +965,7 @@ Future<void> _mount(
   double? savedRate,
   double? initialRate,
   Future<AudioSource>? nextSource,
+  SubtitleLoader? subtitleLoader,
   List<String>? sourceRequests,
   Size surfaceSize = const Size(430, 932),
 }) async {
@@ -952,6 +987,7 @@ Future<void> _mount(
         ],
         startIndex: startIndex,
         initialRate: initialRate,
+        subtitleLoader: subtitleLoader,
         historyStore: ControlledReaderStore(
           entry: {
             'id': 'boundary-book',

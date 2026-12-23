@@ -34,6 +34,7 @@ import '../services/audio_playback_choice.dart';
 import '../services/audio_subtitle_synth.dart';
 import '../services/audio_time_point_lookup.dart';
 import '../services/audio_preferences.dart';
+import '../services/audio_repeat_detector.dart';
 import '../services/audio_source_preferences.dart';
 import '../services/platform_capabilities.dart';
 import '../services/backend_transport.dart';
@@ -1581,6 +1582,29 @@ class _AudioPageState extends State<AudioPage> {
                             points: snapshot.skipPoints,
                             onChanged: (points) =>
                                 unawaited(c.setSkipPoints(points)),
+                          ),
+                          Divider(
+                            height: 1,
+                            indent: 48,
+                            endIndent: 16,
+                            color: dividerColor,
+                          ),
+                          StatefulBuilder(
+                            builder: (context, refresh) {
+                              void toggle(bool value) =>
+                                  refresh(() => c._setSmartSkip(value));
+                              return SettingsRow(
+                                icon: LucideIcons.sparkles,
+                                title: '智能跳过重复片段',
+                                subtitle: '比对本书相邻章节的同音色字幕，优先使用手动跳点',
+                                trailing: SettingsSwitch(
+                                  value: c._smartSkip,
+                                  onChanged: toggle,
+                                  semanticLabel: '智能跳过重复片段',
+                                ),
+                                onTap: () => toggle(!c._smartSkip),
+                              );
+                            },
                           ),
                           Divider(
                             height: 1,

@@ -43,13 +43,22 @@ class AudioPreferences {
   final defaultRate = ValueNotifier<double>(1);
 
   /// 只记录主动调整的项目。未调整时仍沿用历史和全局默认值。
-  Future<({double? rate, double volume, bool? autoAdvance, int subtitleDelay})>
+  Future<
+    ({
+      double? rate,
+      double volume,
+      bool? autoAdvance,
+      int subtitleDelay,
+      bool smartSkip,
+    })
+  >
   bookPlayback(String id) async {
     const defaults = (
       rate: null,
       volume: 1.0,
       autoAdvance: null,
       subtitleDelay: 0,
+      smartSkip: false,
     );
     if (id.isEmpty) return defaults;
     try {
@@ -59,6 +68,7 @@ class AudioPreferences {
       final advance = prefs.get('audio_book_advance_$id');
       final delay = prefs.get('audio_book_subtitle_delay_$id');
       return (
+        smartSkip: prefs.get('audio_smart_skip_$id') == true,
         subtitleDelay: delay is int ? delay.clamp(-10000, 10000) : 0,
         rate: rate is num && rate >= .5 && rate <= 3 ? rate.toDouble() : null,
         volume: volume is num && volume >= 0 && volume <= 1
@@ -74,6 +84,7 @@ class AudioPreferences {
   Future<void> saveBookPlayback(
     String id, {
     int? subtitleDelay,
+    bool? smartSkip,
     double? rate,
     double? volume,
     bool? autoAdvance,
@@ -81,11 +92,15 @@ class AudioPreferences {
     if (id.isEmpty) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (subtitleDelay != null)
+      if (smartSkip != null) {
+        await prefs.setBool('audio_smart_skip_$id', smartSkip);
+      }
+      if (subtitleDelay != null) {
         await prefs.setInt(
           'audio_book_subtitle_delay_$id',
           subtitleDelay.clamp(-10000, 10000),
         );
+      }
       if (rate != null && rate >= .5 && rate <= 3) {
         await prefs.setDouble('audio_book_rate_$id', rate);
       }

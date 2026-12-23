@@ -176,6 +176,40 @@ class _AudioPlaybackController extends ChangeNotifier
 
   /// 跳过片头/片尾（按书，打开章节时读入）。
   AudioSkipPoints _skipPoints = AudioSkipPoints.none;
+  final _repeats = AudioRepeatDetector();
+  bool _smartSkip = false;
+  AudioSkipPoints _detected = AudioSkipPoints.none;
+  int? _detectedGeneration;
+  int? _introGeneration;
+  int? _outroBypassGeneration;
+
+  void _detectRepeats() {
+    if (_subtitlesEstimated ||
+        _originalSubtitles.isEmpty ||
+        _duration <= Duration.zero ||
+        _detectedGeneration == _generation ||
+        _activeIndex != _index)
+      return;
+    _detectedGeneration = _generation;
+    _detected = _repeats.observe(
+      book: _bookId,
+      tone: _toneId,
+      id: _chapters[_index].itemId,
+      index: _index,
+      duration: _duration,
+      track: _originalSubtitles,
+    );
+  }
+
+  void _setSmartSkip(bool enabled) {
+    _update(() => _smartSkip = enabled);
+    unawaited(
+      AudioPreferences.instance.saveBookPlayback(
+        request.bookId,
+        smartSkip: enabled,
+      ),
+    );
+  }
 
   /// 片尾跳过的重入闸：一次播放只允许触发一次完成。
   bool _skipOutroFired = false;
@@ -615,6 +649,7 @@ class _AudioPlaybackController extends ChangeNotifier
         _rate = bookSettings.rate ?? _rate;
         _bookVolume = bookSettings.volume;
         _subtitleDelay = bookSettings.subtitleDelay;
+        _smartSkip = bookSettings.smartSkip;
         final initialRate = request.initialRate;
         if (initialRate != null && isSupportedRate(initialRate)) {
           _rate = initialRate;
@@ -1144,6 +1179,7 @@ class _AudioPlaybackController extends ChangeNotifier
         outroSeconds: AudioPreferences.instance.skipOutroSeconds(_bookId),
       );
       final intro = _skipPoints.introSeek(duration);
+      _introGeneration = intro == null && !refreshSource ? generation : null;
       if (intro != null) {
         await player.seek(intro);
         if (!_current(generation, player)) return;
@@ -1399,6 +1435,15 @@ class _AudioPlaybackController extends ChangeNotifier
           _estimatedFromFraction(fraction, duration) ??
           introSeek ??
           _boundedPosition(resume, duration);
+      _introGeneration =
+          skipIntro &&
+              position == null &&
+              paragraph == null &&
+              fraction == null &&
+              restoredPosition == Duration.zero &&
+              !refreshSource
+          ? generation
+          : null;
       if (restoredPosition > Duration.zero) {
         AppLog.d(
           'audio',
@@ -1635,6 +1680,7 @@ class _AudioPlaybackController extends ChangeNotifier
     }
     _subtitles = track;
     _subtitlesEstimated = estimated;
+    _detectRepeats();
     _publishReadAlong();
     _publishListeningSession(playing: _player?.playing ?? false);
     _scheduleTrackRecovery(this);
@@ -1868,6 +1914,23 @@ class _AudioPlaybackController extends ChangeNotifier
         }
         // Notifier-only: the 5Hz tick rebuilds the progress row, not the page.
         _position.value = _boundedPosition(position, _duration);
+        final smart =
+            _smartSkip &&
+            _detectedGeneration == generation &&
+            _wantPlay &&
+            player.playing &&
+            !_loading &&
+            !_completed &&
+            !player.buffering;
+        if (smart &&
+            _introGeneration == generation &&
+            _skipPoints.introSeconds == 0 &&
+            position <= const Duration(seconds: 2) &&
+            _detected.introSeconds > 0) {
+          _introGeneration = null;
+          unawaited(_seekTo(Duration(seconds: _detected.introSeconds)));
+          return;
+        }
         if (player.playing && !player.buffering && _wantPlay && !_loading) {
           _prefetchNextAudioChapter();
         }
@@ -1876,7 +1939,11 @@ class _AudioPlaybackController extends ChangeNotifier
         // 用 _skipOutroFired 挡住重复触发。
         if (!_completed &&
             !_skipOutroFired &&
-            _skipPoints.atOutro(_position.value, _duration)) {
+            (_skipPoints.atOutro(_position.value, _duration) ||
+                (smart &&
+                    _outroBypassGeneration != generation &&
+                    _skipPoints.outroSeconds == 0 &&
+                    _detected.atOutro(_position.value, _duration)))) {
           _skipOutroFired = true;
           _handleChapterCompleted(this, player, generation);
         }
@@ -1893,6 +1960,7 @@ class _AudioPlaybackController extends ChangeNotifier
         });
         _publishReadAlong();
         // 总时长是系统媒体卡片两侧时间的来源，一拿到就得同步一次。
+        _detectRepeats();
         _syncForeground();
       }),
       player.playingStream.listen((playing) {
@@ -2238,11 +2306,16 @@ class _AudioPlaybackController extends ChangeNotifier
   }
 
   Future<void> _seekTo(Duration position) async {
+    _introGeneration = null;
     final player = _player;
     if (!_ready || player == null) return;
     final generation = _generation;
     final seekGeneration = ++_seekGeneration;
     final target = _boundedPosition(position, _duration);
+    // 用户特意拖到片尾时，让这一段照常播放。
+    _outroBypassGeneration = _detected.atOutro(target, _duration)
+        ? generation
+        : null;
     _seekPreview.value = target.inMilliseconds.toDouble();
     _publishReadAlong();
     try {

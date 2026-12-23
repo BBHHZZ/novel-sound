@@ -174,9 +174,20 @@ void main() {
       expect(timerRect.right, lessThan(toneRect.left));
 
       // 下方单卡走统一 SettingsRow + SettingsSwitch，移除书籍目录和冗余「不跳过」副标题。
-      expect(find.byType(SettingsRow), findsNWidgets(5));
+      expect(find.byType(SettingsRow), findsNWidgets(6));
+      expect(find.text('智能跳过重复片段'), findsOneWidget);
       expect(find.text('听书书签'), findsOneWidget);
-      expect(find.byType(SettingsSwitch), findsNWidgets(2));
+      expect(find.byType(SettingsSwitch), findsNWidgets(3));
+      final smart = find.widgetWithText(SettingsRow, '智能跳过重复片段');
+      final toggle = find.descendant(
+        of: smart,
+        matching: find.byType(SettingsSwitch),
+      );
+      expect(tester.widget<SettingsSwitch>(toggle).value, isFalse);
+      await tester.ensureVisible(smart);
+      await tester.tap(smart);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SettingsSwitch>(toggle).value, isTrue);
       expect(find.text('书籍目录'), findsNothing);
       expect(find.text('不跳过'), findsNothing);
       expect(find.text('跳过片头'), findsOneWidget);
@@ -228,7 +239,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AudioQuickRows), findsOneWidget);
-      expect(find.byType(SettingsSwitch), findsNWidgets(2));
+      expect(find.byType(SettingsSwitch), findsNWidgets(3));
       expect(tester.takeException(), isNull);
     },
   );

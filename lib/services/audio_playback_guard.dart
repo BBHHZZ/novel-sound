@@ -152,6 +152,7 @@ Future<void> _recoverSubtitlesOnce(
     if (track.isNotEmpty || !c._subtitlesEstimated) {
       c._subtitles = track;
       c._subtitlesEstimated = false;
+      c._detectRepeats();
     }
     c._publishReadAlong();
     c._publishListeningSession(playing: c._player?.playing ?? false);
