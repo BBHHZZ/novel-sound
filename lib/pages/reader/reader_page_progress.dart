@@ -217,6 +217,16 @@ extension _ReaderPageProgress on _ReaderPageState {
         _readStart = DateTime.now();
       }
       unawaited(_persistProgress(createHistory: initialRestore));
+      if (widget.listenOnOpen && !_initialListenHandled) {
+        _initialListenHandled = true;
+        if (_appActive &&
+            ModalRoute.isCurrentOf(context) == true &&
+            widget.startIndex >= 0 &&
+            widget.startIndex < widget.chapters.length &&
+            _chapter.itemId == widget.chapters[widget.startIndex].itemId) {
+          unawaited(_openListening(fromPage: true));
+        }
+      }
     });
     // Keep what we just measured: flipping back to this chapter should not
     // measure it again. The entry carries the same inputs _takePreparedLayout

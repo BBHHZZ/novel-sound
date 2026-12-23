@@ -214,6 +214,9 @@ class ReaderPage extends StatefulWidget {
   final List<Chapter> chapters;
   final int startIndex;
 
+  /// Start narration once, after restoring the first visible reading position.
+  final bool listenOnOpen;
+
   /// Disable Fanqie-specific online reader actions (comments, listening/video,
   /// manual downloads and share). This is not a source identifier or a blanket
   /// disk-cache switch: imported files stay local, while Shuqi uses its own
@@ -260,6 +263,7 @@ class ReaderPage extends StatefulWidget {
     required this.chapters,
     required this.startIndex,
     this.localOnly = false,
+    this.listenOnOpen = false,
     this.chapterLoader,
     this.canRefreshChapter,
     this.readerStore,

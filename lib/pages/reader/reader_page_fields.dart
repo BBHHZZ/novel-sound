@@ -109,6 +109,7 @@ mixin _ReaderPageFields on State<ReaderPage> {
   bool _keepChapterEndAnchor = false;
   bool _loading = true;
   bool _progressReady = false;
+  bool _initialListenHandled = false;
   double _lastPosition = 0;
   double _lastMaxScroll = 0;
   String? _error;

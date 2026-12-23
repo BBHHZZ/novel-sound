@@ -29,6 +29,7 @@ import 'ios_audio_session.dart';
 import 'reader_style_store.dart';
 import 'reader_chapter_order.dart';
 import 'reader_history.dart';
+import 'shuqi_reader_source.dart';
 import 'library_store.dart';
 import 'legado_http_tts_rule.dart';
 import 'legado_http_tts_synthesizer.dart';
@@ -416,7 +417,9 @@ class SystemTtsBook {
     if (edited != null) return ChapterContent.fromCacheText(edited);
     if (chapter.itemId == initialChapterId) return initialContent;
     final loader = textLoader;
-    if (localOnly) {
+    // Imported files use the loader directly. Shuqi can also have pinned
+    // chapters on disk, including chapters beyond the initial TTS page.
+    if (localOnly && shuqiBookIdFromReaderId(bookId) == null) {
       if (loader == null) throw StateError('本地书籍正文不可用');
       return ChapterContent.fromCacheText(await loader(chapter));
     }
@@ -435,6 +438,7 @@ class SystemTtsBook {
     if (loader != null) {
       return ChapterContent.fromCacheText(await loader(chapter));
     }
+    if (localOnly) throw StateError('本地书籍正文不可用');
     if (request?.isCancelled ?? false) throw BackendRequestAborted('已停止朗读');
     return ApiClient.instance.withCancellation(
       request ?? BackendRequest(),
