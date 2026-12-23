@@ -10,6 +10,8 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/reader_page.dart';
+import 'package:fqapp/services/audio_preferences.dart';
+import 'package:fqapp/services/legado_http_tts_store.dart';
 import 'package:fqapp/services/reader_device.dart';
 import 'package:fqapp/services/desktop_platform.dart' show isMediaDesktop;
 import 'package:fqapp/services/listening_session.dart';
@@ -522,6 +524,93 @@ void main() {
     },
   );
 
+  for (final local in [false, true]) {
+    testWidgets('未配置 HTTP 规则时保留系统朗读偏好 (localOnly=$local)', (tester) async {
+      await _size(tester, const Size(390, 800));
+      final prefs = AudioPreferences.instance;
+      final original = prefs.listenEngine.value;
+      final rules = LegadoHttpTtsStore.instance;
+      addTearDown(() async {
+        rules.resetForTest();
+        await prefs.setListenEngine(original);
+      });
+      await prefs.setListenEngine(ListenEngine.system);
+      rules.resetForTest();
+      await rules.load();
+      expect(rules.selectedRule, isNull);
+      await pumpReaderWidget(tester, _app(_reader(localOnly: local)));
+      await pumpReaderAndSettle(tester);
+      await _openListeningSettings(tester);
+      await tester.tap(find.text('HTTP 朗读'));
+      await pumpReaderAndSettle(tester);
+      expect(find.textContaining('请先在 设置'), findsOneWidget);
+      await prefs.reload();
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(prefs.listenEngine.value, ListenEngine.system);
+    }, variant: TargetPlatformVariant({TargetPlatform.android}));
+  }
+
+  testWidgets('Android can reselect smart audio after choosing system TTS', (
+    tester,
+  ) async {
+    await _size(tester, const Size(390, 800));
+    final preferences = AudioPreferences.instance;
+    final original = preferences.listenEngine.value;
+    addTearDown(() => preferences.listenEngine.value = original);
+    await preferences.setListenEngine(ListenEngine.smart);
+    await pumpReaderWidget(tester, _app(_reader()));
+    await pumpReaderAndSettle(tester);
+    await _openListeningSettings(tester);
+    await tester.tap(find.text('系统朗读'));
+    await pumpReaderAndSettle(tester);
+    expect(preferences.listenEngine.value, ListenEngine.system);
+
+    // Reopening the book must not turn the settings entry into a play button.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pumpReaderWidget(tester, _app(_reader()));
+    await pumpReaderAndSettle(tester);
+    await _openListeningSettings(tester);
+    expect(find.text('智能朗读'), findsOneWidget);
+    await tester.tap(find.text('智能朗读'));
+    await tester.pump();
+    expect(preferences.listenEngine.value, ListenEngine.smart);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant({TargetPlatform.android}));
+
+  testWidgets('Android can dismiss the source picker with HTTP selected', (
+    tester,
+  ) async {
+    await _size(tester, const Size(390, 800));
+    final preferences = AudioPreferences.instance;
+    final original = preferences.listenEngine.value;
+    addTearDown(() => preferences.listenEngine.value = original);
+    await preferences.setListenEngine(ListenEngine.http);
+    await pumpReaderWidget(tester, _app(_reader()));
+    await pumpReaderAndSettle(tester);
+    await _openListeningSettings(tester);
+    expect(find.text('智能朗读'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭'));
+    await pumpReaderAndSettle(tester);
+    expect(preferences.listenEngine.value, ListenEngine.http);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant({TargetPlatform.android}));
+
+  testWidgets('Android local books only offer system and HTTP narration', (
+    tester,
+  ) async {
+    await _size(tester, const Size(390, 800));
+    await pumpReaderWidget(tester, _app(_reader(localOnly: true)));
+    await pumpReaderAndSettle(tester);
+    await _openListeningSettings(tester);
+    expect(find.text('系统朗读'), findsOneWidget);
+    expect(find.text('HTTP 朗读'), findsOneWidget);
+    expect(find.text('智能朗读'), findsNothing);
+    expect(find.text('从本页播放'), findsNothing);
+    await tester.tap(find.byTooltip('关闭'));
+    await pumpReaderAndSettle(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant({TargetPlatform.android}));
+
   testWidgets(
     'the listening source sheet follows the reader preset',
     (tester) async {
@@ -763,6 +852,16 @@ ScrollController _controller(WidgetTester tester) => tester
 Future<void> _openMenu(WidgetTester tester) async {
   await tester.tapAt(tester.getRect(_surface).center);
   await pumpReaderAndSettle(tester);
+}
+
+Future<void> _openListeningSettings(WidgetTester tester) async {
+  await _openAppearance(tester);
+  await openReaderSettingsCategory(tester, 'listening');
+  await tester.ensureVisible(find.text('听书方式'));
+  await tester.tap(find.text('听书方式'));
+  // The entry stays busy until the chooser closes.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
 }
 
 Future<void> _openAppearance(WidgetTester tester) async {

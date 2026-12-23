@@ -731,7 +731,7 @@ extension _ReaderPagePreferences on _ReaderPageState {
         oledOverride: oledActive(),
         onTextReplacement: _showTextReplacement,
         onListeningSource: _supportsReaderListening
-            ? () => unawaited(_openListening())
+            ? () => unawaited(_openListening(chooseSource: true))
             : null,
         initialSection: section,
         onPresets: () => unawaited(
