@@ -114,7 +114,7 @@ class _ShelfEntry implements ShelfProjectable {
         record.item,
         history,
         snapshot.episode,
-        knownTotal ?? epTotal,
+        _unreadTotalForRecord(record, history, knownTotal, epTotal),
         cachedPosition,
       ),
       importedResume:
@@ -317,6 +317,33 @@ class _ShelfEntry implements ShelfProjectable {
     updated: _hasUpdate,
     pinned: pinned,
   );
+}
+
+/// 书旗和普通插件详情会把明确的章数写成「共N章」。
+/// 只在书架记录晚于历史且已有章数的情况下，用该快照修正未读数；
+/// 番茄继续以实时/缓存目录为准，不能把任意旧 ep 当作最新目录。
+int? _unreadTotalForRecord(
+  ShelfRecord record,
+  Map<String, dynamic>? history,
+  int? knownTotal,
+  int? epTotal,
+) {
+  if (knownTotal == null) return epTotal;
+  final item = record.item;
+  final historyTime = _timeOf(history);
+  if (item.kind != 'book' ||
+      PluginManager.instance.usesCore(item.source) ||
+      item.source.startsWith('legado') ||
+      ImportedBookStore.isLocalBookId(item.id) ||
+      epTotal == null ||
+      item.ep != '共$epTotal章' ||
+      historyTime == null ||
+      record.addedAt.millisecondsSinceEpoch <= historyTime) {
+    return knownTotal;
+  }
+  // 目录变短时无法知道哪些章节被撤回，旧下标可能已漂移。
+  // 等新的阅读记录提供位置，而不是显示旧总数或臆造剩余数。
+  return epTotal < knownTotal ? null : epTotal;
 }
 
 int? _unreadCount(
