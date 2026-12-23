@@ -3,10 +3,13 @@ package com.fqapp.fqapp
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -28,7 +31,8 @@ class AiRequestPlugin :
     FlutterPlugin,
     ActivityAware,
     MethodChannel.MethodCallHandler,
-    PluginRegistry.RequestPermissionsResultListener {
+    PluginRegistry.RequestPermissionsResultListener,
+    PluginRegistry.NewIntentListener {
     private lateinit var channel: MethodChannel
     private var appContext: Context? = null
     private var activity: Activity? = null
@@ -53,29 +57,40 @@ class AiRequestPlugin :
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        binding.addOnNewIntentListener(this)
         activity = binding.activity
         activityBinding = binding
         binding.addRequestPermissionsResultListener(this)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
+        activityBinding?.removeOnNewIntentListener(this)
         activityBinding?.removeRequestPermissionsResultListener(this)
         activityBinding = null
         activity = null
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        binding.addOnNewIntentListener(this)
         activity = binding.activity
         activityBinding = binding
         binding.addRequestPermissionsResultListener(this)
     }
 
     override fun onDetachedFromActivity() {
+        activityBinding?.removeOnNewIntentListener(this)
         activityBinding?.removeRequestPermissionsResultListener(this)
         activityBinding = null
         activity = null
         pendingNotificationResult?.success(false)
         pendingNotificationResult = null
+    }
+
+    override fun onNewIntent(intent: Intent): Boolean {
+        if (intent.action != AiRequestService.ACTION_OPEN) return false
+        val id = intent.getStringExtra("leaseId") ?: return false
+        channel.invokeMethod("openTask", id)
+        return true
     }
 
     override fun onRequestPermissionsResult(
@@ -106,11 +121,28 @@ class AiRequestPlugin :
                 }
             }
             "updateNotification" -> {
-                val text = call.argument<String>("text")
-                if (text != null) {
-                    AiRequestServiceRegistry.updateNotification(text)
-                }
+                AiTaskProgress.parse(call.arguments)?.let(AiRequestServiceRegistry::updateNotification)
                 result.success(null)
+            }
+            "supportsLiveUpdates" -> result.success(Build.VERSION.SDK_INT >= 36)
+            "canPromote" -> {
+                val context = appContext
+                result.success(Build.VERSION.SDK_INT >= 36 && context != null &&
+                    runCatching {
+                        NotificationManagerCompat.from(context).canPostPromotedNotifications()
+                    }.getOrDefault(false))
+            }
+            "openPromotionSettings" -> {
+                val host = activity
+                result.success(host != null && Build.VERSION.SDK_INT >= 36 &&
+                    listOf(
+                        Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS,
+                        Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+                    ).any { action ->
+                        runCatching {
+                            host.startActivity(Intent(action).putExtra(Settings.EXTRA_APP_PACKAGE, host.packageName))
+                        }.isSuccess
+                    })
             }
             "requestNotifications" -> requestNotificationPermission(result)
             else -> result.notImplemented()

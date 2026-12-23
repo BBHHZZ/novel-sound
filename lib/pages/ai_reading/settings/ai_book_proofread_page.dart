@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../models/media_item.dart';
 import '../../../services/ai_reading/ai_book_proofread.dart';
 import '../../../services/ai_reading/ai_controller.dart';
+import '../../../services/ai_reading/ai_request_foreground.dart';
 import '../../../services/api_client.dart';
 import '../../../services/chapter_cache_store.dart';
 import '../../../services/library_store.dart';
@@ -75,6 +76,7 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   bool _loading = true;
   bool _pauseDialogOpen = false;
   bool _compactHeader = false;
+  bool _supportsLiveUpdates = false;
   String? _loadError;
   Set<String> _priorCachedIds = const <String>{};
   _EntryFilter _filter = _EntryFilter.all;
@@ -84,6 +86,11 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(
+      AiRequestForeground.supportsLiveUpdates().then((supported) {
+        if (mounted && supported) setState(() => _supportsLiveUpdates = true);
+      }),
+    );
     _unsubscribeOrder = ReaderChapterOrder.instance.subscribe(
       widget.bookId,
       _onOrderChanged,
@@ -99,6 +106,39 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
+  Future<void> _toggleTracking(AiBookProofread runner) async {
+    final enabled = !runner.trackLive;
+    runner.setTrackLive(enabled);
+    final allowed = !enabled || await AiRequestForeground.canPromote();
+    if (!mounted || _runner != runner || runner.trackLive != enabled) return;
+    _messenger?.clearSnackBars();
+    _messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          !enabled
+              ? '已切换为普通进度通知'
+              : allowed
+              ? '校对期间将请求实况跟踪，展示方式由系统决定'
+              : '系统未允许实况跟踪，将尝试显示普通进度通知',
+        ),
+        action: allowed
+            ? null
+            : SnackBarAction(
+                label: '去设置',
+                onPressed: () async {
+                  final opened =
+                      await AiRequestForeground.openPromotionSettings();
+                  if (mounted && !opened) {
+                    _messenger?.showSnackBar(
+                      const SnackBar(content: Text('请在系统的应用通知设置中查看实况权限')),
+                    );
+                  }
+                },
+              ),
+      ),
+    );
   }
 
   void _onPopInvokedWithResult(bool didPop, Object? result) {
@@ -979,6 +1019,18 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
       onPopInvokedWithResult: _onPopInvokedWithResult,
       child: Scaffold(
         appBar: AppBar(
+          actions: [
+            if (_supportsLiveUpdates && runner != null)
+              IconButton(
+                tooltip: runner.trackLive ? '关闭实况跟踪' : '开启实况跟踪',
+                icon: Icon(
+                  runner.trackLive
+                      ? Icons.notifications_active
+                      : Icons.notifications_outlined,
+                ),
+                onPressed: () => _toggleTracking(runner),
+              ),
+          ],
           title: _compactHeader && runner != null
               ? FittedBox(
                   key: const ValueKey('ai_proofread_compact_status'),

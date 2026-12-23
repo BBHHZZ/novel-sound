@@ -30,6 +30,26 @@ import org.mockito.MockedStatic;
 
 public class NativePlayerPluginTest {
     @Test
+    public void aiProgressOnlyPromotesOngoingMeasuredWork() {
+        Map<String, Object> args = new java.util.HashMap<>();
+        args.put("title", "AI");
+        args.put("text", "Checking");
+        args.put("live", true);
+        assertEquals(null, AiTaskProgress.Companion.parse(args));
+        args.put("leaseId", "lease");
+        assertEquals(false, AiTaskProgress.Companion.parse(args).getLive());
+        args.put("total", 4);
+        args.put("completed", 1);
+        AiTaskProgress task = AiTaskProgress.Companion.parse(args);
+        assertEquals(true, task.getLive());
+        assertEquals(25, task.getPercent());
+        args.put("finished", true);
+        assertEquals(false, AiTaskProgress.Companion.parse(args).getLive());
+        args.put("completed", 12);
+        assertEquals(4, AiTaskProgress.Companion.parse(args).getCompleted());
+    }
+
+    @Test
     public void bufferingOffersPauseWithoutAdvancingTheClock() {
         ListenProgress stalled = new ListenProgress(15_000, 60_000, 2f, false, 0, true);
         assertEquals(PlaybackStateCompat.STATE_BUFFERING, stalled.getPlaybackState());

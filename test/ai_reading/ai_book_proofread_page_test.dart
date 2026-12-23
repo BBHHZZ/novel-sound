@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -85,6 +86,26 @@ class _Harness {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  final notifications = <Map>[];
+  setUp(() {
+    notifications.clear();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('fqapp/ai_request'), (
+          call,
+        ) async {
+          switch (call.method) {
+            case 'acquire':
+              return 'batch';
+            case 'supportsLiveUpdates':
+            case 'requestNotifications':
+              return true;
+            case 'updateNotification':
+              notifications.add(call.arguments as Map);
+          }
+          return null;
+        });
+  });
 
   setUpAll(() {
     SharedPreferences.setMockInitialValues({});
@@ -175,6 +196,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(harness.requester.calls, hasLength(3));
+    expect(notifications.map((value) => value['completed']), [0, 1, 2, 3, 3]);
+    expect(notifications.every((value) => value['total'] == 3), isTrue);
+    expect(notifications.last['finished'], isTrue);
+    expect(notifications.last['text'], '处理完成');
     expect(
       harness.requester.calls.every((c) => !c.confirmedOverBudget),
       isTrue,
@@ -476,10 +501,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('ai_proofread_confirm_start')));
     await tester.pump();
-    await c2Started.future;
+    expect(c2Started.isCompleted, isTrue);
     await tester.pump();
     expect(harness.runner.phase, AiProofreadPhase.running);
     expect(find.byKey(const ValueKey('ai_proofread_stop')), findsOneWidget);
+    expect(notifications.last['live'], isFalse);
+    await tester.tap(find.byTooltip('开启实况跟踪'));
+    await tester.pump();
+    expect(notifications.last['live'], isTrue);
+    expect(find.text('去设置'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭实况跟踪'));
+    await tester.pump();
+    expect(notifications.last['live'], isFalse);
 
     await tester.tap(find.byKey(const ValueKey('ai_proofread_stop')));
     await tester.pumpAndSettle();
