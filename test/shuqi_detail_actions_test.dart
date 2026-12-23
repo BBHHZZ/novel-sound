@@ -79,7 +79,13 @@ ShuqiDetailPage _page({
 }) => ShuqiDetailPage(
   bookId: '42',
   bookLoader: (_) async => {
-    'data': {'bookId': '42', 'name': '测试书', 'author': '笔名', 'intro': intro},
+    'data': {
+      'bookId': '42',
+      'name': '测试书',
+      'author': '笔名',
+      'intro': intro,
+      'chapterTotalNum': size,
+    },
   },
   tocLoader: toc ?? (_) async => _toc(size),
   chapterLoader: loader ?? (chapter) async => '这是书旗正文 ${chapter.itemId}。',
@@ -155,6 +161,7 @@ void main() {
           isTrue,
         );
         expect(ShelfStore.instance.contains('book', '42'), isFalse);
+        expect(ShelfStore.instance.records().single.item.ep, '共3章');
         await store.select(
           style == AppThemeStyle.classic
               ? AppThemeStyle.archive

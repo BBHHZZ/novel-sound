@@ -160,6 +160,103 @@ void main() {
       });
     }
 
+    testWidgets('未读角标按新目录计算，读到最新章后消失', (tester) async {
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      setSingleChapterPrefs({
+        'shelfLayout': 'grid',
+        'shelfShowUnreadCount': true,
+      });
+      await _seedShelf(tester);
+      await pumpReaderWidget(
+        tester,
+        MaterialApp(
+          home: LibraryPage(
+            cacheStore: MemoryChapterCache(),
+            connectivity: () async => (online: true, metered: false),
+            chapterCountLoader: (_) async => 83,
+          ),
+        ),
+      );
+      await pumpReaderAndSettle(tester);
+      expect(find.text('81'), findsOneWidget);
+      expect(find.text('更新'), findsNothing);
+      await tester.runAsync(
+        () => LibraryStore.instance.addHistory({
+          'id': _book.id,
+          'kind': 'book',
+          'title': _book.title,
+          'episode': 82,
+          'chapterCount': 83,
+        }),
+      );
+      await pumpReaderAndSettle(tester);
+      expect(find.text('81'), findsNothing);
+      expect(find.text('0'), findsNothing);
+    });
+
+    testWidgets('未读角标用缓存目录的章节 ID 校正前插章节', (tester) async {
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      setSingleChapterPrefs({
+        'shelfLayout': 'grid',
+        'shelfShowUnreadCount': true,
+      });
+      await _seedShelf(tester);
+      final cache = MemoryChapterCache();
+      await cache.saveBook(
+        CachedBook(
+          id: _book.id,
+          title: _book.title,
+          chapters: [
+            Chapter(itemId: 'preface', title: '序言', volumeName: ''),
+            ..._chapters,
+          ],
+        ),
+      );
+      await pumpReaderWidget(
+        tester,
+        MaterialApp(home: LibraryPage(cacheStore: cache)),
+      );
+      await pumpReaderAndSettle(tester);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('2'), findsNothing);
+    });
+
+    testWidgets('未读角标区分空导入、未解析的阅读锚点与旧版章节下标', (tester) async {
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      setSingleChapterPrefs({
+        'shelfLayout': 'grid',
+        'shelfShowUnreadCount': true,
+      });
+      await tester.runAsync(() async {
+        for (final id in ['111', '222', '333']) {
+          await ShelfStore.instance.add(_book.copyWith(id: id, ep: '共120章'));
+        }
+        await LibraryStore.instance.mergeFanqie([
+          for (final id in ['111', '222'])
+            {
+              'id': id,
+              'kind': 'book',
+              'time': 0,
+              'fanqieImported': true,
+              if (id == '222') 'chapterId': 'unknown',
+            },
+        ]);
+        await LibraryStore.instance.addHistory({
+          'id': '333',
+          'kind': 'book',
+          'chapterIndex': 4,
+          'chapterCount': 20,
+        });
+      });
+      await pumpReaderWidget(
+        tester,
+        MaterialApp(home: LibraryPage(cacheStore: MemoryChapterCache())),
+      );
+      await pumpReaderAndSettle(tester);
+      expect(find.text('120'), findsOneWidget);
+      expect(find.text('15'), findsOneWidget);
+    });
+
     testWidgets('本地缓存发现的新目录先刷新，不等网络探测结束', (tester) async {
       addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
       await _seedShelf(tester);

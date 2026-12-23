@@ -101,7 +101,7 @@ class ShuqiBook {
       cover: coverUrl,
       author: author,
       badge: '',
-      ep: '',
+      ep: chapterTotalNum > 0 ? '共$chapterTotalNum章' : '',
       kind: 'book',
       intro: intro,
       categories: _splitKinds(kind),
