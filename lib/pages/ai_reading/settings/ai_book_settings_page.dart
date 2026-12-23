@@ -637,6 +637,9 @@ class _AiBookSettingsPageState extends State<AiBookSettingsPage> {
                     subtitle: '从第一章逐章校对整本，可随时停止',
                     onTap: () => Navigator.of(context).push<void>(
                       MaterialPageRoute(
+                        settings: RouteSettings(
+                          name: AiBookProofreadPage.routeName(widget.bookId),
+                        ),
                         builder: (_) => AiBookProofreadPage(
                           bookId: widget.bookId,
                           title: widget.title,

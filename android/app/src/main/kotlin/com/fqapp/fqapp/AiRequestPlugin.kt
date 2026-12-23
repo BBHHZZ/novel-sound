@@ -40,18 +40,31 @@ class AiRequestPlugin :
     private var pendingNotificationResult: MethodChannel.Result? = null
     private var notificationPermissionRequested = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val engineLeases = mutableSetOf<String>()
+    private val serviceStopped: (String) -> Unit = { reason ->
+        mainHandler.post {
+            if (appContext != null) {
+                engineLeases.clear()
+                channel.invokeMethod("serviceStopped", reason)
+            }
+        }
+    }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         appContext = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, "fqapp/ai_request")
         channel.setMethodCallHandler(this)
-        AiRequestServiceRegistry.listener = { reason ->
-            mainHandler.post { channel.invokeMethod("serviceStopped", reason) }
-        }
+        AiRequestServiceRegistry.listener = serviceStopped
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        AiRequestServiceRegistry.listener = null
+        if (AiRequestServiceRegistry.listener === serviceStopped) {
+            AiRequestServiceRegistry.listener = null
+        }
+        // A destroyed Dart isolate can no longer send release messages. An
+        // Activity reattachment alone must keep its engine's requests alive.
+        engineLeases.forEach(AiRequestServiceRegistry::release)
+        engineLeases.clear()
         channel.setMethodCallHandler(null)
         appContext = null
     }
@@ -104,6 +117,7 @@ class AiRequestPlugin :
         val granted =
             grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (granted) AiRequestServiceRegistry.refreshNotification()
         pending?.success(granted)
         return true
     }
@@ -116,6 +130,7 @@ class AiRequestPlugin :
                 if (leaseId == null) {
                     result.error("NO_LEASE", "缺少租约 ID", null)
                 } else {
+                    engineLeases.remove(leaseId)
                     AiRequestServiceRegistry.release(leaseId)
                     result.success(null)
                 }
@@ -194,7 +209,13 @@ class AiRequestPlugin :
         val resumed = (activity as? MainActivity)?.isResumed == true
         AiRequestServiceRegistry.acquire(context, resumed) { ok, message, leaseId ->
             mainHandler.post {
+                if (appContext == null) {
+                    // The engine detached during the foreground handshake.
+                    if (leaseId != null) AiRequestServiceRegistry.release(leaseId)
+                    return@post
+                }
                 if (ok && leaseId != null) {
+                    engineLeases.add(leaseId)
                     result.success(leaseId)
                 } else {
                     result.error("FOREGROUND_UNAVAILABLE", message ?: "无法启动前台服务", null)

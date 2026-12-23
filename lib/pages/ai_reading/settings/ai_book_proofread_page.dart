@@ -28,6 +28,8 @@ enum _BudgetPauseAction { openBudget, stop, currentChapter, wholeBatch }
 /// 运行进度、预算暂停、结果筛选和续跑动作都做成显式状态，避免用户面对一个
 /// 一键确认后就开始花钱、还不知道怎么停的黑盒。
 class AiBookProofreadPage extends StatefulWidget {
+  static String routeName(String bookId) => 'ai-proofread/$bookId';
+
   const AiBookProofreadPage({
     super.key,
     required this.bookId,
@@ -75,6 +77,7 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   bool _aiReady = false;
   bool _loading = true;
   bool _pauseDialogOpen = false;
+  bool _routeCurrent = false;
   bool _compactHeader = false;
   bool _supportsLiveUpdates = false;
   String? _loadError;
@@ -106,6 +109,8 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _messenger = ScaffoldMessenger.maybeOf(context);
+    _routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    if (_routeCurrent && !_loading) _syncPauseDialog();
   }
 
   Future<void> _toggleTracking(AiBookProofread runner) async {
@@ -150,7 +155,7 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       messenger.clearSnackBars();
       messenger.showSnackBar(
-        const SnackBar(content: Text('校对将在后台继续，可在系统通知或本页停止')),
+        const SnackBar(content: Text('校对将在后台继续，超出预算时请回本页确认')),
       );
     });
   }
@@ -308,6 +313,7 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   Future<void> _attachRunner() async {
     final runner = AiBookProofread.shared(
       bookId: widget.bookId,
+      bookTitle: widget.title,
       chapters: _sourceChapters,
       // 与阅读器共用图文正文接口（/novel）；纯文字旧路由失败时它内部会回退。
       loader: (chapter) async {
@@ -331,11 +337,13 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
 
   void _syncPauseDialog() {
     final runner = _runner;
-    if (runner == null || _pauseDialogOpen) return;
+    if (!_routeCurrent || runner == null || _pauseDialogOpen) return;
     if (runner.phase != AiProofreadPhase.pausedBudget) return;
     _pauseDialogOpen = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _runner?.phase != AiProofreadPhase.pausedBudget) {
+      if (!mounted ||
+          !_routeCurrent ||
+          _runner?.phase != AiProofreadPhase.pausedBudget) {
         _pauseDialogOpen = false;
         return;
       }

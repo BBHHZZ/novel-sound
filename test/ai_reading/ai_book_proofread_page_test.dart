@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/ai_reading/settings/ai_book_proofread_page.dart';
+import 'package:fqapp/pages/ai_reading/settings/ai_task_routes.dart';
+import 'package:fqapp/pages/ai_reading/settings/ai_usage_page.dart';
 import 'package:fqapp/services/ai_reading/ai_book_proofread.dart';
 import 'package:fqapp/services/ai_reading/ai_chapter_snapshot.dart';
 import 'package:fqapp/services/ai_reading/ai_coordinator.dart';
@@ -216,6 +218,122 @@ void main() {
     expect(find.text('已校过'), findsOneWidget);
     expect(find.byKey(const ValueKey('ai_proofread_done')), findsOneWidget);
     expect(find.byKey(const ValueKey('ai_proofread_restart')), findsOneWidget);
+  });
+
+  testWidgets('从通知返回使用原书名和源目录，普通入口和弹窗均不重复开页', (tester) async {
+    final routes = AiTaskRoutes();
+    final chapters = [_chapter('one'), _chapter('two')];
+    AiBookProofread.shared(
+      bookId: 'book-1',
+      bookTitle: '原始书名',
+      chapters: chapters,
+      loader: (_) async => '',
+    );
+    addTearDown(AiBookProofread.resetShared);
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [routes],
+        home: const Scaffold(body: Text('书籍设置')),
+      ),
+    );
+    final nav = routes.navigator!;
+    unawaited(
+      nav.push<void>(
+        MaterialPageRoute<void>(
+          settings: RouteSettings(
+            name: AiBookProofreadPage.routeName('book-1'),
+          ),
+          builder: (_) => const Scaffold(body: Text('原校对页')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    unawaited(
+      showDialog<void>(
+        context: tester.element(find.text('原校对页')),
+        builder: (_) => const AlertDialog(title: Text('确认预算')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    routes.open('book-1', true);
+    await tester.pumpAndSettle();
+    expect(find.text('确认预算'), findsOneWidget);
+    nav.pop();
+    await tester.pumpAndSettle();
+    routes.open('book-1', true);
+    await tester.pumpAndSettle();
+    expect(find.text('原校对页'), findsOneWidget);
+    nav.pop();
+    await tester.pumpAndSettle();
+    routes.open('book-1', true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final page = tester.widget<AiBookProofreadPage>(
+      find.byType(AiBookProofreadPage),
+    );
+    expect(page.title, '原始书名');
+    expect(page.chapters, chapters);
+    expect(page.runner, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('通知用量页区分全局请求和指定书籍', (tester) async {
+    final routes = AiTaskRoutes();
+    await tester.pumpWidget(
+      MaterialApp(navigatorObservers: [routes], home: const Scaffold()),
+    );
+    Future<AiUsagePage> openUsage(String? id) async {
+      routes.open(id, false);
+      await tester.pump();
+      // Both pages can be mounted during the transition. Check the one
+      // actually selected by the Navigator, independently of animation speed.
+      return tester.widget<AiUsagePage>(
+        find.byElementPredicate(
+          (element) =>
+              element.widget is AiUsagePage &&
+              ModalRoute.of(element)?.isCurrent == true,
+          skipOffstage: false,
+        ),
+      );
+    }
+
+    final global = await openUsage(null);
+    expect(global.bookId, '__global__');
+    expect(global.includeBook, isFalse);
+    final book = await openUsage('book-1');
+    expect(book.bookId, 'book-1');
+    expect(book.includeBook, isTrue);
+  });
+
+  testWidgets('校对页被覆盖时等待返回再弹预算确认', (tester) async {
+    final requester = _FakeRequester(
+      (_) async => _result(
+        ok: false,
+        needsBudgetConfirmation: true,
+        budgetMessage: '请确认预算',
+      ),
+    );
+    final harness = await pumpPage(tester, requester: requester);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      nav.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('另一页')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final pending = harness.runner.start();
+    await tester.pumpAndSettle();
+    expect(harness.runner.phase, AiProofreadPhase.pausedBudget);
+    expect(find.text('预算已达上限'), findsNothing);
+    nav.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('预算已达上限'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ai_proofread_budget_stop')));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(find.text('预算已达上限'), findsNothing);
   });
 
   testWidgets('预算暂停弹窗可停止本次，结果保留并可继续', (tester) async {
@@ -693,7 +811,7 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('校对将在后台继续，可在系统通知或本页停止'), findsOneWidget);
+    expect(find.text('校对将在后台继续，超出预算时请回本页确认'), findsOneWidget);
     expect(runner.isActive, isTrue);
 
     await tester.tap(find.byKey(const ValueKey('open-proofread')));

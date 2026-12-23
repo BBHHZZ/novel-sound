@@ -73,7 +73,6 @@ class ListenKeepAliveService : Service() {
     private var mediaSession: MediaSessionCompat? = null
     private var progress = ListenProgress(0, 0, 1f, false, 0)
     private var textPercent: Int? = null
-    private var subtitle = ""
     private data class NotificationContent(
         val owner: String,
         val chapterId: String,
@@ -90,11 +89,7 @@ class ListenKeepAliveService : Service() {
     private val updateProgress = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            val text = progressText(now)
-            if (text != subtitle) {
-                subtitle = text
-                refreshNotification()
-            }
+            refreshNotification(now)
             scheduleProgress(now)
         }
     }
@@ -106,9 +101,9 @@ class ListenKeepAliveService : Service() {
         }
     }
 
-    private fun progressText(now: Long): String {
+    private fun progressText(now: Long, percent: Int?): String {
         val episode = currentEpisode.ifBlank { getString(R.string.listen_notification_text) }
-        val percent = progress.percentAt(now) ?: textPercent ?: return episode
+        if (percent == null) return episode
         val minutes = progress.remainingMinutesAt(now)
         return if (minutes > 0) {
             getString(R.string.listen_progress_remaining, episode, percent, minutes)
@@ -217,17 +212,16 @@ class ListenKeepAliveService : Service() {
         hasNext = intent?.getBooleanExtra(EXTRA_HAS_NEXT, true) == true
         seekSupported = intent?.getBooleanExtra(EXTRA_SEEK_SUPPORTED, false) == true
         currentCoverUrl = coverUrl
-        subtitle = progressText(now)
         ensureCover(coverUrl)
         // Position corrections still reach the system clock even when none
         // of the visible notification fields have changed.
-        refreshNotification()
+        refreshNotification(now)
         syncPlaybackState()
         scheduleProgress(now)
         return START_NOT_STICKY
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(subtitle: String, percent: Int?): Notification {
         val showPause = progress.playWhenReady
 
         val contentPendingIntent = contentIntent()
@@ -255,7 +249,7 @@ class ListenKeepAliveService : Service() {
 
         // ROMs that read standard notification extras instead of extrapolating
         // the media clock can still display the same chapter percentage.
-        (progress.percentAt(SystemClock.elapsedRealtime()) ?: textPercent)?.let {
+        percent?.let {
             builder.setProgress(100, it, false)
         }
 
@@ -354,14 +348,18 @@ class ListenKeepAliveService : Service() {
     }
 
     /** 封面和文案刷新不应重置媒体会话的播放时钟。 */
-    private fun refreshNotification() {
+    private fun refreshNotification(now: Long = SystemClock.elapsedRealtime()) {
+        // Cover callbacks may arrive between clock ticks. Publish one sample
+        // for SystemUI's progress extras, subtitle and media metadata.
+        val percent = progress.percentAt(now) ?: textPercent
+        val subtitle = progressText(now, percent)
         val content = NotificationContent(
             owner, chapterId, currentTitle, subtitle, coverCache.value,
             progress.durationMs, progress.playWhenReady, hasPrev, hasNext
         )
         if (published == content) return
-        val notification = buildNotification()
-        syncMetadata()
+        val notification = buildNotification(subtitle, percent)
+        syncMetadata(subtitle)
         if (published != null) {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.notify(NOTIFICATION_ID, notification)
@@ -459,7 +457,7 @@ class ListenKeepAliveService : Service() {
         return session
     }
 
-    private fun syncMetadata() {
+    private fun syncMetadata(subtitle: String) {
         val session = ensureMediaSession()
         val metadata = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, currentTitle)

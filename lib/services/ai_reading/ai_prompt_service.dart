@@ -161,7 +161,10 @@ class AiPromptService {
     if (key == null) {
       throw const AiNetworkException('MISSING_KEY', '还没有填写 API Key');
     }
-    final foreground = await AiRequestForeground.acquire(title: 'AI 提示词优化');
+    final foreground = await AiRequestForeground.acquire(
+      title: 'AI 提示词优化',
+      bookId: bookId,
+    );
     try {
       final started = DateTime.now();
       final requestId =

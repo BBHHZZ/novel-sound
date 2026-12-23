@@ -361,6 +361,7 @@ class AiBookProofread extends ChangeNotifier {
   /// 取这本书的唯一校对器；没有就建一个。
   static AiBookProofread shared({
     required String bookId,
+    String? bookTitle,
     required List<Chapter> chapters,
     required Future<String> Function(Chapter chapter) loader,
     ChapterCache? cache,
@@ -368,6 +369,7 @@ class AiBookProofread extends ChangeNotifier {
     final existing = _byBook[bookId];
     final now = ++_accessTick;
     if (existing != null) {
+      if (bookTitle != null) existing._bookTitle = bookTitle;
       existing._sourceChapters = List.unmodifiable(chapters);
       existing.loader = loader;
       existing.cache = cache;
@@ -382,6 +384,7 @@ class AiBookProofread extends ChangeNotifier {
       loader: loader,
       cache: cache,
     );
+    created._bookTitle = bookTitle;
     _byBook[bookId] = created;
     _lastAccess[bookId] = now;
     return created;
@@ -418,6 +421,11 @@ class AiBookProofread extends ChangeNotifier {
   }
 
   final String bookId;
+  // Notification intents carry only the opaque lease ID. Reopen with the
+  // original book metadata and let the page apply the current reader order.
+  String? _bookTitle;
+  String? get bookTitle => _bookTitle;
+  List<Chapter> get sourceChapters => _sourceChapters;
   List<Chapter> _sourceChapters;
   List<Chapter> _chapters;
   List<Chapter> get chapters => _chapters;

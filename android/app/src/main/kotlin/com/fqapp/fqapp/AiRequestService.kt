@@ -141,6 +141,15 @@ class AiRequestService : Service() {
         }
     }
 
+    internal val activeLeaseId: String? get() = status?.leaseId
+
+    /** Re-evaluate notification permissions even when chapter progress has not changed. */
+    internal fun refreshNotification() {
+        if (status?.finished != false) return
+        handler.removeCallbacks(postLatest)
+        postStatus()
+    }
+
     private fun postStatus() {
         if (!foregroundStarted) return
         lastPosted = SystemClock.elapsedRealtime()

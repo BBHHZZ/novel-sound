@@ -52,10 +52,8 @@ import 'services/app_style_tokens.dart';
 import 'services/classic_shelf_header_preferences.dart';
 import 'services/api_client.dart';
 import 'services/ai_reading/ai_controller.dart';
-import 'services/ai_reading/ai_book_proofread.dart';
 import 'services/ai_reading/ai_request_foreground.dart';
-import 'pages/ai_reading/settings/ai_book_proofread_page.dart';
-import 'pages/ai_reading/settings/ai_usage_page.dart';
+import 'pages/ai_reading/settings/ai_task_routes.dart';
 import 'services/sync/multi_device_sync_service.dart';
 import 'services/audio_download_store.dart';
 import 'services/audio_floating_routes.dart';
@@ -524,45 +522,10 @@ class _FqAppState extends State<FqApp> {
   @override
   void initState() {
     super.initState();
-    AiRequestForeground.onOpen = _openAiTask;
+    AiRequestForeground.onOpen = _aiTaskRoutes.open;
   }
 
-  Route<void>? _aiTaskRoute;
-
-  void _openAiTask(String? bookId, bool batch) {
-    final navigator = _navigatorKey.currentState;
-    if (!mounted || navigator == null) return;
-    final runner = batch && bookId != null
-        ? AiBookProofread.retained(bookId)
-        : null;
-    final name = 'ai-task/${runner != null}/${bookId ?? ''}';
-    if (_aiTaskRoute?.isCurrent == true &&
-        _aiTaskRoute?.settings.name == name) {
-      return;
-    }
-    final route = MaterialPageRoute<void>(
-      settings: RouteSettings(name: name),
-      builder: (_) => runner != null
-          ? AiBookProofreadPage(
-              bookId: runner.bookId,
-              title: '全本校对',
-              chapters: runner.chapters,
-              runner: runner,
-              cache: runner.cache,
-            )
-          : AiUsagePage(
-              bookId: bookId ?? '',
-              title: 'AI 任务',
-              includeBook: bookId != null,
-            ),
-    );
-    _aiTaskRoute = route;
-    unawaited(
-      navigator.push(route).whenComplete(() {
-        if (identical(_aiTaskRoute, route)) _aiTaskRoute = null;
-      }),
-    );
-  }
+  final _aiTaskRoutes = AiTaskRoutes();
 
   Future<void> _initializeData() async {
     await (widget.initializer ?? _initializeLocalData)();
@@ -579,7 +542,7 @@ class _FqAppState extends State<FqApp> {
 
   @override
   void dispose() {
-    if (AiRequestForeground.onOpen == _openAiTask) {
+    if (AiRequestForeground.onOpen == _aiTaskRoutes.open) {
       AiRequestForeground.onOpen = null;
     }
     if (!_localDataReady.isCompleted) _localDataReady.complete();
@@ -625,6 +588,7 @@ class _FqAppState extends State<FqApp> {
                       navigatorKey: _navigatorKey,
                       navigatorObservers: [
                         _audioRoutes,
+                        _aiTaskRoutes,
                         if (isWindowsDesktop) _desktopRoutes,
                       ],
                       builder: (context, child) {
