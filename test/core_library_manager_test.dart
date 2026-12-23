@@ -101,10 +101,11 @@ void main() {
   test(
     'valid host core is copied read-only and staged only after FRB validation',
     () async {
+      final suffix = Platform.isLinux ? 'linux-x86_64.so' : 'windows-x64.dll';
       final candidates = Directory('prebuilt/core')
           .listSync()
           .whereType<File>()
-          .where((file) => file.path.endsWith('windows-x64.dll'))
+          .where((file) => file.path.endsWith(suffix))
           .toList();
       expect(candidates, isNotEmpty);
       final manager = CoreLibraryManager(supportDirectory: () async => support);
@@ -123,6 +124,6 @@ void main() {
       expect(manager.currentState.source, CoreLibrarySource.bundled);
       expect(await managed.exists(), isFalse);
     },
-    skip: ffi.Abi.current() != ffi.Abi.windowsX64,
+    skip: ![ffi.Abi.windowsX64, ffi.Abi.linuxX64].contains(ffi.Abi.current()),
   );
 }

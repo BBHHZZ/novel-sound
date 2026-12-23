@@ -3412,7 +3412,7 @@ class _TopBarState extends State<_TopBar> {
         : Colors.white;
     return AppPopupMenuButton<String>(
       key: const Key('drama_plugin_source_menu'),
-      tooltip: '书源与扩展（${plugin.name}）',
+      tooltip: '内容源与扩展（${plugin.name}）',
       padding: EdgeInsets.zero,
       icon: Icon(LucideIcons.ellipsis_vertical, size: 18, color: fg),
       onSelected: (action) {
