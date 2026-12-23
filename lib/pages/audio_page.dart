@@ -1,5 +1,6 @@
 import '../widgets/tablet_layout.dart';
 import '../services/desktop_platform.dart';
+import '../services/plugin_media.dart';
 import '../services/desktop_listening_volume.dart';
 import '../widgets/audio/desktop_listening_volume_button.dart';
 import '../services/linux_platform.dart';
@@ -147,6 +148,7 @@ Future<void> showAudioDownloadSheet(
 
 /// Foreground listening using the existing Android Media3 URL player.
 class AudioPage extends StatefulWidget {
+  final PluginMedia? pluginMedia;
   final String bookId;
   final String title;
   final String cover;
@@ -219,6 +221,7 @@ class AudioPage extends StatefulWidget {
 
   const AudioPage({
     super.key,
+    this.pluginMedia,
     required this.bookId,
     required this.title,
     required this.chapters,
