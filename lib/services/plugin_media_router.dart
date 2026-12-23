@@ -5,7 +5,7 @@ import '../pages/audio_page.dart';
 import '../pages/comic_reader_page.dart';
 import '../pages/player_page.dart';
 import '../pages/plugin_novel_pages.dart';
-import 'comic_downloads.dart';
+import 'plugin_media.dart';
 import 'drama_feature_preferences.dart';
 import 'plugin_manager.dart';
 
@@ -49,7 +49,7 @@ String kindToPluginChannel(String kind) => switch (kind) {
 
 /// Direct player & detail routing for WASM book source plugin cards:
 /// - `audio` -> [AudioPage]
-/// - `drama` / `motion_comic` -> [PlayerPage] (`video` / `manju`, `shortSeries: true`)
+/// - `drama` / `motion_comic` -> [PlayerPage]
 /// - `comic` -> [ComicReaderPage]
 /// - `novel` (or fallback when media chapters unavailable) -> [PluginNovelDetailPage]
 Future<void> openPluginMediaCard(
@@ -90,6 +90,18 @@ Future<void> openPluginMediaCard(
 
   // Audio / Drama / Motion Comic / Comic -> load directory/episodes and route
   // directly into the corresponding native player!
+  final channel = kindToPluginChannel(kind);
+  if (!plugin.hasCapability('media') ||
+      !plugin.hasCapability(channel) ||
+      !plugin.enabled ||
+      plugin.isRevoked ||
+      !PluginManager.instance.plugins.contains(plugin)) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('该插件暂不支持此媒体播放或阅读')));
+    return;
+  }
+  final loader = PluginMedia(plugin, item.bookId, channel);
   List<Chapter> chapters = const [];
   var dialogShown = false;
   if (context.mounted) {
@@ -105,15 +117,7 @@ Future<void> openPluginMediaCard(
     if (plugin.supportsChapters) {
       try {
         final raw = await PluginManager.instance.chapters(plugin, item.bookId);
-        chapters = raw
-            .map(
-              (c) => Chapter(
-                itemId: c.chapterId,
-                title: c.title,
-                volumeName: c.volume,
-              ),
-            )
-            .toList(growable: false);
+        chapters = loader.catalogue(raw);
       } catch (_) {
         // Keep empty and fall back gracefully below; never call direct Fanqie APIs.
       }
@@ -152,30 +156,34 @@ Future<void> openPluginMediaCard(
 
   final Widget playerPage = switch (kind) {
     'audio' => AudioPage(
-      bookId: item.bookId,
+      bookId: loader.bookId,
       title: media.title,
       cover: media.cover,
       chapters: chapters,
       startIndex: 0,
       resumeSession: false,
+      sourceLoader: loader.audio,
+      directoryLoader: (_) async => chapters,
     ),
     'video' || 'manju' => PlayerPage(
-      bookId: item.bookId,
+      bookId: loader.bookId,
       kind: kind,
       title: media.title,
       cover: media.cover,
       eps: chapters,
       startIndex: 0,
-      shortSeries: true,
+      // Generic playback avoids native drama comments and download actions.
+      shortSeries: false,
+      contentLoader: loader.video,
     ),
     'manga' => ComicReaderPage(
-      bookId: item.bookId,
+      bookId: loader.bookId,
       title: media.title,
       cover: media.cover,
       chapters: chapters,
       startIndex: 0,
-      shelfItem: media,
-      downloads: ComicDownloads.instance,
+      shelfItem: media.copyWith(id: loader.bookId),
+      chapterLoader: loader.images,
     ),
     _ => PluginNovelDetailPage(
       plugin: plugin,
