@@ -731,7 +731,7 @@ extension _AudioSourceSelection on _AudioPlaybackController {
           }
         }),
       );
-      if (isMediaDesktop || _bookVolume != 1) {
+      if (isMediaDesktop || _bookVolume != 1 || _fadeFactor != 1) {
         await _applyBookVolume(player);
         if (!current()) throw StateError('声音切换已取消');
       }

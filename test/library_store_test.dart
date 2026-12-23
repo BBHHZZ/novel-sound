@@ -36,6 +36,7 @@ void main() {
         'toneId': 'voice',
         'position': i * 10.0,
         'pausedHere': true,
+        if (i == 1) 'sleepStartTime': 1234,
         'time': i * 1000,
       });
     }
@@ -43,6 +44,8 @@ void main() {
     await store.init();
     final raw = await audio.historyEntry('story');
     final points = raw!['listeningPoints'] as List;
+    expect(raw['lastSleepStart']['time'], 1234);
+    expect(raw['lastSleepStart']['position'], 10);
     expect(points.length, 10);
     expect(points.first['position'], 120);
     expect(points.last['position'], 30);

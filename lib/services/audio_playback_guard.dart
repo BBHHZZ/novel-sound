@@ -1,7 +1,11 @@
 part of '../pages/audio_page.dart';
 
 /// 分钟档到点暂停，按章定时由 [_onChapterFinished] 在章末处理。
-void _applySleepTimerChoice(_AudioPlaybackController c, SleepTimerChoice next) {
+void _applySleepTimerChoice(
+  _AudioPlaybackController c,
+  SleepTimerChoice next, {
+  Duration? extended,
+}) {
   if (c._closed) return;
   c._sleepTimer?.cancel();
   c._sleepTimer = null;
@@ -17,11 +21,17 @@ void _applySleepTimerChoice(_AudioPlaybackController c, SleepTimerChoice next) {
   final minutes = next.minutes;
   c._update(() {
     c._sleepChoice = next;
-    c._sleepRemaining = minutes == null ? null : Duration(minutes: minutes);
+    c._sleepRemaining = minutes == null
+        ? null
+        : extended ?? Duration(minutes: minutes);
   });
+  if (!next.isOff && extended == null)
+    unawaited(c._persistProgress(sleepStart: true));
+  _syncShake(c);
+  _syncFade(c);
   c._publishMoreState();
   if (minutes == null) return;
-  c._sleepTimer = Timer(Duration(minutes: minutes), () {
+  c._sleepTimer = Timer(c._sleepRemaining!, () {
     c._sleepTimer = null;
     c._sleepTimerTick?.cancel();
     if (c._closed) return;
@@ -29,11 +39,12 @@ void _applySleepTimerChoice(_AudioPlaybackController c, SleepTimerChoice next) {
     if (c._wantPlay && !c._completed) {
       unawaited(c._persistProgress(sleepStop: '$minutes 分钟'));
     }
-    unawaited(c._pauseForOtherMedia());
+    unawaited(c._pauseForOtherMedia().whenComplete(() => _syncFade(c)));
     c._update(() {
       c._sleepChoice = const SleepTimerChoice.off();
       c._sleepRemaining = null;
     });
+    _syncShake(c);
     c._publishMoreState();
   });
   _startSleepTicker(c);
@@ -47,9 +58,58 @@ void _startSleepTicker(_AudioPlaybackController c) {
     if (c._closed) return;
     final next = duration - Duration(seconds: timer.tick);
     c._update(() => c._sleepRemaining = next > Duration.zero ? next : null);
+    if (next > Duration.zero) _syncFade(c);
     c._publishMoreState();
     if (next <= Duration.zero) c._sleepTimerTick?.cancel();
   });
+}
+
+void _syncFade(_AudioPlaybackController c) {
+  if (c._closed || isMediaDesktop) return;
+  final left = c._sleepChoice.endOfChapter && c._duration > Duration.zero
+      ? c._duration - c._position.value
+      : c._sleepRemaining;
+  final factor = c._options.fadeFactor(left);
+  if (c._fadeFactor == factor) return;
+  c._fadeFactor = factor;
+  unawaited(c._changeBookVolume(c._bookVolume));
+}
+
+void _syncShake(_AudioPlaybackController c) {
+  if (c._closed ||
+      !isAndroidPlatform ||
+      !c._appActive ||
+      !c._options.shake ||
+      c._sleepRemaining == null) {
+    unawaited(c._shake?.cancel());
+    c._shake = null;
+    return;
+  }
+  c._shake ??= const AppEventChannel('fqapp/sleep_shake')
+      .receiveBroadcastStream()
+      .listen(
+        (event) {
+          final left = c._sleepRemaining;
+          if (event != true ||
+              c._closed ||
+              !c._appActive ||
+              !c._options.shake ||
+              left == null ||
+              left.inMinutes >= 1435)
+            return;
+          _applySleepTimerChoice(
+            c,
+            SleepTimerChoice.minutes(c._sleepChoice.minutes! + 5),
+            extended: left + const Duration(minutes: 5),
+          );
+        },
+        onError: (Object _) {
+          c._options.shake = false;
+        },
+        onDone: () {
+          c._shake = null;
+        },
+      );
 }
 
 bool _hasPendingTrackRecovery(_AudioPlaybackController c) =>

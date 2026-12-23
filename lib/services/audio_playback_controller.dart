@@ -173,6 +173,8 @@ class _AudioPlaybackController extends ChangeNotifier
     skipPoints: AudioSkipPoints.none,
   ));
   Timer? _sleepTimer;
+  StreamSubscription<dynamic>? _shake;
+  double _fadeFactor = 1;
   Duration? _sleepRemaining;
 
   SleepTimerChoice _sleepChoice = const SleepTimerChoice.off();
@@ -979,6 +981,7 @@ class _AudioPlaybackController extends ChangeNotifier
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_closed) return;
     _appActive = playbackAppIsActive(state);
+    _syncShake(this);
     if (!_appActive) _transcription.cancel();
     if (isLinuxDesktop && state == AppLifecycleState.detached) {
       _visibilityResumeGeneration = null;
@@ -1943,6 +1946,7 @@ class _AudioPlaybackController extends ChangeNotifier
         }
         // Notifier-only: the 5Hz tick rebuilds the progress row, not the page.
         _position.value = _boundedPosition(position, _duration);
+        if (_sleepChoice.endOfChapter) _syncFade(this);
         final smart =
             _smartSkip &&
             _detectedGeneration == generation &&
@@ -2072,7 +2076,11 @@ class _AudioPlaybackController extends ChangeNotifier
     }
   }
 
-  Future<void> _persistProgress({String? sleepStop, bool pausedHere = false}) {
+  Future<void> _persistProgress({
+    String? sleepStop,
+    bool pausedHere = false,
+    bool sleepStart = false,
+  }) {
     final player = _player;
     final index = _activeIndex;
     if (player == null || index == null || !_hasPlayed) {
@@ -2095,6 +2103,7 @@ class _AudioPlaybackController extends ChangeNotifier
       'chapterId': _chapters[index].itemId,
       'chapterTitle': _chapters[index].title,
       'sleepStop': ?sleepStop,
+      if (sleepStart) 'sleepStartTime': now,
       if (pausedHere) 'pausedHere': true,
       if (sleepStop != null) 'sleepStopTime': now,
       'episodeId': _chapters[index].itemId,
@@ -2235,8 +2244,8 @@ class _AudioPlaybackController extends ChangeNotifier
 
   Future<void> _applyBookVolume(NativePlayer player) async {
     if (isMediaDesktop) return DesktopListeningVolume.apply(player);
-    if (_bookVolume == 1) return;
-    await player.setVolume(_bookVolume);
+    if (_bookVolume == 1 && _fadeFactor == 1) return;
+    await player.setVolume(_bookVolume * _fadeFactor);
   }
 
   Future<void> _changeBookVolume(double level) async {
@@ -2246,7 +2255,7 @@ class _AudioPlaybackController extends ChangeNotifier
     for (final target in {player, candidate}) {
       if (target == null || !target.isCreated) continue;
       try {
-        await target.setVolume(_bookVolume);
+        await target.setVolume(_bookVolume * _fadeFactor);
       } catch (_) {
         // 切章可能刚好释放了播放器，新播放器会在起播前重新应用。
       }
@@ -2278,7 +2287,7 @@ class _AudioPlaybackController extends ChangeNotifier
       return;
     }
     if (isAndroidPlatform) NativePlayer.claimRemoteOwner(_mediaOwner);
-    if (isMediaDesktop || _bookVolume != 1) {
+    if (isMediaDesktop || _bookVolume != 1 || _fadeFactor != 1) {
       await _applyBookVolume(player);
       if (!_current(generation, player) || !_wantPlay) return;
     }
@@ -2634,6 +2643,7 @@ class _AudioPlaybackController extends ChangeNotifier
   Future<void> _close() async {
     if (_closed) return;
     _closed = true;
+    _syncShake(this);
     await _cancelSourceSelection();
     _unsubscribeOrder?.call();
     _unsubscribeOrder = null;

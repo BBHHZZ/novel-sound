@@ -1,6 +1,69 @@
 part of '../../pages/audio_page.dart';
 
 extension _ListeningTools on _AudioPageState {
+  Widget _bedtimeOptions(_AudioPlaybackController session) => StatefulBuilder(
+    builder: (ctx, refresh) {
+      final o = session._options;
+      void change(VoidCallback action) {
+        refresh(action);
+        _syncFade(session);
+        _syncShake(session);
+        unawaited(
+          o.save(session.request.bookId).then((ok) {
+            if (!ok && mounted) _bookmarkMessage('未能保存睡前预设');
+          }),
+        );
+      }
+
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: AudioSettingsCard(
+          child: Column(
+            children: [
+              SettingsRow(
+                icon: LucideIcons.moon,
+                title: '启动睡前模式',
+                subtitle: '可在「续听与回溯」找回起点',
+                value: '${o.bedtime} 分钟',
+                onTap: () =>
+                    Navigator.pop(ctx, SleepTimerChoice.minutes(o.bedtime)),
+              ),
+              Slider(
+                min: 5,
+                max: 120,
+                divisions: 23,
+                value: o.bedtime.toDouble(),
+                onChanged: (n) => refresh(() => o.bedtime = n.round()),
+                onChangeEnd: (n) => change(() => o.bedtime = n.round()),
+              ),
+              if (!isMediaDesktop)
+                SettingsRow(
+                  icon: LucideIcons.volume_2,
+                  title: '最后 30 秒渐弱',
+                  trailing: SettingsSwitch(
+                    value: o.fade,
+                    semanticLabel: '最后 30 秒渐弱',
+                    onChanged: (v) => change(() => o.fade = v),
+                  ),
+                ),
+              if (isAndroidPlatform)
+                SettingsRow(
+                  icon: LucideIcons.timer,
+                  title: '摇一摇延长 5 分钟',
+                  subtitle: '仅前台按分钟定时时生效',
+                  trailing: SettingsSwitch(
+                    value: o.shake,
+                    semanticLabel: '摇一摇延长 5 分钟',
+                    onChanged: (v) => change(() => o.shake = v),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
   Future<void> _showListeningTools() async {
     final session = c;
     final id = session._bookId;
@@ -14,28 +77,33 @@ extension _ListeningTools on _AudioPageState {
         id != session._bookId)
       return;
     final marks = <AudioBookmark>[];
-    final raw = history?['listeningPoints'];
-    if (raw is List) {
-      for (final p in raw.whereType<Map>()) {
-        if (p['chapterId'] is! String ||
-            p['toneId'] is! String ||
-            p['position'] is! num ||
-            p['time'] is! int)
-          continue;
-        final value = p['position'] as num;
-        if (!value.isFinite || value < 0 || value > 864000) continue;
-        marks.add(
-          AudioBookmark(
-            bookId: id,
-            chapterId: p['chapterId'],
-            title: p['chapterTitle']?.toString() ?? '未命名章节',
-            toneId: p['toneId'],
-            position: Duration(milliseconds: (value * 1000).round()),
-            createdAt: p['time'],
-            note: p['label']?.toString() ?? '上次收听',
-          ),
-        );
-      }
+    final points = history?['listeningPoints'];
+    final start = history?['lastSleepStart'];
+    final raw = [
+      if (start is Map) start,
+      if (points is List) ...points.whereType<Map>(),
+    ];
+    for (final p in raw) {
+      if (p['chapterId'] is! String ||
+          p['toneId'] is! String ||
+          p['position'] is! num ||
+          p['time'] is! int)
+        continue;
+      final value = p['position'] as num;
+      if (!value.isFinite || value < 0 || value > 864000) continue;
+      marks.add(
+        AudioBookmark(
+          bookId: id,
+          chapterId: p['chapterId'],
+          title: p['chapterTitle']?.toString() ?? '未命名章节',
+          toneId: p['toneId'],
+          position: Duration(milliseconds: (value * 1000).round()),
+          createdAt: p['time'],
+          note: identical(p, start)
+              ? '上次睡前起点'
+              : p['label']?.toString() ?? '上次收听',
+        ),
+      );
     }
     final selected = await showHomeSheet<AudioBookmark>(
       context: context,

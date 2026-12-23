@@ -4,12 +4,22 @@ import '../models/audio_extra.dart';
 class ListeningOptions {
   int rewind = 0;
   bool snap = true;
+  int bedtime = 30;
+  bool fade = false;
+  bool shake = false;
+
+  double fadeFactor(Duration? remaining) => !fade || remaining == null
+      ? 1
+      : (remaining.inMilliseconds / 30000).clamp(0.02, 1.0);
   String _key(String book, String name) => 'listen_v2_${book}_$name';
   Future<void> load(String book) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       rewind = (prefs.getInt(_key(book, 'rewind')) ?? 0).clamp(0, 60);
       snap = prefs.getBool(_key(book, 'snap')) ?? true;
+      bedtime = (prefs.getInt(_key(book, 'bedtime')) ?? 30).clamp(5, 120);
+      fade = prefs.getBool(_key(book, 'fade')) ?? false;
+      shake = prefs.getBool(_key(book, 'shake')) ?? false;
     } catch (_) {
       /* Unavailable optional preferences never block playback. */
     }
@@ -19,7 +29,10 @@ class ListeningOptions {
     try {
       final prefs = await SharedPreferences.getInstance();
       return await prefs.setInt(_key(book, 'rewind'), rewind) &&
-          await prefs.setBool(_key(book, 'snap'), snap);
+          await prefs.setBool(_key(book, 'snap'), snap) &&
+          await prefs.setInt(_key(book, 'bedtime'), bedtime) &&
+          await prefs.setBool(_key(book, 'fade'), fade) &&
+          await prefs.setBool(_key(book, 'shake'), shake);
     } catch (_) {
       return false;
     }

@@ -6,6 +6,16 @@ void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
       ? previous
       : const {};
   final completed = old['heardChapterIds'];
+  final started = entry.remove('sleepStartTime');
+  if (started is int) {
+    entry['lastSleepStart'] = {
+      for (final k in ['chapterId', 'chapterTitle', 'toneId', 'position'])
+        k: entry[k],
+      'time': started,
+    };
+  } else if (old['lastSleepStart'] is Map) {
+    entry['lastSleepStart'] = old['lastSleepStart'];
+  }
   final prior = old['listeningPoints'];
   final points = prior is List ? prior.whereType<Map>().toList() : <Map>[];
   final before = old['position'], after = entry['position'];

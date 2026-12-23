@@ -7,6 +7,21 @@ import 'package:fqapp/services/audio_source_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('睡前预设按书保存，取消定时立即取消渐弱', () async {
+    final o = ListeningOptions()
+      ..fade = true
+      ..shake = true
+      ..bedtime = 45;
+    expect(await o.save('a'), isTrue);
+    final loaded = ListeningOptions();
+    await loaded.load('a');
+    expect(loaded.bedtime, 45);
+    expect(loaded.shake, isTrue);
+    expect(loaded.fadeFactor(const Duration(seconds: 15)), .5);
+    expect(loaded.fadeFactor(null), 1);
+    await loaded.load('b');
+    expect(loaded.fadeFactor(const Duration(seconds: 15)), 1);
+  });
   test('续听回退按书保存且只在暂停至少五分钟后生效', () async {
     SharedPreferences.setMockInitialValues({});
     final options = ListeningOptions()..rewind = 10;

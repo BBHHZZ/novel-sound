@@ -48,6 +48,7 @@ import '../services/fair_memory.dart';
 import '../services/library_store.dart';
 import '../services/listening_session.dart';
 import '../services/listening_options.dart';
+import '../services/platform_channel.dart' show AppEventChannel;
 import '../services/media_history_store.dart';
 import '../services/native_player.dart';
 import '../services/playback_format.dart';
@@ -1516,6 +1517,7 @@ class _AudioPageState extends State<AudioPage> {
             autoAdvance: snapshot.autoAdvance,
           ),
         ),
+        _bedtimeOptions(session),
       ],
     );
     if (!mounted ||
