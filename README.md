@@ -148,11 +148,20 @@ App 本体为 Flutter 项目，核心以预编译二进制随仓分发，本地�
 
 ## 👥 贡献者
 
-感谢每一位参与改进什锦铺的朋友。
+<p align="center">感谢每一位参与改进什锦铺的朋友。</p>
 
+<p align="center">
 <a href="https://github.com/ch6vip/novel-sound/graphs/contributors">
-<img src=".github/contributors.svg" alt="贡献者">
+<picture>
+<source media="(max-width: 600px)" srcset=".github/contributors-mobile.svg">
+<img src=".github/contributors.svg" alt="什锦铺贡献者头像墙，点击查看贡献统计">
+</picture>
 </a>
+</p>
+
+<p align="center">
+<a href="https://github.com/ch6vip/novel-sound/graphs/contributors">查看贡献统计</a> · <a href="CONTRIBUTING.md">参与贡献</a>
+</p>
 
 ## Star History
 
