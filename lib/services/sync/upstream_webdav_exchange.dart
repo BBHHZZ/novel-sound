@@ -59,7 +59,7 @@ class UpstreamWebDavExchange {
           // proposal. The original writer can no longer cancel it on a 412.
           final adopted = _Proposal(
             pending.baseHash,
-            pending.publicBytes,
+            pending.upgradedBytes ?? pending.publicBytes,
             pending.document,
           );
           final reservation = _encode(state.committed, adopted);
@@ -68,7 +68,7 @@ class UpstreamWebDavExchange {
           if (_hash(saved.bytes) != _hash(reservation)) continue;
           journalEtag = saved.etag;
           final written = await publicFile.write(
-            pending.publicBytes,
+            adopted.publicBytes,
             state.publicFile.etag,
           );
           if (!written) continue;
@@ -207,6 +207,39 @@ class UpstreamWebDavExchange {
     return _RemoteState(file, metadata, document, committed, pending);
   });
 
+  // _project takes the daily maximum with the previous public file. A
+  // journal can therefore select 30s while its own projection contains 60s.
+  // Accept only maxima reproducible from the same live concurrent records.
+  static bool _isProjectedStat(
+    SyncDocument document,
+    String key,
+    Map<String, dynamic>? selected,
+    Map<String, dynamic>? projected,
+  ) {
+    if (!key.startsWith('rt|') || selected == null || projected == null) {
+      return false;
+    }
+    final versions = document.records[key];
+    if (versions == null || versions.length < 2) return false;
+    final days = <String, double>{};
+    for (final version in versions) {
+      final raw = version.value?['days'];
+      if (raw is! Map) return false;
+      for (final entry in raw.entries) {
+        final seconds = entry.value;
+        if (entry.key is! String ||
+            seconds is! num ||
+            !seconds.isFinite ||
+            seconds < 0) {
+          return false;
+        }
+        final day = entry.key as String;
+        if (seconds > (days[day] ?? 0)) days[day] = seconds.toDouble();
+      }
+    }
+    return syncJson({...selected, 'days': days}) == syncJson(projected);
+  }
+
   static SyncDocument _merge(_RemoteState state, SyncDocument local) {
     var base = state.committed;
     if (state.pending case final pending?) {
@@ -298,7 +331,9 @@ class UpstreamWebDavExchange {
           staleProgress = true;
           continue;
         }
-        otherChanges = true;
+        if (!_isProjectedStat(upstream, key, before[key], value)) {
+          otherChanges = true;
+        }
         upstream.change(
           key,
           value,
@@ -475,14 +510,22 @@ class _RemoteState {
 }
 
 class _Proposal {
-  _Proposal(this.baseHash, this.publicBytes, this.document, {String? writer})
-    : writer =
-          writer ??
-          '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 30)}';
+  _Proposal(
+    this.baseHash,
+    this.publicBytes,
+    this.document, {
+    String? writer,
+    this.upgradedBytes,
+  }) : writer =
+           writer ??
+           '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 30)}';
 
   final String? baseHash;
   final String writer;
   final Uint8List publicBytes;
+  // In-memory only. When the old writer stopped before the public PUT,
+  // adopt its edits without briefly publishing an obsolete chapter.
+  final Uint8List? upgradedBytes;
   final SyncDocument document;
   String get targetHash => sha256.convert(publicBytes).toString();
 
@@ -492,8 +535,32 @@ class _Proposal {
     final document = SyncDocument.fromJson(
       json['document'] as Map<String, dynamic>,
     );
-    if (syncJson(SyncSnapshot.fromBackup(projection.backup).values) !=
-        syncJson(SyncSnapshot.fromDocument(document).values)) {
+    final actual = SyncSnapshot.fromBackup(projection.backup).values;
+    bool matches({required bool legacyWall}) {
+      final expected = SyncSnapshot.fromDocument(
+        document,
+        legacyWall: legacyWall,
+      ).values;
+      if (expected.length != actual.length) return false;
+      for (final entry in expected.entries) {
+        final value = actual[entry.key];
+        if (syncJson(value) != syncJson(entry.value) &&
+            !UpstreamWebDavExchange._isProjectedStat(
+              document,
+              entry.key,
+              entry.value,
+              value,
+            )) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    // Validate a complete projection under one rule, never cherry-pick
+    // winners per book. Keep the original bytes for base/target hash checks.
+    final upgrade = !matches(legacyWall: false);
+    if (upgrade && !matches(legacyWall: true)) {
       throw const FormatException('WebDAV 待提交文件与合并日志不一致');
     }
     return _Proposal(
@@ -501,6 +568,9 @@ class _Proposal {
       bytes,
       document,
       writer: json['writer'] as String,
+      upgradedBytes: upgrade
+          ? UpstreamWebDavExchange._project(document, projection)
+          : null,
     );
   }
 

@@ -108,12 +108,22 @@ class SyncDocument {
   Map<String, Map<String, dynamic>> get visible => {
     for (final e in records.entries) e.key: ?_selected(e.key, e.value),
   };
+
+  // Only for checking projections written before read-time ordering. Never
+  // use the legacy winner for a new edit or discard its concurrent siblings.
+  Map<String, Map<String, dynamic>> get legacyWallProjection => {
+    for (final e in records.entries)
+      e.key: ?_selected(e.key, e.value, legacyWall: true),
+  };
+
   static Map<String, dynamic>? _selected(
     String key,
-    List<SyncVersion> versions,
-  ) {
+    List<SyncVersion> versions, {
+    bool legacyWall = false,
+  }) {
     if (versions.any((v) => v.value == null)) return null;
-    int order(SyncVersion v) => bookProgressTime(key, v.value) ?? v.wall;
+    int order(SyncVersion v) =>
+        legacyWall ? v.wall : bookProgressTime(key, v.value) ?? v.wall;
     final sorted = [...versions]
       ..sort((a, b) {
         final time = order(a).compareTo(order(b));

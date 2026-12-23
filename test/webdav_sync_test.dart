@@ -855,6 +855,168 @@ void main() {
       'time': ?time,
     };
 
+    // Byte-for-byte responses from the 09f860b exchange. Both peers started
+    // at c2. The c9 read synced before the older c5 read. The stats case
+    // also has 60 and 30 seconds respectively on the same day.
+    group('upgrade WebDAV journals', () {
+      const key = 'h|book|progress';
+      const statKey = 'rt|progress';
+      const day = '2026-12-20';
+
+      Uint8List fixture(String name) =>
+          File('test/fixtures/pr860/$name.json').readAsBytesSync();
+      for (final (scenario, publicName, journalName) in [
+        ('legacy pending before public PUT', 'before', 'pending'),
+        ('legacy pending after public PUT', 'after', 'pending'),
+        ('legacy committed with daily stats', 'stats_public', 'stats_journal'),
+        ('Control: committed without stats', 'after', 'committed'),
+      ]) {
+        for (final preview in [true, false]) {
+          test('$scenario, preview=$preview', () async {
+            dav.public.seed(fixture(publicName));
+            dav.journal.seed(fixture(journalName));
+
+            final result = preview
+                ? (await exchange.preview(
+                    SyncDocument(),
+                    requireJournal: true,
+                  )).document
+                : await exchange.sync(SyncDocument(), requireJournal: true);
+            const expected = 'c9';
+            expect(result.visible[key]?['chapterId'], expected);
+            if (journalName == 'stats_journal') {
+              expect(result.visible[statKey]?['days'][day], 60.0);
+            }
+            if (preview) {
+              expect((dav.public.writes, dav.journal.writes), (0, 0));
+            } else {
+              // Recovery must not first publish the obsolete chapter, even
+              // when the crash happened just before the original public PUT.
+              expect(dav.public.writes, lessThanOrEqualTo(1));
+              final writes = (dav.public.writes, dav.journal.writes);
+              await exchange.sync(result, requireJournal: true);
+              expect((dav.public.writes, dav.journal.writes), writes);
+              final backup = WebDavSyncDocument.decode(
+                dav.public.bytes!,
+              ).backup;
+              expect(backup.history.single['chapterId'], expected);
+              if (journalName == 'stats_journal') {
+                expect(backup.readingStats!.days['progress']![day], 60.0);
+              }
+            }
+          });
+        }
+      }
+      test(
+        'a different chapter in a legacy pending projection is still rejected',
+        () async {
+          dav.seed(fixture('before'));
+          final journal = jsonDecode(utf8.decode(fixture('pending')));
+          final pending = journal['pending'];
+          pending['projection'] = (pending['projection'] as String).replaceAll(
+            'c5',
+            'c8',
+          );
+          dav.journal.seed(
+            Uint8List.fromList(utf8.encode(jsonEncode(journal))),
+          );
+          await expectLater(
+            exchange.sync(SyncDocument()),
+            throwsFormatException,
+          );
+          expect((dav.public.writes, dav.journal.writes), (0, 0));
+        },
+      );
+      test(
+        'legacy pending cannot overwrite an unrelated public revision',
+        () async {
+          dav.seed(fixture('stats_public'));
+          dav.journal.seed(fixture('pending'));
+          await expectLater(
+            exchange.sync(SyncDocument()),
+            throwsA(isA<SyncFailure>()),
+          );
+          expect((dav.public.writes, dav.journal.writes), (0, 0));
+        },
+      );
+
+      for (final seconds in [45, 90]) {
+        test(
+          'unknown stats ($seconds) with stale progress still block writes',
+          () async {
+            final file = jsonDecode(utf8.decode(fixture('stats_public')));
+            file['backup']['readingStats']['days']['progress'][day] = seconds;
+            dav.seed(Uint8List.fromList(utf8.encode(jsonEncode(file))));
+            dav.journal.seed(fixture('stats_journal'));
+            await expectLater(
+              exchange.sync(SyncDocument()),
+              throwsA(isA<SyncFailure>()),
+            );
+            expect((dav.public.writes, dav.journal.writes), (0, 0));
+          },
+        );
+      }
+    });
+
+    test(
+      'real capture persists read time on subsequent book changes only',
+      () async {
+        final service = MultiDeviceSyncService.instance;
+        service.resetForTesting();
+        try {
+          await service.initialize();
+          await service.configure({
+            'provider': 'webdav',
+            'enabled': 'false',
+            'endpoint': config.directory,
+            'username': config.username,
+            'password': config.password,
+          });
+          Future<void> read(String chapter, int time) async {
+            await LibraryStore.instance.addHistory(progress(chapter, time));
+            await LibraryStore.instance.addHistory({
+              'id': 'listen',
+              'kind': 'audio',
+              'time': time,
+              'chapterId': chapter,
+            });
+            await service.captureForTesting();
+          }
+
+          await read('c2', 200);
+          final start = DateTime.now().millisecondsSinceEpoch;
+          await read('c5', 500);
+          final end = DateTime.now().millisecondsSinceEpoch;
+          const key = 'h|book|progress';
+          final doc = service.documentForTesting;
+          expect(doc.records[key]!.single.wall, 500);
+          expect(
+            doc.records['h|audio|listen']!.single.wall,
+            inInclusiveRange(start, end),
+          );
+          await service.shutdown();
+          service.resetForTesting();
+          await service.initialize();
+          final restored = service.documentForTesting;
+          expect(restored.records[key]!.single.wall, 500);
+          expect(restored.visible[key]?['chapterId'], 'c5');
+          final remote = SyncDocument()
+            ..change(
+              key,
+              progress('c9', 900),
+              actor: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+              wall: 900,
+            );
+          await exchange.sync(remote);
+          final result = await exchange.sync(restored);
+          expect(result.visible[key]?['chapterId'], 'c9');
+        } finally {
+          await service.shutdown();
+          service.resetForTesting();
+        }
+      },
+    );
+
     test('equal read times converge and a concurrent removal still wins', () {
       const key = 'h|book|progress';
       const other = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';

@@ -750,7 +750,11 @@ extension _ReaderPageProgress on _ReaderPageState {
       'cover': widget.cover,
       'time': DateTime.now().millisecondsSinceEpoch,
     };
-    await _history.save(entry, createHistory: createHistory);
+    await _history.save(
+      entry,
+      createHistory: createHistory,
+      skipUnchanged: true,
+    );
   }
 
   double _pagedProgressFor(
