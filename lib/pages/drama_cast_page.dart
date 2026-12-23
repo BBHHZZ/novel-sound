@@ -1,3 +1,6 @@
+import 'package:flutter_lucide/flutter_lucide.dart';
+import '../widgets/settings/settings_widgets.dart';
+import '../widgets/drama_browse.dart';
 import 'package:material_ui/material_ui.dart';
 import '../widgets/drama_artwork.dart';
 import '../widgets/home/home_design.dart';
@@ -75,31 +78,16 @@ class _DramaCastPageState extends State<DramaCastPage> {
   Widget build(BuildContext context) {
     final person = widget.person;
     final p = HomePalette.of(context);
-    return Scaffold(
-      backgroundColor: p.canvas,
-      appBar: AppBar(
-        backgroundColor: p.canvas,
-        centerTitle: true,
-        title: Text(person == null ? '演员榜' : '演员主页'),
-        actions: [
-          if (person != null)
-            TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: p.accentText),
-              icon: const Icon(Icons.emoji_events_outlined, size: 18),
-              onPressed: () => DramaCastPage.open(context),
-              label: const Text('演员榜'),
+    return DramaBrowsePage(
+      title: person == null ? '演员榜' : '演员主页',
+      action: person == null
+          ? null
+          : DramaAction(
+              '演员榜',
+              LucideIcons.trophy,
+              () => DramaCastPage.open(context),
             ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 780),
-            child: person == null ? _ranking(p) : _profile(person, p),
-          ),
-        ),
-      ),
+      body: person == null ? _ranking(p) : _profile(person, p),
     );
   }
 
@@ -159,276 +147,130 @@ class _DramaCastPageState extends State<DramaCastPage> {
   Widget _profile(CastMember person, HomePalette p) {
     final works = _index.works(person);
     final verified = DramaCastIndex.identifiable(person);
-    final hasCovers = works.any((w) => w.detail.cover.isNotEmpty);
-    return CustomScrollView(
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          sliver: SliverList.list(
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      itemCount: verified ? works.length + 2 : 1,
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                child: Stack(
+              SurfacePanel(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Positioned.fill(child: DramaArtwork(banner: true)),
-                    Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                    Row(
+                      children: [
+                        DramaPortrait(
+                          url: person.avatar,
+                          initial: person.initial,
+                          size: 60,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              DramaPortrait(
-                                url: person.avatar,
-                                initial: person.initial,
-                                size: 76,
-                              ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      person.actor.isEmpty
-                                          ? '演职人员'
-                                          : person.actor,
-                                      style: TextStyle(
-                                        color: p.ink,
-                                        fontSize: 25,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 1,
-                                      ),
-                                    ),
-                                    if (person.role.isNotEmpty) ...[
-                                      const SizedBox(height: 5),
-                                      Text(
-                                        '饰演  ${person.role}',
-                                        style: TextStyle(
-                                          color: p.ink.withValues(alpha: .8),
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
+                              Text(
+                                person.actor.isEmpty ? '演职人员' : person.actor,
+                                style: TextStyle(
+                                  color: p.ink,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.35,
                                 ),
                               ),
+                              if (person.role.isNotEmpty) ...[
+                                const SizedBox(height: 5),
+                                Text(
+                                  '饰演 ${person.role}',
+                                  style: TextStyle(
+                                    color: p.muted,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
-                          if (person.intro.isNotEmpty) ...[
-                            const SizedBox(height: 16),
-                            Text(
-                              person.intro,
-                              style: TextStyle(
-                                fontSize: 14,
-                                height: 1.65,
-                                color: p.ink.withValues(alpha: .84),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
+                    if (person.intro.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        person.intro,
+                        style: TextStyle(
+                          color: p.muted,
+                          fontSize: 13,
+                          height: 1.6,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
               if (!verified)
-                const Text('暂无可核实的演员编号，无法关联其他作品。')
-              else ...[
-                Row(
-                  children: [
-                    Container(
-                      width: 4,
-                      height: 17,
-                      decoration: BoxDecoration(
-                        color: p.accentFill,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Text(
-                        '参演作品',
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
-                          color: p.ink,
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: Text(
+                    '暂无可核实的演员编号，无法关联其他作品。',
+                    style: TextStyle(color: p.muted),
+                  ),
+                )
+              else
+                DramaGroupTitle(
+                  '参演作品',
+                  caption: '${works.length} 部',
+                  action: person.actor.isEmpty
+                      ? null
+                      : DramaAction(
+                          _loading ? '正在核对演员…' : '搜索更多作品',
+                          LucideIcons.search,
+                          _loading ? null : () => _find(person),
                         ),
-                      ),
-                    ),
-                    Text(
-                      '${works.length} 部',
-                      style: TextStyle(fontSize: 14, color: p.muted),
-                    ),
-                  ],
                 ),
-                const SizedBox(height: 14),
-              ],
             ],
-          ),
-        ),
-        if (verified) ...[
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            sliver: SliverLayoutBuilder(
-              builder: (context, constraints) {
-                final wideText =
-                    MediaQuery.textScalerOf(context).scale(14) > 20;
-                final columns =
-                    (constraints.crossAxisExtent /
-                            (wideText ? 205 : (hasCovers ? 108 : 152)))
-                        .floor()
-                        .clamp(1, 5);
-                final width =
-                    (constraints.crossAxisExtent - (columns - 1) * 12) /
-                    columns;
-                final height = (width * (hasCovers ? 1.33 : .59)).clamp(
-                  100.0,
-                  245.0,
-                );
-                return SliverGrid.builder(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    mainAxisExtent:
-                        height +
-                        MediaQuery.textScalerOf(context).scale(44) +
-                        26,
-                    mainAxisSpacing: 14,
-                    crossAxisSpacing: 12,
-                  ),
-                  itemCount: works.length,
-                  itemBuilder: (context, i) {
-                    final work = works[i];
-                    final detail = work.detail;
-                    return Material(
-                      color: p.surface,
-                      clipBehavior: Clip.antiAlias,
-                      borderRadius: BorderRadius.circular(15),
-                      child: InkWell(
-                        onTap: () {
-                          if (!DramaFeaturePreferences.visible) return;
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => SeriesDetailPage(
-                                seriesId: work.id,
-                                title: detail.title,
-                                cover: detail.cover,
-                              ),
-                            ),
-                          );
-                        },
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  DramaArtwork(
-                                    url: detail.cover,
-                                    seed: detail.title,
-                                  ),
-                                  if (detail.episodeCount > 0)
-                                    Positioned(
-                                      bottom: 7,
-                                      right: 7,
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: Colors.black54,
-                                          borderRadius: BorderRadius.circular(
-                                            5,
-                                          ),
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
-                                          ),
-                                          child: Text(
-                                            '${detail.episodeCount} 集',
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                11,
-                                10,
-                                10,
-                                11,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    detail.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: p.ink,
-                                      fontSize: 15,
-                                      height: 1.4,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    work.member.role.isEmpty
-                                        ? '参演'
-                                        : '饰 ${work.member.role}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: p.muted,
-                                      fontSize: 13,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
+          );
+        }
+        if (i == works.length + 1) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Text(
+              _notice ?? '仅显示演员编号一致的已加载作品',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: p.muted, height: 1.6),
             ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 22, 16, 32),
-            sliver: SliverList.list(
-              children: [
-                if (person.actor.isNotEmpty)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 48),
-                      backgroundColor: p.accentFill,
-                      foregroundColor: p.onAccent,
-                    ),
-                    icon: const Icon(Icons.search_rounded, size: 20),
-                    onPressed: _loading ? null : () => _find(person),
-                    label: Text(_loading ? '正在核对演员…' : '搜索更多作品'),
-                  ),
-                const SizedBox(height: 10),
-                Text(
-                  _notice ?? '仅显示演员编号一致的已加载作品',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: p.muted),
+          );
+        }
+        final work = works[i - 1];
+        final detail = work.detail;
+        final role = work.member.role;
+        return DramaListRow(
+          key: ValueKey(work.id),
+          first: i == 1,
+          last: i == works.length,
+          id: work.id,
+          title: detail.title,
+          cover: detail.cover,
+          subtitle: [
+            role.isEmpty ? '参演' : '饰 $role',
+            if (detail.episodeCount > 0) '共 ${detail.episodeCount} 集',
+          ].join('  ·  '),
+          onTap: () {
+            if (!DramaFeaturePreferences.visible) return;
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SeriesDetailPage(
+                  seriesId: work.id,
+                  title: detail.title,
+                  cover: detail.cover,
                 ),
-              ],
-            ),
-          ),
-        ],
-      ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

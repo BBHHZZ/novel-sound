@@ -1278,7 +1278,7 @@ void main() {
     expect(find.text('新剧日历'), findsOneWidget);
     expect(inline.isPlaying, isFalse);
     expect(inline.disposed, isTrue);
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     expect(seams.players.last.isPlaying, isTrue);
   });

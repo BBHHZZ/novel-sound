@@ -5,7 +5,9 @@ import 'package:fqapp/models/drama_cast_index.dart';
 import 'package:fqapp/models/series_detail.dart';
 import 'package:fqapp/pages/drama_calendar_page.dart';
 import 'package:fqapp/pages/drama_cast_page.dart';
+import 'package:fqapp/services/app_theme.dart';
 import 'package:fqapp/services/drama_calendar.dart';
+import 'package:fqapp/widgets/home/home_back_button.dart';
 import 'package:fqapp/widgets/drama_artwork.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -42,6 +44,9 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: DramaCalendarPage()));
       await tester.pumpAndSettle();
       expect(find.text('南城来信'), findsOneWidget);
+      expect(find.byType(HomeBackButton), findsOneWidget);
+      final cover = tester.getRect(find.byType(DramaArtwork).first);
+      final titleX = tester.getTopLeft(find.text('南城来信')).dx;
       await tester.tap(find.text('09'));
       await tester.pumpAndSettle();
       expect(find.text('南城来信'), findsNothing);
@@ -74,6 +79,22 @@ void main() {
       expect(tester.takeException(), isNull);
       await cal.remove('42');
       await cal.remove('43');
+
+      const person = CastMember(id: '58', actor: '林小夏');
+      DramaCastIndex.session.record(
+        '21',
+        const SeriesDetail(title: '南城来信', cast: [person]),
+      );
+      await tester.binding.setSurfaceSize(null);
+      await tester.pumpWidget(
+        const MaterialApp(home: DramaCastPage(person: person)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeBackButton), findsOneWidget);
+      final castCover = tester.getRect(find.byType(DramaArtwork));
+      expect(castCover.size, cover.size);
+      expect(castCover.left, cover.left);
+      expect(tester.getTopLeft(find.text('南城来信')).dx, titleX);
     },
   );
 
@@ -95,6 +116,37 @@ void main() {
     expect(find.byType(DramaArtwork), findsWidgets);
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'e-ink keeps portrait and poster monochrome and a single readable title',
+    (tester) async {
+      final previous = einkModeNotifier.value;
+      addTearDown(() => einkModeNotifier.value = previous);
+      einkModeNotifier.value = true;
+      const person = CastMember(id: '59', actor: '书友');
+      DramaCastIndex.session.record(
+        '59',
+        const SeriesDetail(title: '甲', cast: [person]),
+      );
+      await tester.pumpWidget(
+        const MaterialApp(home: DramaCastPage(person: person)),
+      );
+      await tester.pumpAndSettle();
+      for (final face in [
+        find.byType(DramaPortrait),
+        find.byType(DramaArtwork),
+      ]) {
+        expect(
+          find.descendant(of: face, matching: find.byType(ColorFiltered)),
+          findsWidgets,
+        );
+      }
+      // InkWell combines the title and role into one accessible row.
+      final label = tester.getSemantics(find.text('甲')).label;
+      expect('甲'.allMatches(label), hasLength(1));
+      expect(label, contains('参演'));
+    },
+  );
+
   test(
     'imported artwork cannot replace trusted posters or add remote images',
     () async {
