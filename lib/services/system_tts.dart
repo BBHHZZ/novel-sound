@@ -805,7 +805,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _notificationQueue = Future<void>.value();
   Timer? _progressNotification;
   int? _publishedPercent;
-  int? _publishedMinutes;
+  int? _publishedBucketSeconds;
   late final _androidRate = Float32List(1);
   Future<void> _pumps = Future<void>.value();
   Future<void> _engineQueue = Future<void>.value();
@@ -1821,7 +1821,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       _syncNotification();
     } else if (isAndroidPlatform &&
         (_textPercent != _publishedPercent ||
-            _estimatedRemainingMinutes != _publishedMinutes)) {
+            _remainingBucketSeconds != _publishedBucketSeconds)) {
       // Range callbacks can arrive on every word. Coalesce them and send the
       // latest offset unless a pause, chapter or sentence update gets there first.
       _progressNotification ??= Timer(
@@ -1831,24 +1831,36 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  int? get _textPercent => _text.isEmpty ? null : (progress * 100).floor();
+  int? get _textPercent => _text.isEmpty
+      ? null
+      : _offset.clamp(0, _text.length) * 100 ~/ _text.length;
 
   int get _estimatedPositionMs => (progress * _estimatedDurationMs).round();
 
-  int? get _estimatedRemainingMinutes {
+  String get _notificationChapter {
+    final title = chapter.title.trim();
+    if (title.isEmpty && chapter.hasKnownIndex) return '第${index + 1}章';
+    return title;
+  }
+
+  int? get _remainingBucketSeconds {
     if (_estimatedDurationMs == 0) return null;
     // Android passes the rate to ListenProgress as a Float. Rounding it the
     // same way matters at exact minute boundaries (e.g. 1.3x).
     _androidRate[0] = _rate;
     final remaining = _estimatedDurationMs - _estimatedPositionMs;
-    return (remaining / (60000 * _androidRate[0])).ceil();
+    // Keep the last two label changes in sync with ListenProgress on Android.
+    if (remaining <= 0) return 0;
+    if (remaining <= 10000 * _androidRate[0]) return 10;
+    if (remaining < 60000 * _androidRate[0]) return 59;
+    return (remaining / (60000 * _androidRate[0])).ceil() * 60;
   }
 
   void _syncNotification() {
     _progressNotification?.cancel();
     _progressNotification = null;
     _publishedPercent = _textPercent;
-    _publishedMinutes = _estimatedRemainingMinutes;
+    _publishedBucketSeconds = _remainingBucketSeconds;
     _notificationQueue = _notificationQueue.then((_) async {
       if (closed) return;
       if (!isLinuxDesktop &&
@@ -1864,8 +1876,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           minimumRate: 0.25,
           maximumRate: 4,
           title: book.title,
-          episode: _estimatedDurationMs > 0
-              ? '系统朗读（估时） · ${chapter.title}'
+          episode: isAndroidPlatform
+              ? _notificationChapter
               : '系统朗读 · ${chapter.title}',
           positionMs: _estimatedPositionMs,
           seekEnabled: !isAndroidPlatform || isHttpTts || _canSeekSpeech,
