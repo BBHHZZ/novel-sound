@@ -60,6 +60,16 @@ void main() {
     },
   );
 
+  test('same-series reminder keeps its channel and is idempotent', () async {
+    final store = DramaCalendar();
+    final date = DateTime.now().add(const Duration(days: 3));
+    final release = DramaRelease('123', '第二季', date, kind: 'manju');
+    await Future.wait([store.reserve(release), store.reserve(release)]);
+    final restored = DramaCalendar();
+    await restored.load();
+    expect(restored.entries.single.remind, isTrue);
+    expect(restored.entries.single.kind, 'manju');
+  });
   testWidgets('due reminder waits for resume and is consumed once', (
     tester,
   ) async {

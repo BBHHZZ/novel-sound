@@ -91,11 +91,13 @@ class DramaCalendarPage extends StatelessWidget {
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                const Text('排期来自本机导入，时间按本地时区显示。预约后会在应用内提醒，离开应用时将在下次打开时提示。'),
+                const Text(
+                  '排期来自同系列剧预约或本机导入，时间按本地时区显示。预约后会在应用内提醒，离开应用时将在下次打开时提示。',
+                ),
                 if (entries.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 64),
-                    child: Center(child: Text('暂无排期，请先导入')),
+                    child: Center(child: Text('暂无排期，可从同系列剧预约或导入排期')),
                   ),
                 for (final (i, e) in entries.indexed) ...[
                   if (i == 0 ||
@@ -119,8 +121,11 @@ class DramaCalendarPage extends StatelessWidget {
                       if (!DramaFeaturePreferences.visible) return;
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) =>
-                              SeriesDetailPage(seriesId: e.id, title: e.title),
+                          builder: (_) => SeriesDetailPage(
+                            seriesId: e.id,
+                            title: e.title,
+                            kind: e.kind,
+                          ),
                         ),
                       );
                     },

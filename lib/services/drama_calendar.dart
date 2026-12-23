@@ -5,16 +5,24 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DramaRelease {
-  const DramaRelease(this.id, this.title, this.date, {this.remind = false});
+  const DramaRelease(
+    this.id,
+    this.title,
+    this.date, {
+    this.remind = false,
+    this.kind = 'video',
+  });
   final String id;
   final String title;
   final DateTime date;
   final bool remind;
+  final String kind;
   DramaRelease withReminder(bool value) =>
-      DramaRelease(id, title, date, remind: value);
+      DramaRelease(id, title, date, remind: value, kind: kind);
 
   Map<String, dynamic> toJson() => {
     'series_id': id,
+    'kind': kind,
     'title': title,
     'publish_at': date.toUtc().toIso8601String(),
     'remind': remind,
@@ -56,6 +64,7 @@ class DramaRelease {
         id,
         title.trim(),
         date,
+        kind: row['kind'] == 'manju' ? 'manju' : 'video',
         remind: restore && row['remind'] == true,
       );
     }
@@ -101,6 +110,17 @@ class DramaCalendar extends ChangeNotifier {
     return result;
   }
 
+  Future<void> reserve(DramaRelease release) => _change(() {
+    if (!release.date.isAfter(DateTime.now()) ||
+        release.title.length > 120 ||
+        !RegExp(r'^[1-9][0-9]{0,19}$').hasMatch(release.id)) {
+      throw const FormatException();
+    }
+    final rows = {for (final entry in _entries) entry.id: entry};
+    rows[release.id] = release.withReminder(true);
+    if (rows.length > 500) throw const FormatException();
+    return rows.values.toList()..sort((a, b) => a.date.compareTo(b.date));
+  });
   Future<void> merge(String source) => _change(() {
     final rows = {for (final entry in _entries) entry.id: entry};
     for (final entry in DramaRelease.parse(source)) {

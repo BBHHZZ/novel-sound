@@ -9,6 +9,7 @@ class RelatedSeries {
     this.kind = 'video',
     this.unavailable = false,
     this.season,
+    this.scheduledAt,
   });
 
   final String id;
@@ -18,6 +19,7 @@ class RelatedSeries {
   final String kind;
   final bool unavailable;
   final int? season;
+  final DateTime? scheduledAt;
 
   static List<RelatedSeries> fromPayload(
     Map<String, dynamic> payload, {
@@ -46,6 +48,10 @@ class RelatedSeries {
         RelatedSeries(
           id: id,
           title: title,
+          scheduledAt: type == 1002 || type == 1007
+              ? _schedule(entry['schedule_publish_time']) ??
+                    _schedule(entry['expected_publish_time'])
+              : null,
           season: season != null && season > 0 ? season : null,
           cover: _text(entry['cover']),
           episodeCount: episodes > 0 ? episodes : 0,
@@ -64,6 +70,14 @@ class RelatedSeries {
       result.sort((a, b) => a.season!.compareTo(b.season!));
     }
     return List.unmodifiable(result);
+  }
+
+  static DateTime? _schedule(Object? raw) {
+    final epoch = _integer(raw);
+    if (epoch == null || epoch <= 0) return null;
+    final ms = epoch < 10000000000 ? epoch * 1000 : epoch;
+    if (ms < 946684800000 || ms >= 4102444800000) return null;
+    return DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
   static String _text(dynamic value) => value is String ? value.trim() : '';
