@@ -26,6 +26,7 @@ import '../models/media_item.dart';
 import '../models/playlet_comment.dart';
 import '../models/series_detail.dart';
 import '../services/api_client.dart';
+import 'drama_calendar_page.dart';
 import '../services/backend_transport.dart';
 import '../services/drama_channel_preferences.dart';
 import '../services/drama_mute_preferences.dart';
@@ -3326,7 +3327,20 @@ class _TopBarState extends State<_TopBar> {
               height: _dramaSearchRowHeight,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 6, 16, 9),
-                child: _searchField(context, light: widget.light),
+                child: Row(
+                  children: [
+                    Expanded(child: _searchField(context, light: widget.light)),
+                    if (widget.pluginSource == null)
+                      IconButton(
+                        tooltip: '新剧日历',
+                        onPressed: () => DramaCalendarPage.open(context),
+                        padding: EdgeInsets.zero,
+                        iconSize: 20,
+                        color: widget.light ? palette.ink : Colors.white,
+                        icon: const Icon(Icons.calendar_month_outlined),
+                      ),
+                  ],
+                ),
               ),
             ),
 
@@ -3343,6 +3357,14 @@ class _TopBarState extends State<_TopBar> {
                   _pluginSourceMenuButton(context, plugin, palette),
                   const SizedBox(width: 8),
                 ],
+                if (isWindowsDesktop && widget.pluginSource == null)
+                  IconButton(
+                    tooltip: '新剧日历',
+                    onPressed: () => DramaCalendarPage.open(context),
+                    iconSize: 19,
+                    color: widget.light ? palette.ink : Colors.white,
+                    icon: const Icon(Icons.calendar_month_outlined),
+                  ),
                 // 官方 `ap3.xml` 的 `@id/h4f` 是 20dp 搜索钮，但手机端顶部
                 // 已有整条搜索框，两处入口重复（2026-10-25 用户要求移除）。
                 // 桌面端不渲染搜索行，搜索只留这一处入口。
