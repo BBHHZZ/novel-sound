@@ -47,6 +47,7 @@ import '../services/chapter_text_formatter.dart';
 import '../services/fair_memory.dart';
 import '../services/library_store.dart';
 import '../services/listening_session.dart';
+import '../services/listening_options.dart';
 import '../services/media_history_store.dart';
 import '../services/native_player.dart';
 import '../services/playback_format.dart';
@@ -87,6 +88,7 @@ import 'system_tts_settings_page.dart';
 
 part 'audio_listening_layout.dart';
 part '../widgets/audio/audio_bookmarks.dart';
+part '../widgets/audio/listening_tools.dart';
 part '../widgets/audio/offline_transcript_sheet.dart';
 part '../services/audio_playback_guard.dart';
 part '../services/audio_skip_actions.dart';
@@ -1690,6 +1692,14 @@ class _AudioPageState extends State<AudioPage> {
                             onTap: () {
                               Navigator.pop(context);
                               unawaited(_showBookmarks());
+                            },
+                          ),
+                          SettingsRow(
+                            icon: LucideIcons.rewind,
+                            title: '续听与回溯',
+                            onTap: () {
+                              Navigator.pop(context);
+                              unawaited(_showListeningTools());
                             },
                           ),
                           SettingsRow(

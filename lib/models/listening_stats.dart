@@ -6,6 +6,48 @@ void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
       ? previous
       : const {};
   final completed = old['heardChapterIds'];
+  final prior = old['listeningPoints'];
+  final points = prior is List ? prior.whereType<Map>().toList() : <Map>[];
+  final before = old['position'], after = entry['position'];
+  final changed =
+      old['chapterId'] != entry['chapterId'] ||
+      old['toneId'] != entry['toneId'];
+  final paused = entry.remove('pausedHere') == true;
+  if (paused ||
+      changed ||
+      (before is num && after is num && (before - after).abs() >= 20)) {
+    final source = paused ? entry : old;
+    final pos = source['position'];
+    if (pos is num &&
+        pos.isFinite &&
+        pos > 0 &&
+        source['chapterId'] is String &&
+        source['toneId'] is String) {
+      points.removeWhere(
+        (p) =>
+            p['chapterId'] == source['chapterId'] &&
+            p['toneId'] == source['toneId'] &&
+            p['position'] is num &&
+            (p['position'] - pos).abs() < 5,
+      );
+      points.insert(0, {
+        for (final k in [
+          'chapterId',
+          'chapterTitle',
+          'toneId',
+          'position',
+          'time',
+        ])
+          k: source[k],
+        'label': paused
+            ? '暂停'
+            : changed
+            ? '离开章节'
+            : '跳转前',
+      });
+    }
+  }
+  if (points.isNotEmpty) entry['listeningPoints'] = points.take(10).toList();
   final chapter = entry['chapterId'];
   if (entry['completed'] == true && chapter is String && chapter.isNotEmpty) {
     entry['heardChapterIds'] = <String>{

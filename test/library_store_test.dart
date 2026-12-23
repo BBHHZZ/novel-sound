@@ -25,6 +25,29 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('听点随听书历史落盘并只保留最近十个暂停位置', () async {
+    await store.init();
+    final audio = scopedHistoryStore(store, 'audio');
+    for (var i = 1; i <= 12; i++) {
+      await audio.addHistory({
+        'id': 'story',
+        'chapterId': 'c',
+        'chapterTitle': '章节',
+        'toneId': 'voice',
+        'position': i * 10.0,
+        'pausedHere': true,
+        'time': i * 1000,
+      });
+    }
+    await Hive.close();
+    await store.init();
+    final raw = await audio.historyEntry('story');
+    final points = raw!['listeningPoints'] as List;
+    expect(points.length, 10);
+    expect(points.first['position'], 120);
+    expect(points.last['position'], 30);
+  });
+
   test('听书统计按天隔离，章末去重，定时停止随历史落盘', () async {
     await store.init();
     final day = DateTime(2026, 9, 8);

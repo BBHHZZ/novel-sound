@@ -6,6 +6,8 @@ class _AudioPlaybackController extends ChangeNotifier
     with WidgetsBindingObserver {
   _AudioPlaybackController(this.request);
   final AudioPage request;
+  final _options = ListeningOptions();
+  int? _pausedAt;
   bool _closed = false;
   Future<void>? _closing;
   VoidCallback? onStop;
@@ -574,6 +576,7 @@ class _AudioPlaybackController extends ChangeNotifier
     AudioExtras? readyExtras;
     unawaited(extras.then((value) => readyExtras = value));
     final saved = await history;
+    await _options.load(request.bookId);
     final bookSettings = await AudioPreferences.instance.bookPlayback(
       request.bookId,
     );
@@ -1248,6 +1251,7 @@ class _AudioPlaybackController extends ChangeNotifier
     if (_closed || index < 0 || index >= _chapters.length) return;
     final chapterId = _chapters[index].itemId;
     _resetTrackRecovery(this);
+    _pausedAt = null;
     final generation = ++_generation;
     _automaticAdvanceGeneration = automaticAdvance ? generation : null;
     _cancelTrackRequests();
@@ -1309,9 +1313,21 @@ class _AudioPlaybackController extends ChangeNotifier
       final savedIndex = resumeAudioChapterIndex(saved, _chapters);
       final sameChapter =
           savedIndex != null && _chapters[savedIndex].itemId == chapterId;
+      final previous = sameChapter
+          ? _savedDuration(saved?['position'])
+          : Duration.zero;
       final resume =
           position ??
-          (sameChapter ? _savedDuration(saved?['position']) : Duration.zero);
+          (saved?['completed'] == true ||
+                  paragraph != null ||
+                  fraction != null ||
+                  automaticRetry
+              ? previous
+              : _options.resume(
+                  previous,
+                  saved?['time'] is int ? saved!['time'] as int : null,
+                  SubtitleTrack.empty,
+                ));
       final savedDuration = sameChapter
           ? _savedDuration(saved?['duration'])
           : Duration.zero;
@@ -1784,11 +1800,11 @@ class _AudioPlaybackController extends ChangeNotifier
 
   /// Publishes the current narration state so an open reader can follow the
   /// playback (听书跟随翻页).
-  void _publishListeningSession({bool playing = true}) {
+  void _publishListeningSession({bool playing = true, Duration? seekTarget}) {
     if (_index < 0 || _index >= _chapters.length) return;
     final chapter = _chapters[_index];
     final position = _boundedPosition(
-      _player?.position ?? _position.value,
+      seekTarget ?? _player?.position ?? _position.value,
       _duration,
     );
     final novelChapter = _novelChapterAt(position);
@@ -2056,7 +2072,7 @@ class _AudioPlaybackController extends ChangeNotifier
     }
   }
 
-  Future<void> _persistProgress({String? sleepStop}) {
+  Future<void> _persistProgress({String? sleepStop, bool pausedHere = false}) {
     final player = _player;
     final index = _activeIndex;
     if (player == null || index == null || !_hasPlayed) {
@@ -2079,6 +2095,7 @@ class _AudioPlaybackController extends ChangeNotifier
       'chapterId': _chapters[index].itemId,
       'chapterTitle': _chapters[index].title,
       'sleepStop': ?sleepStop,
+      if (pausedHere) 'pausedHere': true,
       if (sleepStop != null) 'sleepStopTime': now,
       'episodeId': _chapters[index].itemId,
       'episode': index,
@@ -2288,7 +2305,9 @@ class _AudioPlaybackController extends ChangeNotifier
     try {
       await (forInterruption ? player.pauseForInterruption() : player.pause());
       if (_current(generation, player)) {
-        await _persistProgress();
+        if (!forInterruption && !_completed && !_wantPlay)
+          _pausedAt = DateTime.now().millisecondsSinceEpoch;
+        await _persistProgress(pausedHere: _pausedAt != null);
         _syncForeground();
       }
     } catch (error) {
@@ -2319,6 +2338,12 @@ class _AudioPlaybackController extends ChangeNotifier
     // A replay seek must remain cancellable by backgrounding or pausing.
     _update(() => _wantPlay = true);
     try {
+      final target = _options.resume(player.position, _pausedAt, _subtitles);
+      _pausedAt = null;
+      if (!_completed && target < player.position) {
+        await _seekTo(target);
+        if (!_current(generation, player) || !_wantPlay) return;
+      }
       if (_completed) {
         await player.seek(Duration.zero);
         if (!_current(generation, player)) return;
@@ -2343,6 +2368,7 @@ class _AudioPlaybackController extends ChangeNotifier
   }
 
   Future<void> _seekTo(Duration position) async {
+    _pausedAt = null;
     _introGeneration = null;
     final player = _player;
     if (!_ready || player == null) return;
@@ -2364,6 +2390,10 @@ class _AudioPlaybackController extends ChangeNotifier
       _seekPreview.value = null;
       _position.value = target;
       _publishReadAlong();
+      _publishListeningSession(
+        playing: _wantPlay && player.playing,
+        seekTarget: target,
+      );
       await _persistProgress();
       _syncForeground(seeked: true);
     } catch (error) {

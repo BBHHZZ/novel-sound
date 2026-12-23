@@ -1,11 +1,28 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/models/audio_extra.dart';
+import 'package:fqapp/services/listening_options.dart';
 import 'package:fqapp/services/audio_preferences.dart';
 import 'package:fqapp/services/audio_source_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('续听回退按书保存且只在暂停至少五分钟后生效', () async {
+    SharedPreferences.setMockInitialValues({});
+    final options = ListeningOptions()..rewind = 10;
+    await options.save('a');
+    final loaded = ListeningOptions();
+    await loaded.load('a');
+    const position = Duration(seconds: 35);
+    const track = SubtitleTrack([SubtitleCue(startMs: 23120, text: '句首')]);
+    expect(loaded.resume(position, 100, track, now: 300099), position);
+    expect(
+      loaded.resume(position, 100, track, now: 300100).inMilliseconds,
+      23120,
+    );
+    await loaded.load('b');
+    expect(loaded.rewind, 0);
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {

@@ -69,8 +69,15 @@ extension _AudioBookmarks on _AudioPageState {
     final mark = await _showHomeStyleSheet<AudioBookmark>(
       (_) => _AudioBookmarksSheet(bookId: bookId),
     );
-    if (mark == null ||
-        !mounted ||
+    if (mark != null) await _goToMark(session, mark);
+  }
+
+  Future<void> _goToMark(
+    _AudioPlaybackController session,
+    AudioBookmark mark,
+  ) async {
+    final bookId = mark.bookId;
+    if (!mounted ||
         !identical(_session, session) ||
         session._closed ||
         session._bookId != bookId) {
