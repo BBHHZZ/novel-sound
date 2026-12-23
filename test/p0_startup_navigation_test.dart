@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/main.dart';
+import 'package:fqapp/models/media_item.dart';
+import 'package:fqapp/widgets/shell_dock.dart';
 import 'package:fqapp/pages/library_page.dart';
 import 'package:fqapp/pages/settings_page.dart';
 import 'package:fqapp/services/app_theme.dart';
@@ -129,6 +131,39 @@ void main() {
     await tester.pump();
     expect(startup.resolveDefaultPage(), StartupPage.drama);
     expect(shellVisibleTab.value, StartupPage.shelf.tabIndex);
+  });
+
+  testWidgets('长按书架时批量操作替换手机底部导航，完成后恢复', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    StartupPreferences.instance.defaultPage.value = StartupPage.shelf;
+    await tester.runAsync(() async {
+      await ShelfStore.instance.add(
+        MediaItem(
+          id: 'selection',
+          title: '批量管理测试',
+          kind: 'book',
+          cover: '',
+          author: '',
+          badge: '',
+          ep: '',
+        ),
+      );
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: RootShell(backendStarter: () async {})),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(ShellDock), findsOneWidget);
+    await tester.longPress(find.text('批量管理测试').first);
+    await tester.pump();
+    expect(find.byType(ShellDock), findsNothing);
+    await tester.tap(find.byKey(const Key('shelf-edit-done')));
+    await tester.pump();
+    expect(find.byType(ShellDock), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('RootShell starts on configured default page (shelf)', (
