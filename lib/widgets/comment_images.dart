@@ -47,8 +47,11 @@ class CommentImages extends StatelessWidget {
     if (docked && imageUrls.length == 1) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 284, maxHeight: 292),
+        // Reserve the same slot before and after decoding. In particular,
+        // a late landscape image above the visible comment must not move it.
+        child: SizedBox(
+          width: 284,
+          height: 292,
           child: image(0, fit: BoxFit.contain),
         ),
       );

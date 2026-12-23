@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:cached_network_image/cached_network_image.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -58,6 +61,156 @@ Future<void> _close(WidgetTester tester) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('collapse thread and reopen', (t) async {
+    final mem = ReaderIdeasMemory();
+    Future<void> open() => _show(
+      t,
+      mem,
+      (_, _) async => BookCommentPage(
+        comments: [
+          for (int i = 0; i < 60; i++)
+            BookComment(id: 'c$i', text: '留言 $i', replyCount: i == 0 ? 20 : 0),
+        ],
+      ),
+      replies: (_, _) async => CommentReplyPage(
+        replies: [
+          for (int i = 0; i < 20; i++) CommentReply(id: 'r$i', text: '回信 $i'),
+        ],
+      ),
+    );
+    final toggle = find.byKey(const Key('reader_reply_toggle_c0'));
+    ScrollController sc() =>
+        t.widget<ListView>(find.byType(ListView)).controller!;
+    await open();
+    await t.tap(toggle);
+    await t.pumpAndSettle();
+    sc().jumpTo(t.getCenter(toggle).dy - 300);
+    await t.pumpAndSettle();
+    await t.tap(toggle);
+    await t.pumpAndSettle();
+    final before = sc().offset;
+    await _close(t);
+    await open();
+    expect(before, greaterThan(500));
+    expect(sc().offset, closeTo(before, 1));
+  });
+  testWidgets('delayed image restored', (t) async {
+    final mem = ReaderIdeasMemory();
+    final pending = Completer<ImageInfo>();
+    final provider = CachedNetworkImageProvider(
+      'https://example.invalid/late.png',
+      maxWidth: 480,
+      maxHeight: 600,
+    );
+    PaintingBinding.instance.imageCache.putIfAbsent(
+      provider,
+      () => OneFrameImageStreamCompleter(pending.future),
+    );
+    addTearDown(() => PaintingBinding.instance.imageCache.evict(provider));
+    final target = find.byKey(const ValueKey((1, 'c1')));
+    final list = find.byType(ListView);
+    double top() => t.getTopLeft(target).dy - t.getTopLeft(list).dy;
+    await _show(
+      t,
+      mem,
+      (_, _) async => BookCommentPage(
+        comments: [
+          for (int i = 0; i < 60; i++)
+            BookComment(
+              id: 'c$i',
+              text: '留言 $i',
+              imageUrls: i == 0
+                  ? const ['https://example.invalid/late.png']
+                  : const [],
+            ),
+        ],
+      ),
+      hideImages: true,
+    );
+    t.widget<ListView>(list).controller!.jumpTo(top() + 8);
+    await t.pumpAndSettle();
+    final before = top();
+    await t.tap(find.byKey(const Key('reader-ideas-toggle-media')));
+    await t.pumpAndSettle();
+    final interim = top();
+    expect(before, closeTo(-8, 1));
+    expect(interim, closeTo(before, 1));
+    expect(
+      find.byType(ReaderIllustration, skipOffstage: false),
+      findsOneWidget,
+    );
+    final rec = ui.PictureRecorder();
+    ui.Canvas(rec);
+    final picture = rec.endRecording();
+    final frame = picture.toImageSync(600, 120);
+    picture.dispose();
+    pending.complete(ImageInfo(image: frame));
+    await t.pumpAndSettle();
+    expect(target, findsOneWidget);
+
+    expect(top(), closeTo(before, 1));
+  });
+
+  testWidgets('pinch then move', (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await _show(
+      t,
+      ReaderIdeasMemory(),
+      (_, _) async => const BookCommentPage(
+        comments: [
+          BookComment(
+            id: 'a',
+            text: 'hello',
+            imageUrls: [
+              'https://example.invalid/first.png',
+              'https://example.invalid/second.png',
+            ],
+          ),
+        ],
+      ),
+    );
+    await t.tap(find.byType(ReaderIllustration).first);
+    await t.pumpAndSettle();
+    final viewer = find.byType(InteractiveViewer);
+    final center = t.getCenter(viewer);
+    double scale() => t
+        .widget<InteractiveViewer>(viewer)
+        .transformationController!
+        .value
+        .getMaxScaleOnAxis();
+    final first = await t.startGesture(
+      center - const Offset(55, 0),
+      pointer: 36,
+    );
+    final second = await t.startGesture(
+      center + const Offset(55, 0),
+      pointer: 37,
+    );
+    await t.pump();
+    for (int i = 1; i <= 10; i++) {
+      await first.moveBy(
+        const Offset(-7, 0),
+        timeStamp: Duration(milliseconds: 16 * i),
+      );
+      await second.moveBy(
+        const Offset(7, 0),
+        timeStamp: Duration(milliseconds: 16 * i),
+      );
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await first.up(timeStamp: const Duration(milliseconds: 161));
+    await second.up(timeStamp: const Duration(milliseconds: 162));
+    await t.pump();
+    expect(scale(), greaterThan(1));
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.pump();
+    expect(scale(), 1);
+    await t.pump(const Duration(milliseconds: 64));
+    expect(find.text('2 / 2'), findsOneWidget);
+
+    expect(scale(), 1);
+  });
   for (final docked in [false, true]) {
     testWidgets('配图从点击项打开，方向键和按钮只在当前组内切换，Esc 保留评论位置 docked=$docked', (t) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;

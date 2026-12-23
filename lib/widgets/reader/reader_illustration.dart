@@ -666,7 +666,9 @@ class _IllustrationFullscreenPageState
   bool _saving = false;
   late ReaderImageProviderFactory? _providerFactory = widget.providerFactory;
   late int _index = widget.gallery?.index ?? 0;
-  late final _zoom = widget.gallery == null ? null : TransformationController();
+  late TransformationController? _zoom = widget.gallery == null
+      ? null
+      : TransformationController();
 
   ChapterImage get _image => widget.gallery?.images[_index] ?? widget.image;
 
@@ -676,7 +678,14 @@ class _IllustrationFullscreenPageState
     super.dispose();
   }
 
-  void _resetZoom() => _zoom?.value = Matrix4.identity();
+  void _resetZoom() {
+    // A pinch can keep writing to its controller after the fingers lift.
+    // Detach both the animating viewer and its controller on every reset.
+    final previous = _zoom;
+    if (previous == null) return;
+    setState(() => _zoom = TransformationController());
+    WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+  }
 
   void _move(int step) {
     final next = _index + step;
@@ -794,7 +803,10 @@ class _IllustrationFullscreenPageState
       body: SafeArea(
         child: widget.gallery == null
             ? _viewer()
-            : GestureDetector(onDoubleTap: _resetZoom, child: _viewer()),
+            : GestureDetector(
+                onDoubleTap: _resetZoom,
+                child: KeyedSubtree(key: ObjectKey(_zoom), child: _viewer()),
+              ),
       ),
     );
     if (widget.gallery == null) return page;

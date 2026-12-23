@@ -559,7 +559,7 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
           if (anchor == null) return row;
           return KeyedSubtree(
             key: anchor.keyFor(_rowIds[index], index: index),
-            child: row,
+            child: SizeChangedLayoutNotifier(child: row),
           );
         },
       ),
@@ -576,7 +576,15 @@ class _ReaderIdeasSheetState extends State<ReaderIdeasSheet> {
           _listLayout = layout;
           _anchor!.restore(rowIds: _rowIds);
         }
-        return list;
+        // Expanding or collapsing replies can change the first visible row
+        // without a scroll event. Capture after layout, never during restore.
+        return NotificationListener<SizeChangedLayoutNotification>(
+          onNotification: (_) {
+            _capturePosition();
+            return false;
+          },
+          child: list,
+        );
       },
     );
   }
