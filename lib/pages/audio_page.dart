@@ -1580,6 +1580,74 @@ class _AudioPageState extends State<AudioPage> {
                               unawaited(_showBookmarks());
                             },
                           ),
+                          if (!isMediaDesktop)
+                            StatefulBuilder(
+                              builder: (context, refresh) {
+                                final percent =
+                                    '${(c._bookVolume * 100).round()}%';
+                                return Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    8,
+                                    16,
+                                    4,
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            LucideIcons.volume_2,
+                                            size: 18,
+                                            color: palette.muted,
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Text(
+                                              '本书音量',
+                                              style: TextStyle(
+                                                color: palette.ink,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            percent,
+                                            style: TextStyle(
+                                              color: palette.accentText,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      Slider(
+                                        key: const ValueKey(
+                                          'audio-book-volume',
+                                        ),
+                                        value: c._bookVolume,
+                                        divisions: 20,
+                                        label: percent,
+                                        semanticFormatterCallback: (value) =>
+                                            '本书音量 ${(value * 100).round()}%',
+                                        onChanged: snapshot.loading
+                                            ? null
+                                            : (value) {
+                                                unawaited(
+                                                  c._changeBookVolume(value),
+                                                );
+                                                refresh(() {});
+                                              },
+                                        onChangeEnd: (value) => unawaited(
+                                          AudioPreferences.instance
+                                              .saveBookPlayback(
+                                                c.request.bookId,
+                                                volume: value,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
                         ],
                       ),
                     ),

@@ -275,6 +275,33 @@ void main() {
     expect(find.text('下一章内容'), findsOneWidget);
   });
 
+  testWidgets('本书音量在起播前恢复，移动滑块后跨章生效', (tester) async {
+    await AudioPreferences.instance.saveBookPlayback(
+      'boundary-book',
+      rate: 1.4,
+      volume: .4,
+    );
+    final first = _NativeEndingPlayer();
+    final second = ControlledNativePlayer();
+    await _mount(tester, player: first, secondPlayer: second, savedRate: 1.2);
+    expect(first.calls, containsAllInOrder(['rate:1.4', 'volume:0.4', 'play']));
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    final slider = find.byKey(const ValueKey('audio-book-volume'));
+    await tester.ensureVisible(slider);
+    await tester.pumpAndSettle();
+    await tester.tap(slider);
+    await tester.pumpAndSettle();
+    expect(first.calls, contains('volume:0.5'));
+    expect(
+      (await AudioPreferences.instance.bookPlayback('boundary-book')).volume,
+      .5,
+    );
+    first.endPlayback();
+    await _flush(tester);
+    expect(second.calls, containsAllInOrder(['volume:0.5', 'play']));
+  });
+
   for (final savedRate in <double?>[null, 1.25]) {
     for (final initialRate in <double?>[null, 2.5]) {
       testWidgets(

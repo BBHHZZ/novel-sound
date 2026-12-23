@@ -85,6 +85,7 @@ class _AudioPlaybackController extends ChangeNotifier
   String _excerpt = '';
   int _excerptGeneration = 0;
   double _rate = 1;
+  double _bookVolume = 1;
   // Position ticks (~5Hz) rebuild progress/read-along listeners, not the page.
   final ValueNotifier<Duration> _position = ValueNotifier(Duration.zero);
   final ValueNotifier<double?> _seekPreview = ValueNotifier(null);
@@ -165,6 +166,12 @@ class _AudioPlaybackController extends ChangeNotifier
 
   void _setAutoAdvance(bool enabled) {
     _update(() => _autoAdvance = enabled);
+    unawaited(
+      AudioPreferences.instance.saveBookPlayback(
+        request.bookId,
+        autoAdvance: enabled,
+      ),
+    );
     if (enabled) {
       _syncListenClock();
     } else {
@@ -339,7 +346,15 @@ class _AudioPlaybackController extends ChangeNotifier
         if (isMediaDesktop && property == 'Volume') {
           DesktopListeningVolume.select(value);
         }
-        if (property == 'Rate') _update(() => _rate = value);
+        if (property == 'Rate') {
+          _update(() => _rate = value);
+          unawaited(
+            AudioPreferences.instance.saveBookPlayback(
+              request.bookId,
+              rate: value,
+            ),
+          );
+        }
         return value;
       },
       onSeek: (ms) => unawaited(_seekTo(Duration(milliseconds: ms))),
@@ -484,6 +499,9 @@ class _AudioPlaybackController extends ChangeNotifier
     AudioExtras? readyExtras;
     unawaited(extras.then((value) => readyExtras = value));
     final saved = await history;
+    final bookSettings = await AudioPreferences.instance.bookPlayback(
+      request.bookId,
+    );
     final available = await voices;
     if (_closed || generation != _settingsGeneration) return;
     final byId = <String, AudioVoice>{'0': _defaultVoice};
@@ -555,6 +573,8 @@ class _AudioPlaybackController extends ChangeNotifier
         if (savedRate is num && isSupportedRate(savedRate.toDouble())) {
           _rate = savedRate.toDouble();
         }
+        _rate = bookSettings.rate ?? _rate;
+        _bookVolume = bookSettings.volume;
         final initialRate = request.initialRate;
         if (initialRate != null && isSupportedRate(initialRate)) {
           _rate = initialRate;
@@ -564,7 +584,8 @@ class _AudioPlaybackController extends ChangeNotifier
         _toneId = _requestedToneId = forceToneId;
         _automaticTone = forceToneId == '0';
       }
-      if (saved?['autoAdvance'] case final bool enabled) {
+      if (bookSettings.autoAdvance ?? saved?['autoAdvance']
+          case final bool enabled) {
         _autoAdvance = enabled;
       }
       // 是否已在书架以本地收藏库为准；收藏库不可用时退回历史里的旧字段，
@@ -2012,6 +2033,26 @@ class _AudioPlaybackController extends ChangeNotifier
     return true;
   }
 
+  Future<void> _applyBookVolume(NativePlayer player) async {
+    if (isMediaDesktop) return DesktopListeningVolume.apply(player);
+    if (_bookVolume == 1) return;
+    await player.setVolume(_bookVolume);
+  }
+
+  Future<void> _changeBookVolume(double level) async {
+    _bookVolume = level;
+    final player = _player;
+    final candidate = _stagedSelection?.player;
+    for (final target in {player, candidate}) {
+      if (target == null || !target.isCreated) continue;
+      try {
+        await target.setVolume(_bookVolume);
+      } catch (_) {
+        // 切章可能刚好释放了播放器，新播放器会在起播前重新应用。
+      }
+    }
+  }
+
   // A voice change can play its candidate before it replaces the old player.
   Future<void> _applyListeningVolume() async {
     final player = _player;
@@ -2037,8 +2078,8 @@ class _AudioPlaybackController extends ChangeNotifier
       return;
     }
     if (isAndroidPlatform) NativePlayer.claimRemoteOwner(_mediaOwner);
-    if (isMediaDesktop) {
-      await DesktopListeningVolume.apply(player);
+    if (isMediaDesktop || _bookVolume != 1) {
+      await _applyBookVolume(player);
       if (!_current(generation, player) || !_wantPlay) return;
     }
     await player.play();
@@ -2150,6 +2191,9 @@ class _AudioPlaybackController extends ChangeNotifier
     final generation = _generation;
     // Carry the selected speed into a chapter opened before this reply.
     _update(() => _rate = rate);
+    unawaited(
+      AudioPreferences.instance.saveBookPlayback(request.bookId, rate: rate),
+    );
     try {
       await player.setRate(rate);
       if (!_current(generation, player)) return;
