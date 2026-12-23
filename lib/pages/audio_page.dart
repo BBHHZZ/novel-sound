@@ -1454,7 +1454,6 @@ class _AudioPageState extends State<AudioPage> {
         Builder(
           builder: (sheetContext) {
             final palette = HomePalette.of(sheetContext);
-            final radius = AudioQuickRows.cardRadiusOf(sheetContext, palette);
             final dividerColor = palette.line.withValues(
               alpha: palette.eink ? 0.9 : 0.55,
             );
@@ -1490,18 +1489,7 @@ class _AudioPageState extends State<AudioPage> {
                   ),
                   const SizedBox(height: 12),
                   SettingsPresentation(
-                    child: Material(
-                      color: homeSheetCardColor(palette),
-                      clipBehavior: Clip.antiAlias,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(radius),
-                        side: BorderSide(
-                          color: palette.eink
-                              ? Colors.black
-                              : palette.line.withValues(alpha: 0.7),
-                          width: 0.8,
-                        ),
-                      ),
+                    child: AudioSettingsCard(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [

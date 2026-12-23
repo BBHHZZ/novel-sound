@@ -139,133 +139,179 @@ class _RolesSheetState extends State<_RolesSheet> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
+  void _setEnabled(bool enabled) => setState(() => script.enabled = enabled);
+
+  Widget _voiceSettings(HomePalette palette, bool busy) {
     final names = <String>{
       NarrationRoles.fallback,
       for (var i = 0; i < script.lines.length; i++) script.speaker(i),
     }..remove(NarrationRoles.narrator);
-    final busy = _request != null || _saving;
-    return SafeArea(
-      child: FractionallySizedBox(
-        heightFactor: .82,
+    final canPick = !busy && widget.voices.isNotEmpty;
+    return SettingsPresentation(
+      child: AudioSettingsCard(
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 12, 0),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      '多角色朗读',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 18,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: busy ? null : _save,
-                    child: const Text('应用'),
-                  ),
-                ],
+            SettingsRow(
+              icon: LucideIcons.users,
+              title: '本书启用',
+              subtitle: '旁白沿用朗读音色，未分配音色的角色使用默认对话音色。',
+              enabled: !busy,
+              onTap: busy ? null : () => _setEnabled(!script.enabled),
+              trailing: SettingsSwitch(
+                semanticLabel: '本书启用',
+                value: script.enabled,
+                onChanged: busy ? null : _setEnabled,
               ),
             ),
-            if (_message != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(_message!),
-              ),
-            Expanded(
-              child: ListView.builder(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: script.enabled ? script.lines.length + 1 : 1,
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return Column(
-                      children: [
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('本书启用'),
-                          subtitle: const Text('旁白沿用朗读音色，未分配的人物使用对话音色。'),
-                          value: script.enabled,
-                          onChanged: busy
-                              ? null
-                              : (v) => setState(() => script.enabled = v),
-                        ),
-                        if (script.enabled) ...[
-                          if (widget.voices.isEmpty)
-                            const Text('引擎没有提供可选音色，请先切换支持多个音色的引擎。'),
-                          for (final name in names)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(
-                                name == NarrationRoles.fallback ? '默认对话' : name,
-                              ),
-                              subtitle: Text(
-                                widget.voices
-                                        .where(
-                                          (v) => v.name == script.voices[name],
-                                        )
-                                        .firstOrNull
-                                        ?.displayLabel ??
-                                    (name == NarrationRoles.fallback
-                                        ? '跟随旁白'
-                                        : '跟随默认对话'),
-                              ),
-                              trailing: const Icon(
-                                LucideIcons.chevron_right,
-                                size: 16,
-                              ),
-                              onTap: busy || widget.voices.isEmpty
-                                  ? null
-                                  : () => _pick(name),
-                            ),
-                          const Divider(),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text('本章对话 · ${script.lines.length}'),
-                              ),
-                              TextButton(
-                                onPressed: busy || script.lines.isEmpty
-                                    ? null
-                                    : _identify,
-                                child: Text(
-                                  _request == null ? 'AI 识别说话人' : '识别中…',
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (script.lines.isEmpty) const Text('本章未找到带引号的对话'),
-                        ],
-                      ],
-                    );
-                  }
-                  final i = index - 1;
-                  final line = script.lines[i];
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      script.text.substring(line.start, line.end),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      '${script.speaker(i)}${script.manual.containsKey(i)
-                          ? " · 手动"
-                          : script.inferred.containsKey(i)
-                          ? " · AI"
-                          : ""}',
-                    ),
-                    trailing: const Icon(LucideIcons.pencil, size: 16),
-                    onTap: busy ? null : () => _correct(i),
-                  );
-                },
-              ),
-            ),
+            if (script.enabled) ...[
+              if (widget.voices.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  child: Text(
+                    '引擎没有提供可选音色，请先切换支持多个音色的引擎。',
+                    style: TextStyle(color: palette.muted),
+                  ),
+                ),
+              for (final name in names) ...[
+                Divider(
+                  height: 1,
+                  indent: 48,
+                  endIndent: 16,
+                  color: palette.line.withValues(
+                    alpha: palette.eink ? .9 : .55,
+                  ),
+                ),
+                SettingsRow(
+                  icon: name == NarrationRoles.fallback
+                      ? LucideIcons.audio_lines
+                      : LucideIcons.user,
+                  title: name == NarrationRoles.fallback ? '默认对话' : name,
+                  subtitle:
+                      widget.voices
+                          .where((v) => v.name == script.voices[name])
+                          .firstOrNull
+                          ?.displayLabel ??
+                      (name == NarrationRoles.fallback ? '跟随旁白' : '跟随默认对话'),
+                  enabled: canPick,
+                  onTap: canPick ? () => _pick(name) : null,
+                ),
+              ],
+            ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _dialogueHeader(HomePalette palette, bool busy) => Padding(
+    padding: const EdgeInsets.only(top: 8, left: 4),
+    child: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          '本章对话 · ${script.lines.length}',
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: palette.ink,
+          ),
+        ),
+        TextButton.icon(
+          style: TextButton.styleFrom(foregroundColor: palette.accentText),
+          onPressed: busy || script.lines.isEmpty ? null : _identify,
+          icon: const Icon(LucideIcons.sparkles, size: 16),
+          label: Text(_request == null ? 'AI 识别说话人' : '识别中…'),
+        ),
+      ],
+    ),
+  );
+
+  Widget _dialogue(int i, HomePalette palette, bool busy) {
+    final line = script.lines[i];
+    final typography = Theme.of(context).textTheme;
+    final source = script.manual.containsKey(i)
+        ? ' · 手动'
+        : script.inferred.containsKey(i)
+        ? ' · AI'
+        : '';
+    return Column(
+      children: [
+        if (i > 0) Divider(height: 1, color: palette.line),
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          titleTextStyle: typography.bodyLarge?.copyWith(
+            fontSize: 15,
+            height: 1.4,
+            color: palette.ink,
+          ),
+          subtitleTextStyle: typography.bodyMedium?.copyWith(
+            fontSize: 13,
+            color: palette.muted,
+          ),
+          title: Text(
+            script.text.substring(line.start, line.end),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text('${script.speaker(i)}$source'),
+          trailing: Icon(LucideIcons.pencil, size: 16, color: palette.muted),
+          onTap: busy ? null : () => _correct(i),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = HomePalette.of(context);
+    final busy = _request != null || _saving;
+    return HomeSheetFrame(
+      title: '多角色朗读',
+      headerAction: TextButton(
+        style: TextButton.styleFrom(foregroundColor: palette.accentText),
+        onPressed: busy ? null : _save,
+        child: const Text('应用'),
+      ),
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_message != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              child: Text(
+                _message!,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: palette.accentText),
+              ),
+            ),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+              itemCount: script.enabled ? script.lines.length + 1 : 1,
+              itemBuilder: (context, index) {
+                if (index > 0) return _dialogue(index - 1, palette, busy);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _voiceSettings(palette, busy),
+                    if (script.enabled) ...[
+                      _dialogueHeader(palette, busy),
+                      if (script.lines.isEmpty)
+                        Text(
+                          '本章未找到带引号的对话',
+                          style: TextStyle(color: palette.muted),
+                        ),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
