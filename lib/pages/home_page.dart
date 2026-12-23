@@ -485,10 +485,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 children: [
                   if (isWindowsDesktop && DesktopShellScope.hasFrameOf(context))
                     DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: palette.canvas,
-                        border: Border(bottom: BorderSide(color: palette.line)),
-                      ),
+                      decoration: BoxDecoration(color: palette.canvas),
                       child: Padding(
                         padding: const EdgeInsets.only(right: homeGutter),
                         child: Row(
