@@ -700,7 +700,10 @@ extension _ReaderPageProgress on _ReaderPageState {
     }
   }
 
-  Future<void> _persistProgress({bool createHistory = false}) async {
+  Future<void> _persistProgress({
+    bool createHistory = false,
+    bool lifecycleFlush = false,
+  }) async {
     if (!_progressReady || _progressPreviewActive || _settingsPreviewActive) {
       return;
     }
@@ -751,7 +754,11 @@ extension _ReaderPageProgress on _ReaderPageState {
       'cover': widget.cover,
       'time': DateTime.now().millisecondsSinceEpoch,
     };
-    await _history.save(entry, createHistory: createHistory);
+    await _history.save(
+      entry,
+      createHistory: createHistory,
+      skipUnchanged: lifecycleFlush,
+    );
   }
 
   double _pagedProgressFor(
