@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/reader_page.dart';
 import 'package:fqapp/services/audio_preferences.dart';
+import 'package:fqapp/services/legado_http_tts_store.dart';
 import 'package:fqapp/services/reader_device.dart';
 import 'package:fqapp/services/desktop_platform.dart' show isMediaDesktop;
 import 'package:fqapp/services/listening_session.dart';
@@ -522,6 +523,32 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  for (final local in [false, true]) {
+    testWidgets('未配置 HTTP 规则时保留系统朗读偏好 (localOnly=$local)', (tester) async {
+      await _size(tester, const Size(390, 800));
+      final prefs = AudioPreferences.instance;
+      final original = prefs.listenEngine.value;
+      final rules = LegadoHttpTtsStore.instance;
+      addTearDown(() async {
+        rules.resetForTest();
+        await prefs.setListenEngine(original);
+      });
+      await prefs.setListenEngine(ListenEngine.system);
+      rules.resetForTest();
+      await rules.load();
+      expect(rules.selectedRule, isNull);
+      await pumpReaderWidget(tester, _app(_reader(localOnly: local)));
+      await pumpReaderAndSettle(tester);
+      await _openListeningSettings(tester);
+      await tester.tap(find.text('HTTP 朗读'));
+      await pumpReaderAndSettle(tester);
+      expect(find.textContaining('请先在 设置'), findsOneWidget);
+      await prefs.reload();
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(prefs.listenEngine.value, ListenEngine.system);
+    }, variant: TargetPlatformVariant({TargetPlatform.android}));
+  }
 
   testWidgets('Android can reselect smart audio after choosing system TTS', (
     tester,
