@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/main.dart';
 import 'package:fqapp/pages/library_page.dart';
 import 'package:fqapp/pages/settings_page.dart';
+import 'package:fqapp/services/app_theme.dart';
 import 'package:fqapp/services/drama_feature_preferences.dart';
 import 'package:fqapp/services/library_store.dart';
 import 'package:fqapp/services/shelf_group_store.dart';
@@ -104,6 +105,30 @@ void main() {
         StartupPage.shelf,
       );
     });
+  });
+
+  testWidgets('墨水屏冷启动回退书架，保留上次选择的短剧启动页', (tester) async {
+    final startup = StartupPreferences.instance;
+    await startup.setDefaultPage(StartupPage.drama);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(einkModeKey, true);
+    addTearDown(() => einkModeNotifier.value = false);
+    DramaFeaturePreferences.instance.load(prefs);
+    startup.load(prefs);
+    einkModeNotifier.value = prefs.getBool(einkModeKey)!;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: RootShell(backendStarter: () async {})),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(LibraryPage), findsOneWidget);
+    expect(shellVisibleTab.value, StartupPage.shelf.tabIndex);
+    expect(startup.defaultPage.value, StartupPage.drama);
+    einkModeNotifier.value = false;
+    await tester.pump();
+    expect(startup.resolveDefaultPage(), StartupPage.drama);
+    expect(shellVisibleTab.value, StartupPage.shelf.tabIndex);
   });
 
   testWidgets('RootShell starts on configured default page (shelf)', (

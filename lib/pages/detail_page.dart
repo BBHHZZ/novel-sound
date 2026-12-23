@@ -373,7 +373,7 @@ class _DetailPageState extends State<DetailPage> {
   @override
   void initState() {
     super.initState();
-    DramaFeaturePreferences.instance.enabled.addListener(_onDramaChanged);
+    DramaFeaturePreferences.visibility.addListener(_onDramaChanged);
     _tab = _isVideo ? '短剧' : kindLabels[widget.item.kind] ?? '小说';
     // A whole-book download outlives this page: coming back re-attaches to the
     // same batch instead of starting a second one.
@@ -421,7 +421,7 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   void dispose() {
-    DramaFeaturePreferences.instance.enabled.removeListener(_onDramaChanged);
+    DramaFeaturePreferences.visibility.removeListener(_onDramaChanged);
     _anchors.detach();
     _scroll.dispose();
     _downloadRefresh?.cancel();
@@ -780,7 +780,7 @@ class _DetailPageState extends State<DetailPage> {
     if (!DramaFeaturePreferences.allowsKind(widget.item.kind)) {
       return Scaffold(
         appBar: AppBar(),
-        body: const Center(child: Text('短剧功能已关闭')),
+        body: Center(child: Text(DramaFeaturePreferences.hiddenReason)),
       );
     }
     final palette = HomePalette.of(context);

@@ -467,7 +467,7 @@ class _ReaderPageState extends State<ReaderPage>
     _index = _chapters.isEmpty
         ? 0
         : widget.startIndex.clamp(0, _chapters.length - 1);
-    DramaFeaturePreferences.instance.enabled.addListener(_onDramaChanged);
+    DramaFeaturePreferences.visibility.addListener(_onDramaChanged);
     _chrome = AnimationController(
       vsync: this,
       duration: WenkuMotion.enter,
@@ -648,7 +648,7 @@ class _ReaderPageState extends State<ReaderPage>
     _unsubscribeChapterOrder?.call();
     _autoReadDisposed = true;
     _autoRead.removeListener(_autoReadChangedListener);
-    DramaFeaturePreferences.instance.enabled.removeListener(_onDramaChanged);
+    DramaFeaturePreferences.visibility.removeListener(_onDramaChanged);
     _desktopReturnTimer?.cancel();
     _desktopExitHint?.cancel();
     if (_desktopImmersive) {

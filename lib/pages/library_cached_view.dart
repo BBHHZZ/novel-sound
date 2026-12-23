@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../services/cached_library.dart';
 import '../services/chapter_cache_store.dart';
 import '../services/download_manager.dart';
+import '../services/drama_feature_preferences.dart';
 import '../services/library_store.dart';
 import '../services/reader_chapter_order.dart';
 import '../widgets/cache/download_task_card.dart';
@@ -305,6 +306,10 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
 
   Future<void> _open(CachedContent previous) async {
     if (_opening || _deleting.contains(previous.key)) return;
+    if (!DramaFeaturePreferences.allowsKind(previous.item.kind)) {
+      _message(DramaFeaturePreferences.hiddenReason);
+      return;
+    }
     _opening = true;
     try {
       // Recheck on tap: another page or the OS may have removed the files.
@@ -318,6 +323,10 @@ class _LibraryCachedViewState extends State<LibraryCachedView>
       }
       final entry = matches.first;
       final item = entry.item;
+      if (!DramaFeaturePreferences.allowsKind(item.kind)) {
+        _message(DramaFeaturePreferences.hiddenReason);
+        return;
+      }
       if (item.kind == 'manga') {
         if (entry.cachedIds.isEmpty) {
           _message('尚无完整缓存章节，请联网后重新下载');

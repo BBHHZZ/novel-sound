@@ -98,7 +98,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    DramaFeaturePreferences.instance.enabled.addListener(_onDramaChanged);
+    DramaFeaturePreferences.visibility.addListener(_onDramaChanged);
     unawaited(AudioToneCatalog.instance.load());
     unawaited(ClassicShelfHeaderPreferences.instance.load());
     if (isWindowsDesktop) DesktopShellState.enterSettings();
@@ -110,7 +110,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
-    DramaFeaturePreferences.instance.enabled.removeListener(_onDramaChanged);
+    DramaFeaturePreferences.visibility.removeListener(_onDramaChanged);
     if (isWindowsDesktop) DesktopShellState.exitSettings();
     _search.dispose();
     super.dispose();
@@ -1024,29 +1024,38 @@ class _SettingsPageState extends State<SettingsPage> {
     ),
   );
 
+  String get _dramaDescription => einkModeNotifier.value
+      ? DramaFeaturePreferences.hiddenReason
+      : '关闭后隐藏短剧和漫剧入口';
+
   SettingsItem _dramaFeatureItem() => SettingsItem(
     icon: LucideIcons.clapperboard,
     title: '短剧功能',
-    subtitle: '关闭后隐藏短剧和漫剧入口',
-    rowBuilder: (context) => ValueListenableBuilder<bool>(
-      valueListenable: DramaFeaturePreferences.instance.enabled,
-      builder: (context, enabled, _) => SettingsToggleRow(
+    subtitle: _dramaDescription,
+    rowBuilder: (context) => ListenableBuilder(
+      listenable: Listenable.merge([
+        DramaFeaturePreferences.visibility,
+        einkModeNotifier,
+      ]),
+      builder: (context, _) => SettingsToggleRow(
         icon: LucideIcons.clapperboard,
         title: '短剧功能',
-        description: '关闭后隐藏短剧和漫剧入口',
+        description: _dramaDescription,
         optimistic: false,
-        value: enabled,
-        onChanged: (value) async {
-          try {
-            await DramaFeaturePreferences.instance.setEnabled(value);
-          } catch (_) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(const SnackBar(content: Text('短剧设置保存失败，请重试')));
-            }
-          }
-        },
+        value: DramaFeaturePreferences.visible,
+        onChanged: einkModeNotifier.value
+            ? null
+            : (value) async {
+                try {
+                  await DramaFeaturePreferences.instance.setEnabled(value);
+                } catch (_) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('短剧设置保存失败，请重试')),
+                    );
+                  }
+                }
+              },
       ),
     ),
   );
@@ -1222,10 +1231,10 @@ class _SettingsPageState extends State<SettingsPage> {
     rowBuilder: (context) => ListenableBuilder(
       listenable: Listenable.merge([
         StartupPreferences.instance.defaultPage,
-        DramaFeaturePreferences.instance.enabled,
+        DramaFeaturePreferences.visibility,
       ]),
       builder: (context, _) {
-        final showDrama = DramaFeaturePreferences.instance.enabled.value;
+        final showDrama = DramaFeaturePreferences.visible;
         final effective = StartupPreferences.instance.resolveDefaultPage(
           dramaEnabled: showDrama,
         );
