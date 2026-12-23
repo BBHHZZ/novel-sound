@@ -9,6 +9,7 @@ import 'package:fqapp/pages/sync_setup_page.dart';
 import 'package:fqapp/pages/webdav_sync_page.dart';
 import 'package:fqapp/services/sync/sync_settings_store.dart';
 import 'package:fqapp/services/sync/sync_setup_session.dart';
+import 'package:fqapp/services/sync/sync_transport.dart';
 
 import 'support/secure_key_storage_mock.dart';
 
@@ -138,6 +139,44 @@ void main() {
         host.startsWith('DAV.') ? findsOneWidget : findsNothing,
       );
     }
+  });
+
+  testWidgets('small screen shows save failure without scrolling again', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = _DeniedSyncStore();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SyncSetupPage(
+          provider: 'webdav-compat',
+          store: store,
+          openSession: (values) async => _FakeSyncSession(values),
+          login: (_) async => null,
+        ),
+      ),
+    );
+    for (final label in ['登录并继续', '使用此目录', '保存并启用']) {
+      final button = find.text(label);
+      if (button.hitTestable().evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          button,
+          110,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    expect(store.configured, isEmpty);
+    expect(find.byType(SyncSetupPage), findsOneWidget);
+    final error = find.textContaining('目录不可写');
+    expect(error.hitTestable(), findsOneWidget);
+    expect(tester.getRect(error).bottom, lessThanOrEqualTo(568));
   });
 
   group('WebDAV skip HTTPS certificate verification UI', () {
@@ -390,6 +429,13 @@ class _FakeSyncStore extends ChangeNotifier implements SyncSettingsStore {
 
   @override
   Future<void> sync() async {}
+}
+
+class _DeniedSyncStore extends _FakeSyncStore {
+  @override
+  Future<void> configure(Map<String, String> config) async {
+    throw const SyncFailure('WebDAV 写入失败（HTTP 403），目录不可写，请选择有写入权限的独立文件夹');
+  }
 }
 
 class _FakeSyncSession implements SyncSetupSession {

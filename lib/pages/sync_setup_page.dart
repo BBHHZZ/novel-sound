@@ -42,6 +42,7 @@ class _SyncSetupPageState extends State<SyncSetupPage> {
       domain = TextEditingController(),
       weiyunToken = TextEditingController(),
       folderName = TextEditingController(text: defaultSyncFolderName);
+  final _scroll = ScrollController();
   SyncSetupSession? session;
   Map<String, String>? selection;
   WebDavSyncPreview? preview;
@@ -134,6 +135,7 @@ class _SyncSetupPageState extends State<SyncSetupPage> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     address.removeListener(_onAddressChanged);
     for (final controller in [
       address,
@@ -179,6 +181,12 @@ class _SyncSetupPageState extends State<SyncSetupPage> {
               ? failure.message
               : '操作未完成，请检查连接或重新登录',
         );
+        if (isWebDavProvider(provider)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || error == null || !_scroll.hasClients) return;
+            _scroll.jumpTo(_scroll.position.maxScrollExtent);
+          });
+        }
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -359,6 +367,7 @@ class _SyncSetupPageState extends State<SyncSetupPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 640),
             child: ListView(
+              controller: _scroll,
               padding: const EdgeInsets.all(16),
               children: [
                 if (step != 0 || provider != 'weiyun') ...[
