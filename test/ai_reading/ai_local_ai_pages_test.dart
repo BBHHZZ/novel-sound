@@ -19,6 +19,7 @@ import 'package:fqapp/services/ai_reading/ai_store.dart';
 import 'package:fqapp/services/app_theme.dart';
 import 'package:fqapp/services/imported_book_store.dart';
 import 'package:fqapp/services/reader_style_store.dart';
+import 'package:fqapp/widgets/settings/settings_widgets.dart';
 
 import '../support/secure_key_storage_mock.dart';
 import '../support/temp_dir.dart';
@@ -39,6 +40,7 @@ AiFeedbackCase _feedback({
   required String chapterId,
   required AiChapterSnapshot snapshot,
   required String feedbackId,
+  String comment = '',
 }) {
   final paragraphIndex = snapshot.paragraphs.indexWhere((p) => p.isNotEmpty);
   final paragraph = snapshot.paragraphs[paragraphIndex];
@@ -58,7 +60,7 @@ AiFeedbackCase _feedback({
     ),
     kind: AiFeedbackKind.missedChange,
     assertion: const AiFeedbackAssertion(type: 'manual_review'),
-    comment: '',
+    comment: comment,
     caseRevision: 1,
     history: const [],
     status: AiFeedbackStatus.active,
@@ -165,6 +167,7 @@ void main() {
       chapterId: chapter.itemId,
       snapshot: snapshot,
       feedbackId: 'local-feedback',
+      comment: '本地书反馈验证',
     );
     await tester.runAsync(
       () => AiStore.instance.putAggregate(
@@ -210,6 +213,20 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
+    final detailSheet = find.byType(AiFeedbackDetailSheet);
+    final fieldsCard = find
+        .descendant(of: detailSheet, matching: find.byType(SettingsGroupCard))
+        .first;
+    final cardRect = tester.getRect(fieldsCard);
+    final chapterValue = tester.getRect(
+      find.descendant(of: detailSheet, matching: find.text(chapter.title)),
+    );
+    final commentValue = tester.getRect(
+      find.descendant(of: detailSheet, matching: find.text('本地书反馈验证')),
+    );
+    // 字段值统一贴齐右侧：无箭头行距卡片右缘 16dp，有箭头行再让出图标与间距。
+    expect(cardRect.right - chapterValue.right, closeTo(16, 1.5));
+    expect(cardRect.right - commentValue.right, closeTo(36, 1.5));
     expect(find.text('本章正文不可用，无法打开详情；可用右侧菜单归档或删除。'), findsNothing);
     expect(tester.takeException(), isNull);
   });

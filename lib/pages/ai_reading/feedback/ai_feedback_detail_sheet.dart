@@ -178,9 +178,8 @@ class _AiFeedbackDetailSheetState extends State<AiFeedbackDetailSheet> {
 
   void _snack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _run(Future<void> Function() action, {String? success}) async {
@@ -962,7 +961,7 @@ class _FieldRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            Flexible(
+            Expanded(
               flex: 5,
               child: Text(
                 value,
