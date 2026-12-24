@@ -2129,8 +2129,10 @@ class _AudioPlaybackController extends ChangeNotifier
       _publishReadAlong();
       if (resume && _wantPlay) {
         await _play(player, generation);
-        if (!_current(generation, player) || seekGeneration != _seekGeneration)
+        if (!_current(generation, player) ||
+            seekGeneration != _seekGeneration) {
           return;
+        }
       }
       await _persistProgress();
       _syncForeground(seeked: true);
