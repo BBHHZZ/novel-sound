@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/shell_layout.dart';
 import '../services/app_build_info.dart';
 import '../services/app_theme.dart';
 import '../services/renderer_capabilities.dart';
@@ -69,6 +70,8 @@ import '../services/app_locale_service.dart';
 import 'language_settings_page.dart';
 import 'theme_page.dart';
 import 'appearance_page.dart';
+import 'shell_layout_page.dart';
+import 'book_cover_settings_page.dart';
 import 'reader_preferences_page.dart';
 import 'ai_reading/settings/ai_settings_page.dart';
 
@@ -253,6 +256,28 @@ class _SettingsPageState extends State<SettingsPage> {
           SettingsCategorySection(
             title: '显示与布局',
             items: [
+              SettingsItem(
+                icon: CupertinoIcons.square_grid_2x2,
+                title: '界面布局',
+                subtitle: '导航顺序、底栏与书架顶栏',
+                keywords: const ['导航排序', '悬浮底栏', '隐藏首页', '搜索位置', '继续阅读'],
+                onTap: (context, _) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ShellLayoutPage()),
+                ),
+              ),
+              SettingsItem(
+                icon: CupertinoIcons.photo,
+                title: '封面设置',
+                subtitle: '日夜模板、封面图集与加载规则',
+                keywords: const ['默认封面', '文字封面', '封面形状', '仅 Wi-Fi'],
+                onTap: (context, _) => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const BookCoverSettingsPage(),
+                  ),
+                ),
+              ),
               _effectsItem(),
               _themeTransitionItem(),
               if (!AppStyleTokens.of(context).isArchive)
@@ -1285,22 +1310,24 @@ class _SettingsPageState extends State<SettingsPage> {
     rowBuilder: (context) => ListenableBuilder(
       listenable: Listenable.merge([
         StartupPreferences.instance.defaultPage,
+        ShellLayoutStore.instance,
         DramaFeaturePreferences.visibility,
       ]),
       builder: (context, _) {
-        final showDrama = DramaFeaturePreferences.visible;
-        final effective = StartupPreferences.instance.resolveDefaultPage(
-          dramaEnabled: showDrama,
+        final tabs = ShellLayoutStore.instance.value.visibleIds(
+          DramaFeaturePreferences.visible,
         );
+        final effective = StartupPreferences.instance.resolveDefaultPage();
         return GlassSettingMenu<StartupPage>(
           key: const ValueKey('settings-startup-default-page'),
           icon: CupertinoIcons.home,
           label: '启动默认页',
-          value: effective,
+          value: StartupPreferences.instance.defaultPage.value,
+          valueLabel: effective.label,
           options: {
-            StartupPage.home: StartupPage.home.label,
+            if (tabs.contains(0)) StartupPage.home: StartupPage.home.label,
             StartupPage.shelf: StartupPage.shelf.label,
-            if (showDrama) StartupPage.drama: StartupPage.drama.label,
+            if (tabs.contains(1)) StartupPage.drama: StartupPage.drama.label,
           },
           reduceMotion: MediaQuery.disableAnimationsOf(context),
           onChanged: (page) => _setStartupDefaultPage(context, page),

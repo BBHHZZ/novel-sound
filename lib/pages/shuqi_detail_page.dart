@@ -601,7 +601,7 @@ class _ShuqiDetailPageState extends State<ShuqiDetailPage> {
 
   Widget _identity(BuildContext context, ShuqiBook book) {
     final scheme = Theme.of(context).colorScheme;
-    final cover = book.coverUrl.trim();
+
     final meta = [
       book.status,
       book.wordCount,
@@ -619,14 +619,12 @@ class _ShuqiDetailPageState extends State<ShuqiDetailPage> {
           child: SizedBox(
             width: coverWidth,
             height: coverWidth * 1.4,
-            child: cover.isEmpty
-                ? ColoredBox(color: scheme.surfaceContainerHighest)
-                : Image.network(
-                    cover,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) =>
-                        ColoredBox(color: scheme.surfaceContainerHighest),
-                  ),
+            child: ShelfCoverImage(
+              item: book.toMediaItem(),
+              width: coverWidth,
+              height: coverWidth * 1.4,
+              fallback: ColoredBox(color: scheme.surfaceContainerHighest),
+            ),
           ),
         );
         final info = Column(
