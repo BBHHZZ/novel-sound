@@ -10,6 +10,8 @@ import 'package:fqapp/services/chapter_text_formatter.dart';
 import 'package:fqapp/services/listening_session.dart';
 import 'package:fqapp/services/narration_sentence.dart';
 import 'package:fqapp/services/system_tts.dart';
+import 'package:fqapp/services/reader_epub_document.dart';
+import 'package:fqapp/services/audio_playback_choice.dart';
 import 'package:fqapp/services/desktop_platform.dart';
 import 'package:fqapp/services/platform_capabilities.dart';
 import 'package:fqapp/services/native_player.dart';
@@ -135,6 +137,7 @@ void main() {
     Future<void> Function()? gate,
     String text = '正文。',
     String chapterTitle = '第一章',
+    EpubChapterIndex? outline,
     Future<String> Function(Chapter)? loader,
     TextReplacementStore? replacements,
   }) => SystemTtsPlayback(
@@ -148,6 +151,7 @@ void main() {
       startIndex: 0,
       localOnly: true,
       initialContent: ChapterContent.fromPlainText(text),
+      outline: outline,
       textLoader: loader,
       replacementStore: replacements,
     ),
@@ -1140,6 +1144,64 @@ void main() {
       expect(nextSentenceRange('甲。\n ', 2, maxLength: 300), isNull);
     });
   });
+
+  testWidgets(
+    'EPUB chapter timer stops inside a section and resume keeps source coordinates',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final outline = EpubChapterIndex.decode([
+        {
+          'label': '甲章',
+          'chapterId': 'c1',
+          'sectionIndex': 0,
+          'start': 3,
+          'end': 6,
+        },
+        {
+          'label': '乙章',
+          'chapterId': 'c1',
+          'sectionIndex': 0,
+          'start': 6,
+          'end': 8,
+        },
+      ])!;
+      final playback = session(
+        text: '甲。\n乙。',
+        chapterTitle: '上编',
+        outline: outline,
+      );
+      try {
+        playback.start();
+        await tester.pump();
+        expect(playback.directory.length, 2);
+        expect(playback.chapterTitle, '甲章');
+        expect(playback.spokenText.trim(), '甲。');
+        playback.setSleepTimer(const SleepTimerChoice.endOfChapter());
+        final first = spoken().single.arguments as Map;
+        await event({'type': 'done', 'id': first['id']});
+        await tester.pump();
+        expect(playback.completed, isTrue);
+        expect(playback.wantPlay, isFalse);
+        await playback.resume();
+        await tester.pump();
+        expect(playback.chapterTitle, '乙章');
+        expect(playback.spokenText, '乙。');
+        expect(playback.physicalSpokenOffset, 6);
+        expect(playback.chapter.itemId, 'c1');
+        final second = spoken().last.arguments as Map;
+        await event({'type': 'start', 'id': second['id']});
+        await tester.pump();
+        expect(ListeningSession.instance.sentenceSourceRange, (
+          start: 6,
+          end: 8,
+        ));
+        await playback.openDirectoryEntry(0);
+        expect(playback.directoryIndex, 0);
+      } finally {
+        await playback.close();
+      }
+    },
+  );
 
   testWidgets('one utterance per sentence drives the highlight', (
     tester,

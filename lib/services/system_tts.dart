@@ -32,6 +32,7 @@ import 'ios_audio_session.dart';
 import 'reader_style_store.dart';
 import 'reader_chapter_order.dart';
 import 'reader_history.dart';
+import 'reader_epub_document.dart';
 import 'shuqi_reader_source.dart';
 import 'library_store.dart';
 import 'legado_http_tts_rule.dart';
@@ -353,6 +354,8 @@ class SystemTtsBook {
     required List<Chapter> chapters,
     required this.startIndex,
     required this.initialContent,
+    this.outline,
+    this.initialSourceOffset,
     this.startOffset = 0,
     this.localOnly = false,
     this.textLoader,
@@ -379,6 +382,8 @@ class SystemTtsBook {
   final List<Chapter> chapters;
   final int startIndex;
   final ChapterContent initialContent;
+  final EpubChapterIndex? outline;
+  final int? initialSourceOffset;
   final int startOffset;
   final bool localOnly;
   final Future<String> Function(Chapter)? textLoader;
@@ -577,7 +582,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> applyRoles(NarrationRoles draft) async {
     if (closed ||
         isHttpTts ||
-        draft.chapterId != chapter.itemId ||
+        draft.chapterId != speechId ||
         draft.bookId != book.bookId ||
         draft.text != _text ||
         draft.engine != _engine) {
@@ -585,7 +590,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     }
     final original = _roles;
     await draft.save();
-    if (closed || original != _roles || draft.chapterId != chapter.itemId) {
+    if (closed || original != _roles || draft.chapterId != speechId) {
       return;
     }
     _roles = draft;
@@ -978,6 +983,114 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   BackendRequest? _loadRequest;
   TextReplacementCancellation? _replacementCancellation;
 
+  ReaderEpubNavigationNode? _logical;
+  int _spokenBase = 0;
+  int _fullSpeechLength = 0;
+  int get physicalSpokenOffset => _spokenBase + _offset;
+  String get chapterTitle => _logical?.label ?? chapter.title;
+
+  // The media session and reader always address the original chapter. The
+  // player controls use separate identities for ranges sharing that chapter.
+  late final List<Chapter>? _logicalDirectory = book.outline?.readable
+      .map(
+        (node) => Chapter(
+          itemId: '${node.chapterId}#${node.start}',
+          title: node.label,
+          volumeName: '',
+          wordCount: node.words,
+        ),
+      )
+      .toList(growable: false);
+  List<Chapter> get directory =>
+      _logical == null ? _chapters : _logicalDirectory!;
+  int get directoryIndex =>
+      _logical == null ? index : book.outline!.readableIndex(_logical!);
+  String get directoryId => directory[directoryIndex].itemId;
+  String get speechId => _logical == null
+      ? chapter.itemId
+      : '${chapter.itemId}@${_logical!.start}';
+
+  Future<void> openDirectoryEntry(int target) async {
+    if (target < 0 || target >= directory.length) return;
+    if (_logical == null) return openChapter(target);
+    final node = book.outline!.readable[target];
+    final i = _chapters.indexWhere((c) => c.itemId == node.chapterId);
+    if (i >= 0) await openChapter(i, sourceOffset: node.start);
+  }
+
+  // Translate the complete physical section's source coordinates in one pass.
+  // Images and code occupy source space but do not enter the spoken text.
+  void _selectSpeechRange(
+    int section,
+    TextReplacementResult display,
+    int? sourceOffset,
+  ) {
+    final outline = book.outline;
+    if (outline == null) return;
+    final entries = outline.section(section);
+    if (entries.isEmpty) return;
+    if (entries.first.sectionIndex != section) {
+      _logical = entries.first;
+      if (_spokenTitleLength > 0 && _fullSpeechLength > _spokenTitleLength) {
+        _spokenBase = _spokenTitleLength + 1;
+        _text = _text.substring(_spokenBase);
+        _offset = (_offset - _spokenBase).clamp(0, _text.length);
+      }
+      return;
+    }
+    final title = chapter.title;
+    final source = display.source;
+    final body = source.withoutLeadingTitle(title).blocks;
+    var raw = title.isEmpty ? 0 : title.length + 1;
+    var spoken = _spokenTitleLength == 0 ? 0 : _spokenTitleLength + 1;
+    var blockIndex = 0;
+    final positions = <int, int>{0: 0};
+    final boundaries = <int>{
+      for (final entry in entries) entry.start!,
+      ?sourceOffset,
+    }.toList()..sort();
+    var cursor = 0;
+    for (final block in body) {
+      while (blockIndex < source.blocks.length &&
+          !identical(source.blocks[blockIndex], block)) {
+        blockIndex++;
+      }
+      if (blockIndex >= display.content.blocks.length) return;
+      final shown = display.content.blocks[blockIndex];
+      final end = raw + block.readerText.length;
+      while (cursor < boundaries.length && boundaries[cursor] <= end) {
+        final boundary = boundaries[cursor++];
+        if (boundary == 0) continue;
+        final local = (boundary - raw).clamp(0, block.readerText.length);
+        final delta = shown is ChapterParagraph
+            ? display.paragraphMaps[blockIndex]?.toDisplay(
+                    local,
+                    bias: TextBoundaryBias.start,
+                  ) ??
+                  local
+            : 0;
+        positions[boundary] = (spoken + delta).clamp(0, _text.length);
+      }
+      if (shown is ChapterParagraph) spoken += shown.text.length + 1;
+      raw = end + 1;
+      blockIndex++;
+    }
+    if (sourceOffset != null) _offset = positions[sourceOffset] ?? _offset;
+    final active = sourceOffset == null
+        ? entries.lastWhere(
+            (e) => (positions[e.start] ?? _text.length) <= _offset,
+            orElse: () => entries.first,
+          )
+        : outline.at(section, sourceOffset)!;
+    final start = positions[active.start] ?? 0;
+    final end = positions[active.end] ?? _text.length;
+    if (end <= start) return;
+    _logical = active;
+    _spokenBase = start;
+    _text = _text.substring(start, end);
+    _offset = (_offset - start).clamp(0, _text.length);
+  }
+
   Chapter get chapter => _chapters[index];
   int get spokenOffset => _offset;
   bool get canSeekSentence =>
@@ -1092,9 +1205,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           case 'playPause':
             unawaited(toggle());
           case 'prev':
-            unawaited(openChapter(index - 1));
+            unawaited(openDirectoryEntry(directoryIndex - 1));
           case 'next':
-            unawaited(openChapter(index + 1));
+            unawaited(openDirectoryEntry(directoryIndex + 1));
           case 'stop':
             onStop();
         }
@@ -1105,10 +1218,15 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           ? _seekSpeech
           : null,
     );
-    unawaited(_startOrdered(resumeAt?.offset ?? book.startOffset));
+    unawaited(
+      _startOrdered(
+        resumeAt?.offset ?? book.startOffset,
+        resumeAt == null ? book.initialSourceOffset : null,
+      ),
+    );
   }
 
-  Future<void> _startOrdered(int startOffset) async {
+  Future<void> _startOrdered(int startOffset, int? sourceOffset) async {
     try {
       if (supportsMix) _mix = await NarrationMix.load(book.bookId);
       await ReaderChapterOrder.instance.load();
@@ -1130,7 +1248,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       _historyTimer = Timer.periodic(const Duration(seconds: 5), (_) {
         if (wantPlay && !loading) unawaited(_persistProgress());
       });
-      await openChapter(index, offset: startOffset);
+      await openChapter(index, offset: startOffset, sourceOffset: sourceOffset);
     } catch (e) {
       if (!closed) await _fail(e);
     }
@@ -1154,7 +1272,11 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     await _persistProgress();
   }
 
-  Future<void> openChapter(int next, {int offset = 0}) async {
+  Future<void> openChapter(
+    int next, {
+    int offset = 0,
+    int? sourceOffset,
+  }) async {
     IosAudioSession.cancelInterruption(_mediaOwner);
     if (closed || next < 0 || next >= _chapters.length) return;
     final target = _chapters[next];
@@ -1176,6 +1298,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     completed = false;
     error = null;
     index = next;
+    _logical = null;
+    _spokenBase = 0;
     _text = '';
     _roles = null;
     _spokenTitleLength = 0;
@@ -1214,6 +1338,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       );
       _text = spoken.text;
       _spokenTitleLength = spoken.titleLength;
+      _fullSpeechLength = _text.length;
+      _selectSpeechRange(sourceIndex, content, sourceOffset);
       if (_text.trim().isEmpty) throw StateError('本章没有可朗读的文字');
       if ((isAndroidPlatform || isIOSPlatform) && !isHttpTts) {
         _estimatedDurationMs = _estimateSpeechMs(_text);
@@ -1291,12 +1417,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     if (!isHttpTts && _roles == null) {
-      final script = NarrationRoles(
-        book.bookId,
-        chapter.itemId,
-        _text,
-        _engine,
-      );
+      final script = NarrationRoles(book.bookId, speechId, _text, _engine);
       await script.load();
       if (!_current(token)) return;
       _roles = script;
@@ -1327,7 +1448,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   void seekToSentence(String chapterId, int offset) {
     if (!canSeekSentence ||
         !_allowed ||
-        chapter.itemId != chapterId ||
+        speechId != chapterId ||
         _sampleId != null) {
       return;
     }
@@ -1735,7 +1856,16 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _advance(int token) async {
     if (!_current(token)) return;
-    final last = index + 1 >= _chapters.length;
+    final extra = _logical?.continuations;
+    if (extra != null && extra.isNotEmpty) {
+      final nextPart = extra.indexOf(canonicalIndex) + 1;
+      if (nextPart < extra.length) {
+        final id = book.chapters[extra[nextPart]].itemId;
+        await openChapter(_chapters.indexWhere((c) => c.itemId == id));
+        return;
+      }
+    }
+    final last = directoryIndex + 1 >= directory.length;
     final counting = _sleepChoice.chapters != null;
     _sleepChoice = _sleepChoice.afterChapter(isLast: last);
     if (last || (counting && _sleepChoice.isOff)) {
@@ -1744,7 +1874,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       await pause();
       return;
     }
-    await openChapter(index + 1);
+    await openDirectoryEntry(directoryIndex + 1);
   }
 
   void _event(dynamic value) {
@@ -1839,8 +1969,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     if (closed || wantPlay || !_allowed) return;
     _pendingFocusResume = false;
     _resumeOnFocusGain = false;
-    if (completed && index + 1 < _chapters.length) {
-      await openChapter(index + 1);
+    if (completed && directoryIndex + 1 < directory.length) {
+      await openDirectoryEntry(directoryIndex + 1);
       return;
     }
     if (_text.isEmpty) {
@@ -1954,16 +2084,17 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     final body = source.withoutLeadingTitle(rawTitle);
     var sourceStart = rawTitle.isEmpty ? 0 : rawTitle.length + 1;
     var spokenStart = hasTitle
-        ? (_text.length > _spokenTitleLength
+        ? (_fullSpeechLength > _spokenTitleLength
               ? _spokenTitleLength + 1
-              : _text.length)
+              : _fullSpeechLength)
         : 0;
     var sourceOffset = sourceStart;
     var found = false;
-    if (hasTitle && _offset <= _spokenTitleLength) {
-      sourceOffset = _offset >= _spokenTitleLength
+    final absolute = physicalSpokenOffset;
+    if (hasTitle && absolute <= _spokenTitleLength) {
+      sourceOffset = absolute >= _spokenTitleLength
           ? rawTitle.length
-          : _offset.clamp(0, rawTitle.length);
+          : absolute.clamp(0, rawTitle.length);
       found = true;
     }
     var sourceCursor = 0;
@@ -1984,8 +2115,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         }
         final shown = display.content.blocks[originalIndex] as ChapterParagraph;
         final end = spokenStart + shown.text.length;
-        if (!found && _offset <= end) {
-          final local = (_offset - spokenStart).clamp(0, shown.text.length);
+        if (!found && absolute <= end) {
+          final local = (absolute - spokenStart).clamp(0, shown.text.length);
           sourceOffset =
               sourceStart +
               (display.paragraphMaps[originalIndex]?.toSource(
@@ -2018,15 +2149,24 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       'chapterId': chapter.itemId,
       'episode': index,
       'chapterCount': _chapters.length,
+      if (_logical != null) ...book.outline!.history(_logical!),
       'positionVersion': 2,
       'textOffset': position.offset,
       'sourceTextLength': position.length,
       'position': 0.0,
       'maxScroll': 0.0,
-      'progress':
-          (index +
-              (position.length > 0 ? position.offset / position.length : 0)) /
-          _chapters.length,
+      'progress': _logical != null
+          ? book.outline!.progress(
+              _logical!,
+              chapter.itemId,
+              position.offset,
+              position.length,
+            )
+          : (index +
+                    (position.length > 0
+                        ? position.offset / position.length
+                        : 0)) /
+                _chapters.length,
       'time': DateTime.now().millisecondsSinceEpoch,
     };
     final operation = _historyWrites.then((_) async {
@@ -2051,7 +2191,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     final hasTitle = _spokenTitleLength > 0;
     final titleSpokenEnd = !hasTitle
         ? 0
-        : (_text.length > _spokenTitleLength
+        : (_fullSpeechLength > _spokenTitleLength
               ? _spokenTitleLength + 1
               : _spokenTitleLength);
     int? mappedStart;
@@ -2129,19 +2269,25 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       pieceEnd: _pieceEnd,
       precise: _rangeCapable || _rangeSeen,
     );
+    final absoluteRange = spokenRange == null
+        ? null
+        : (
+            start: spokenRange.start + _spokenBase,
+            end: spokenRange.end + _spokenBase,
+          );
     ListeningSession.instance.update(
       bookId: book.bookId,
       chapterId: chapter.itemId,
-      chapterTitle: chapter.title,
+      chapterTitle: chapterTitle,
       position: Duration.zero,
       duration: Duration.zero,
       playing: wantPlay && !loading && error == null,
       seeked: seeked,
       textProgress: progress,
       textReplacementRevision: book.replacementSnapshot.revision,
-      sentenceRange: spokenRange,
+      sentenceRange: absoluteRange,
       spokenTitleLength: _spokenTitleLength,
-      sentenceSourceRange: _sourceRangeForSpoken(spokenRange),
+      sentenceSourceRange: _sourceRangeForSpoken(absoluteRange),
     );
     if (completed) ListeningSession.instance.markCompleted();
     notifyListeners();
@@ -2166,7 +2312,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   int get _estimatedPositionMs => (progress * _estimatedDurationMs).round();
 
   String get _notificationChapter {
-    final title = chapter.title.trim();
+    final title = chapterTitle.trim();
     if (title.isEmpty && chapter.hasKnownIndex) return '第${index + 1}章';
     return title;
   }
@@ -2206,7 +2352,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           title: book.title,
           episode: isAndroidPlatform
               ? _notificationChapter
-              : '系统朗读 · ${chapter.title}',
+              : '系统朗读 · $chapterTitle',
           positionMs: _estimatedPositionMs,
           seekEnabled: isIOSPlatform
               ? !loading && _canSeekSpeech
@@ -2218,8 +2364,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           coverUrl: book.coverUrl,
           playing: wantPlay && !loading && error == null,
           playWhenReady: wantPlay && error == null && !completed,
-          hasPrev: index > 0,
-          hasNext: index + 1 < _chapters.length,
+          hasPrev: directoryIndex > 0,
+          hasNext: directoryIndex + 1 < directory.length,
         );
       }
     });

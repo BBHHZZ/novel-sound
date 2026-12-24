@@ -158,6 +158,8 @@ extension _ReaderPageListeningLaunch on _ReaderPageState {
           chapterId,
         ),
         initialContent: content,
+        outline: _epubOutline,
+        initialSourceOffset: textId == null ? _currentEpubEntry?.start : null,
         replacementSnapshot: effectiveSnapshot,
         replacementStore: _replacementStore,
         replacementContext: bookContext,

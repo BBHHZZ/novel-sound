@@ -742,6 +742,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     // Keep the tie so an immediate return to audio still has the exact second.
     final saved = _savedPosition;
     final sourceOffset = layout?.sourceOffsetForDisplay(offset) ?? offset;
+    final logical = _epubEntryAt(chapterId, sourceOffset);
     final previous = _listeningCheckpoint;
     if (createHistory) {
       final time = saved?['time'];
@@ -774,6 +775,7 @@ extension _ReaderPageProgress on _ReaderPageState {
       if (source != 'fanqie') ...{'contentId': contentId, 'source': source},
       'chapterId': chapterId,
       'episode': index,
+      if (logical != null) ..._epubOutline!.history(logical),
       // 总章数：书架靠「第 N/M 章」区分「读到末尾」与「全书读完」
       // （issue #110 第 3 条）。官方存的是 itemCounts，见 ChaseUpdateModel。
       'chapterCount': _chapters.length,
@@ -817,6 +819,15 @@ extension _ReaderPageProgress on _ReaderPageState {
   }
 
   double _chapterProgress({double? position, double? maxScroll, int? index}) {
+    final current = _currentEpubEntry;
+    if (current != null && (index == null || index == _index)) {
+      return _epubOutline!.progress(
+        current,
+        _chapter.itemId,
+        _chapterLayout?.sourceOffsetForDisplay(_textOffset) ?? 0,
+        _chapterLayout?.sourceTextLength ?? 0,
+      );
+    }
     if (_chapters.isEmpty) return 0;
     if (_nativeEpub) {
       final layout = _chapterLayout;
@@ -872,6 +883,12 @@ extension _ReaderPageProgress on _ReaderPageState {
     bool startAtEnd = false,
     bool fromGesture = false,
   }) async {
+    if (!startAtEnd &&
+        !fromGesture &&
+        !_autoReadCommitting &&
+        _currentEpubEntry != null) {
+      return _selectLogicalChapter(_logicalIndex - 1);
+    }
     final automatic = _autoReadCommitting;
     final autoReadRevision = _autoReadRevision;
     if (!_autoReadCommitting) {
@@ -913,6 +930,9 @@ extension _ReaderPageProgress on _ReaderPageState {
   }
 
   Future<void> _next({bool fromGesture = false}) async {
+    if (!fromGesture && !_autoReadCommitting && _currentEpubEntry != null) {
+      return _selectLogicalChapter(_logicalIndex + 1);
+    }
     final automatic = _autoReadCommitting;
     final autoReadRevision = _autoReadRevision;
     if (!_autoReadCommitting) {

@@ -197,7 +197,12 @@ extension _ReaderToc on _ReaderPageState {
     onResplitToc: _isLocalTxtBook
         ? () => unawaited(_openTxtTocResplit())
         : null,
-    epubNavigation: _epubDocument?.navigation ?? const [],
+    epubOutline: _epubOutline,
+    currentEpubEntry: _currentEpubEntry,
+    epubNavigation:
+        _epubOutline?.roots ??
+        (_nativeEpub ? _epubDocument?.navigation : null) ??
+        const [],
     onEpubNavigationSelected:
         onEpubNavigation ?? (entry) => unawaited(_openEpubNavigation(entry)),
     canExportOriginalTxt: _isLocalTxtBook,

@@ -440,7 +440,10 @@ class _AudioPlaybackScopeState extends State<AudioPlaybackScope> {
       }
       final resumeAt = replacing == null
           ? null
-          : (index: replacing.canonicalIndex, offset: replacing.spokenOffset);
+          : (
+              index: replacing.canonicalIndex,
+              offset: replacing.physicalSpokenOffset,
+            );
       await _closeCurrent();
       await _closeTts();
       if (!mounted) return false;

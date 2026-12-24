@@ -34,8 +34,45 @@ extension _ReaderPageEpub on _ReaderPageState {
             : null)
       : _chapterLayout?.pages.length;
 
+  EpubChapterIndex? get _epubOutline => _epubDocument?.outline;
+
+  ReaderEpubNavigationNode? _epubEntryAt(String id, int offset) {
+    final outline = _epubOutline;
+    if (outline == null) return null;
+    return outline.forChapter(id, offset);
+  }
+
+  ReaderEpubNavigationNode? get _currentEpubEntry {
+    if (_epubOutline == null || _chapters.isEmpty) return null;
+    final offset = _nativeEpub && _epubPositionChapterId == _chapter.itemId
+        ? _epubPosition?.textOffset
+        : _chapterLayout?.sourceOffsetForDisplay(_textOffset);
+    return _epubEntryAt(_chapter.itemId, offset ?? 0);
+  }
+
+  int get _logicalIndex {
+    final entry = _currentEpubEntry;
+    return entry == null ? _index : _epubOutline!.readableIndex(entry);
+  }
+
+  int get _logicalCount => _currentEpubEntry == null
+      ? _chapters.length
+      : _epubOutline!.readable.length;
+  bool get _canPrevChapter => _logicalIndex > 0 && !_loading;
+  bool get _canNextChapter => _logicalIndex + 1 < _logicalCount && !_loading;
+
+  Future<void> _selectLogicalChapter(int target) async {
+    if (_currentEpubEntry == null) return _jumpToChapter(target);
+    final entries = _epubOutline!.readable;
+    if (target < 0 || target >= entries.length || _changingChapter) return;
+    _pauseListenFollow();
+    _pauseAutoTurn();
+    _finishChapterPreview();
+    await _openEpubNavigation(entries[target]);
+  }
+
   Future<void> _loadEpubConfiguration() async {
-    if (!_isEpub || kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    if (!_isEpub || kIsWeb) {
       return;
     }
     _epubFeatures = await ReaderEpubLayoutPreferences.load(widget.bookId);
@@ -878,6 +915,24 @@ extension _ReaderPageEpub on _ReaderPageState {
         section < 0 ||
         section >= document.sections.length ||
         chapterId == null) {
+      return;
+    }
+    if (!_nativeEpub) {
+      final index = _chapters.indexWhere((c) => c.itemId == chapterId);
+      if (index < 0 || entry.start == null) return;
+      final origin = _desktopAnchor();
+      final generation = ++_readerNavigationGeneration;
+      bool current() => mounted && _readerNavigationGeneration == generation;
+      if (index != _index) {
+        await _jumpToChapter(index, navigationGeneration: generation);
+        if (!current()) return;
+        await _awaitChapterLayoutReady();
+      }
+      final layout = _chapterLayout;
+      if (!current() || layout == null || _chapter.itemId != chapterId) return;
+      final offset = layout.displayOffsetForSource(entry.start!);
+      await _landAtOffset(offset, end: offset, isCurrent: current);
+      if (current()) _recordDesktopJump(origin);
       return;
     }
     await _goToEpubSection(chapterId, section, entry.fragment);
