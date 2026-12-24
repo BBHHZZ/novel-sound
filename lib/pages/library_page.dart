@@ -45,6 +45,7 @@ import '../services/library_store.dart';
 import '../services/media_history_store.dart';
 import '../services/plugin_manager.dart';
 import '../services/reading_progress.dart';
+import '../services/reader_chapter_order.dart';
 import '../services/rss_reader_bridge.dart';
 import '../services/shelf_group_store.dart';
 import '../services/shelf_projection.dart';
@@ -405,6 +406,7 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
   bool _visible = false;
   bool _routeVisible = true;
   final Map<String, int> _latestChapterCounts = {};
+  final _cachedPositions = <String, _ShelfChapterPosition>{};
   final _updateChecks = UpdateCheckGate();
 
   /// 离线缓存扫描结果（源限定键，如 `book:123`）。扫描完成前「已缓存」
@@ -682,13 +684,13 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
     }
     final cache = widget.cacheStore;
     try {
-      final List<CachedBookSummary> books;
+      final Set<String> bookIds;
       if (cache is ChapterCacheStore) {
-        books = await cache.books();
+        bookIds = await cache.cachedBookIds();
       } else if (cache == null) {
-        books = await ChapterCacheStore.instance.books();
+        bookIds = await ChapterCacheStore.instance.cachedBookIds();
       } else {
-        // An injected cache without the summary API cannot answer the scan;
+        // An injected cache without the book ID API cannot answer the scan;
         // mark it complete so the filter is usable with an empty set.
         if (mounted) {
           _cacheScanComplete = true;
@@ -699,9 +701,7 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
       }
       if (!mounted) return;
       _cachedContentKeys = {
-        for (final identity in books.map(
-          (summary) => bookIdentityFromReaderId(summary.book.id),
-        ))
+        for (final identity in bookIds.map(bookIdentityFromReaderId))
           ShelfIdentity.contentKeyFor(
             'book',
             identity.id,
@@ -770,6 +770,8 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
       return aMissing ? -1 : 1;
     });
     var changed = false;
+    if (books.isNotEmpty) await ReaderChapterOrder.instance.load();
+    if (!mounted) return;
     for (var index = 0; index < books.length; index++) {
       final item = books[index];
       final key = ShelfIdentity.contentKeyOf(item);
@@ -778,6 +780,23 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
           historyStorageKeyFor(item.id, 'book', source: item.source),
         );
         if (!mounted) return;
+        final id = _historyByIdentity[key]?['chapterId']?.toString();
+        _ShelfChapterPosition? position;
+        if (book != null && id != null && id.isNotEmpty) {
+          final chapters = book.chapters;
+          final index = chapters.indexWhere((c) => c.itemId == id);
+          if (index >= 0 && chapters[index].hasKnownIndex) {
+            position = (id: id, sourceIndex: index, total: chapters.length);
+          }
+        }
+        if (_cachedPositions[key] != position) {
+          if (position == null) {
+            _cachedPositions.remove(key);
+          } else {
+            _cachedPositions[key] = position;
+          }
+          changed = true;
+        }
         if (book != null &&
             book.chapters.length > (_latestChapterCounts[key] ?? 0)) {
           _latestChapterCounts[key] = book.chapters.length;
@@ -1130,6 +1149,8 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
         _historyForItem(record.item, byIdentity),
         latestChapterCount:
             _latestChapterCounts[ShelfIdentity.contentKeyOf(record.item)],
+        cachedPosition:
+            _cachedPositions[ShelfIdentity.contentKeyOf(record.item)],
         cached: _isCached(record.item),
       ),
   ];
