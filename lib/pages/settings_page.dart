@@ -70,6 +70,7 @@ import '../services/app_locale_service.dart';
 import 'language_settings_page.dart';
 import 'theme_page.dart';
 import 'appearance_page.dart';
+import 'shell_layout_page.dart';
 import 'reader_preferences_page.dart';
 import 'ai_reading/settings/ai_settings_page.dart';
 
@@ -254,6 +255,16 @@ class _SettingsPageState extends State<SettingsPage> {
           SettingsCategorySection(
             title: '显示与布局',
             items: [
+              SettingsItem(
+                icon: CupertinoIcons.square_grid_2x2,
+                title: '界面布局',
+                subtitle: '导航顺序、底栏与书架顶栏',
+                keywords: const ['导航排序', '悬浮底栏', '隐藏首页', '搜索位置', '继续阅读'],
+                onTap: (context, _) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ShellLayoutPage()),
+                ),
+              ),
               _effectsItem(),
               _themeTransitionItem(),
               if (!AppStyleTokens.of(context).isArchive)

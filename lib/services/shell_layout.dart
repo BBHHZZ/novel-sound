@@ -123,21 +123,25 @@ class ShellLayoutStore extends ValueNotifier<ShellLayout> {
   ShellLayoutStore() : super(const ShellLayout());
   static final instance = ShellLayoutStore();
   static const key = 'shell_layout_v1';
-  Future<void> _writes = Future.value();
+  Future<void>? _writes;
 
   void load(SharedPreferences prefs) =>
       value = ShellLayout.decode(prefs.get(key));
 
   Future<void> save(ShellLayout draft) {
     final encoded = draft.encode();
-    final next = _writes.then((_) async {
+    final previous = _writes;
+    final next = () async {
+      if (previous != null) await previous;
       final prefs = await SharedPreferences.getInstance();
       if (!await prefs.setString(key, encoded)) {
         throw StateError('Layout was not saved');
       }
       value = ShellLayout.decode(encoded);
+    }();
+    final pending = _writes = next.catchError((Object _) {});
+    return next.whenComplete(() {
+      if (identical(_writes, pending)) _writes = null;
     });
-    _writes = next.catchError((Object _) {});
-    return next;
   }
 }

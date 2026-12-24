@@ -101,7 +101,6 @@ import 'services/secure_key_provider.dart';
 import 'services/startup_failure.dart';
 import 'services/startup_preferences.dart';
 import 'services/shell_layout.dart';
-import 'pages/plugin_source_pages.dart' show openBookSourceSearch;
 import 'services/windows_hive_data_migration.dart';
 import 'services/windows_portable_profile.dart';
 import 'services/swipe_guide_store.dart';
@@ -112,6 +111,7 @@ import 'widgets/app_lock_gate.dart';
 import 'widgets/dock_auto_hide.dart';
 import 'widgets/root_back_coordinator.dart';
 import 'widgets/shell_dock.dart';
+import 'widgets/shell_dock_spacing.dart';
 import 'widgets/unsupported_feature_page.dart';
 import 'widgets/home/home_design.dart';
 import 'widgets/home/home_skeleton.dart';
@@ -1316,15 +1316,23 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       DramaFeaturePreferences.visible,
     );
     _dockAutoHide.reveal();
+    // Preserve the existing home fallback for the global drama/e-ink
+    // switch. A user hiding a destination in Layout goes to the shelf.
+    int fallback(int current) =>
+        current == ShellTab.drama.id &&
+            !DramaFeaturePreferences.visible &&
+            tabs.contains(ShellTab.home.id)
+        ? ShellTab.home.id
+        : ShellTab.shelf.id;
     if (isWindowsDesktop && !tabs.contains(desktopTab.value)) {
-      desktopTab.value = ShellTab.shelf.id;
+      desktopTab.value = fallback(desktopTab.value);
     }
     setState(() {
       ++_premountGeneration;
       _premount = null;
       if (tabs.contains(1) != _tabs.contains(1)) _tabCache.remove(2);
       _tabs = tabs;
-      if (!_tabs.contains(_index)) _index = ShellTab.shelf.id;
+      if (!_tabs.contains(_index)) _index = fallback(_index);
       _visitedTabs.add(_index);
       // Preserve mounted pages on reorder. Disabling the feature must
       // release the video player, even when the tab was already hidden.
@@ -1580,7 +1588,12 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                                             child: RepaintBoundary(
                                               child: TickerMode(
                                                 enabled: i == _index,
-                                                child: _tabChild(i),
+                                                child: ShellDockSpacing(
+                                                  gap: tablet
+                                                      ? 0
+                                                      : layout.bottomInset,
+                                                  child: _tabChild(i),
+                                                ),
                                               ),
                                             ),
                                           ),

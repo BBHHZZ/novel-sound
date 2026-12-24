@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../services/shell_layout.dart';
 import '../services/sync/multi_device_sync_service.dart';
 
 import 'package:flutter/foundation.dart';
@@ -23,7 +24,7 @@ import '../models/shuqi_book.dart';
 import '../services/app_log.dart';
 import '../services/app_style_tokens.dart';
 import '../services/app_theme.dart';
-import '../services/theme_package.dart';
+import '../widgets/shell_dock_spacing.dart';
 import '../services/book_open_preferences.dart';
 import '../services/book_export_service.dart';
 import '../services/book_updates.dart';
@@ -487,6 +488,7 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
       ..addListener(_presentationChanged);
     unawaited(_classicLayout.load());
     ClassicShelfHeaderPreferences.instance.addListener(_presentationChanged);
+    ShellLayoutStore.instance.addListener(_presentationChanged);
     unawaited(ClassicShelfHeaderPreferences.instance.load());
     _groupChanges = ShelfGroupStore.instance.listenable
       ..addListener(_presentationChanged);
@@ -1181,6 +1183,7 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
     _viewChanges.removeListener(_presentationChanged);
     _classicLayout.removeListener(_presentationChanged);
     ClassicShelfHeaderPreferences.instance.removeListener(_presentationChanged);
+    ShellLayoutStore.instance.removeListener(_presentationChanged);
     _groupChanges.removeListener(_presentationChanged);
     _shelfDirectReader.removeListener(_presentationChanged);
     _backCoordinator?.removeBlocker(_editBackBlocker);

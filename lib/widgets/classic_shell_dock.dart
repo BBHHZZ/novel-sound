@@ -23,6 +23,8 @@ class ClassicShellDock extends StatefulWidget {
     this.animating = false,
     this.showDrama = true,
     this.tabs,
+    this.opacity,
+    this.bottomInset = 0,
   });
 
   final int selectedIndex;
@@ -34,6 +36,8 @@ class ClassicShellDock extends StatefulWidget {
   final bool animating;
   final bool showDrama;
   final List<int>? tabs;
+  final double? opacity;
+  final double bottomInset;
 
   @override
   State<ClassicShellDock> createState() => _ClassicShellDockState();
@@ -414,7 +418,9 @@ class _ClassicShellDockState extends State<ClassicShellDock> {
     final bar = Container(
       key: const ValueKey('classic-dock-surface'),
       decoration: ShapeDecoration(
-        color: allowBlur ? surfaceColor : surfaceColor.withValues(alpha: 1),
+        color: surfaceColor.withValues(
+          alpha: eink || !allowBlur ? 1 : widget.opacity ?? surfaceColor.a,
+        ),
         shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
       ),
       foregroundDecoration: ShapeDecoration(
@@ -430,7 +436,7 @@ class _ClassicShellDockState extends State<ClassicShellDock> {
       left: false,
       right: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 8 + widget.bottomInset),
         child: Center(
           // 槽位高度约束有界（Scaffold 底栏给的是 0..屏幕高）：裸 Center 会
           // 撑满高度把 dock 顶到屏幕中央；heightFactor 限定只包住 dock 高度，

@@ -8,6 +8,7 @@ import 'package:fqapp/widgets/shell_dock.dart';
 import 'package:fqapp/pages/library_page.dart';
 import 'package:fqapp/pages/settings_page.dart';
 import 'package:fqapp/services/app_theme.dart';
+import 'package:fqapp/services/shell_layout.dart';
 import 'package:fqapp/services/drama_feature_preferences.dart';
 import 'package:fqapp/services/library_store.dart';
 import 'package:fqapp/services/shelf_group_store.dart';
@@ -47,6 +48,36 @@ void main() {
     }
   });
 
+  testWidgets(
+    'hiding the current page falls back to shelf and keeps it mounted on reorder',
+    (t) async {
+      await t.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(home: RootShell(backendStarter: () async {})),
+        ),
+      );
+      await t.pump();
+      final store = ShellLayoutStore.instance;
+      await store.save(const ShellLayout(hidden: {ShellTab.home}));
+      await t.pump();
+      expect(shellVisibleTab.value, 2);
+      final state = t.state(find.byType(LibraryPage));
+      await store.save(
+        const ShellLayout(
+          order: [
+            ShellTab.profile,
+            ShellTab.home,
+            ShellTab.shelf,
+            ShellTab.drama,
+          ],
+        ),
+      );
+      await t.pump();
+      expect(t.state(find.byType(LibraryPage)), same(state));
+      expect(shellVisibleTab.value, 2);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets(
     'custom order keeps shelf identity and protects hidden home on startup',
     (tester) async {

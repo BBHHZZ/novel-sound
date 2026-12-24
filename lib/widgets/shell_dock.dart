@@ -90,21 +90,49 @@ class ShellDock extends StatelessWidget {
 
   Widget _buildShell(BuildContext context) {
     final presentation = Theme.of(context).extension<ThemePresentation>();
-    if (presentation != null && !einkModeNotifier.value) {
+    final tokens = AppStyleTokens.of(context);
+    final configured = presentation?.dock;
+    final floating =
+        layout.floating ?? configured?.floating ?? !tokens.isMinimal;
+    final opaque =
+        !PerformanceScope.of(context).blur ||
+        MediaQuery.highContrastOf(context) ||
+        oledActive() ||
+        usesSoftwareGpuRendering;
+    // Keep each built-in dock's native gestures whenever its shape supports
+    // the requested appearance. A custom package owns its nav icons.
+    if (!einkModeNotifier.value &&
+        (presentation != null ||
+            (layout.customDock &&
+                (tokens.isArchive || floating == tokens.isMinimal)))) {
       return ThemePackageDock(
         layout: layout,
-        spec: presentation.dock,
-        navigation: presentation.navigation,
+        spec: ThemeDockSpec(
+          floating: floating,
+          opacity: opaque
+              ? 1
+              : layout.opacity ??
+                    configured?.opacity ??
+                    (tokens.isMinimal
+                        ? 1.0
+                        : Theme.of(context).brightness == Brightness.dark
+                        ? .72
+                        : .82),
+          bottomInset: layout.bottomInset ?? configured?.bottomInset ?? 0,
+          position: configured?.position ?? 'center',
+        ),
+        navigation: presentation?.navigation ?? const ThemeNavigationSpec(),
         selectedIndex: selectedIndex,
         onSelected: onSelected,
         showDrama: showDrama,
         overVideo: overVideo,
       );
     }
-    final tokens = AppStyleTokens.of(context);
     if (tokens.isMinimal) {
       return MinimalShellDock(
         tabs: _tabs,
+        opacity: opaque ? 1 : layout.opacity,
+        bottomInset: layout.bottomInset ?? 0,
         selectedIndex: _displayIndex,
         onSelected: _selectDisplayIndex,
         overVideo: overVideo,
@@ -113,7 +141,10 @@ class ShellDock extends StatelessWidget {
     }
     if (tokens.isClassic) {
       return ClassicShellDock(
+        key: ValueKey(_tabs.join()),
         tabs: _tabs,
+        opacity: opaque ? 1 : layout.opacity,
+        bottomInset: layout.bottomInset ?? 0,
         selectedIndex: _displayIndex,
         onSelected: _selectDisplayIndex,
         overVideo: overVideo,
