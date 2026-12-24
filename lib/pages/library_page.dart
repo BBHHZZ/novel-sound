@@ -684,13 +684,13 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
     }
     final cache = widget.cacheStore;
     try {
-      final List<CachedBookSummary> books;
+      final Set<String> bookIds;
       if (cache is ChapterCacheStore) {
-        books = await cache.books();
+        bookIds = await cache.cachedBookIds();
       } else if (cache == null) {
-        books = await ChapterCacheStore.instance.books();
+        bookIds = await ChapterCacheStore.instance.cachedBookIds();
       } else {
-        // An injected cache without the summary API cannot answer the scan;
+        // An injected cache without the book ID API cannot answer the scan;
         // mark it complete so the filter is usable with an empty set.
         if (mounted) {
           _cacheScanComplete = true;
@@ -701,9 +701,7 @@ mixin _LibraryPageStateBase on State<LibraryPage>, WidgetsBindingObserver {
       }
       if (!mounted) return;
       _cachedContentKeys = {
-        for (final identity in books.map(
-          (summary) => bookIdentityFromReaderId(summary.book.id),
-        ))
+        for (final identity in bookIds.map(bookIdentityFromReaderId))
           ShelfIdentity.contentKeyFor(
             'book',
             identity.id,

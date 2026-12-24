@@ -44,6 +44,141 @@ void main() {
   );
 
   test(
+    'saving the active catalogue before a cold read skips unrelated books',
+    () async {
+      var reads = 0;
+      Hive.registerAdapter(_BodyMarkerAdapter(() => reads++), override: true);
+      final seed = await Hive.openBox<dynamic>('chapter_cache_catalog_v1');
+      final bodies = await Hive.openBox<dynamic>('chapter_cache_v1');
+      for (final id in ['current', 'other']) {
+        await bodies.put('chapter:["$id","same"]', {
+          'bookId': id,
+          'chapterId': 'same',
+          'text': 'body of $id',
+        });
+        await seed.put('book:$id', {
+          ..._book(id).toMap(),
+          'cachedChapterIds': ['same'],
+          'cachedChapterCount': 1,
+          'cachedByteCount': 10,
+          if (id == 'other') 'marker': _BodyMarker(),
+        });
+      }
+      await Hive.close();
+      reads = 0;
+
+      final store = ChapterCacheStore();
+      expect((await store.cachedBook('current'))!.id, 'current');
+      expect(await store.cachedChapterIds('current'), {'same'});
+      expect(reads, 0);
+      final saving = store.saveBookIfCurrent(
+        _book('current'),
+        token: store.writeToken('current'),
+      );
+      expect(
+        await store.read(bookId: 'current', chapterId: 'same'),
+        'body of current',
+      );
+      expect(
+        reads,
+        0,
+        reason: 'other catalogue decoded before first chapter returned',
+      );
+      await saving;
+      expect((await store.savedCatalogue('other'))!.id, 'other');
+      expect(reads, 1);
+      // A shelf scan can now reuse both projections without decoding again.
+      expect(await store.cachedBookIds(), {'current', 'other'});
+      expect((await store.stats()).chapterCount, 2);
+      expect(reads, 1);
+    },
+  );
+
+  test('cold resume only decodes the requested catalogue', () async {
+    var reads = 0;
+    Hive.registerAdapter(_BodyMarkerAdapter(() => reads++), override: true);
+    final seed = await Hive.openBox<dynamic>('chapter_cache_catalog_v1');
+    for (final id in ['current', 'other']) {
+      await seed.put('book:$id', {
+        ..._book(id).toMap(),
+        'cachedChapterIds': ['same'],
+        'cachedChapterCount': 1,
+        'cachedByteCount': 10,
+        if (id == 'other') 'marker': _BodyMarker(),
+      });
+    }
+    await Hive.close();
+    reads = 0;
+
+    final store = ChapterCacheStore();
+    expect((await store.cachedBook('current'))!.id, 'current');
+    expect(await store.cachedChapterIds('current'), {'same'});
+    expect(reads, 0);
+    expect((await store.savedCatalogue('other'))!.id, 'other');
+    expect(reads, 1);
+    // A shelf scan can now reuse both projections without decoding again.
+    expect(await store.cachedBookIds(), {'current', 'other'});
+    expect((await store.stats()).chapterCount, 2);
+    expect(reads, 1);
+  });
+
+  test('shelf scan skips invalid and catalogue-only entries', () async {
+    final seed = await Hive.openBox<dynamic>('chapter_cache_catalog_v1');
+    for (final id in ['book', 'empty', 'invalid']) {
+      await seed.put('book:$id', {
+        ..._book(id).toMap(),
+        'cachedChapterCount': id == 'empty' ? 0 : 1,
+        if (id == 'invalid')
+          'chapters': [
+            null,
+            {'itemId': ''},
+          ],
+      });
+    }
+    await Hive.close();
+
+    final store = ChapterCacheStore();
+    expect(await store.cachedBookIds(), {'book'});
+    expect(
+      await store.cachedBookIds(),
+      (await store.books()).map((b) => b.book.id).toSet(),
+    );
+    expect(Hive.isBoxOpen('chapter_cache_v1'), isFalse);
+  });
+
+  test('stores sharing the catalogue observe updates and clears', () async {
+    final writer = ChapterCacheStore();
+    final reader = ChapterCacheStore();
+    await writer.saveBook(_book('a'));
+    expect(await reader.cachedBookIds(), isEmpty);
+    await _write(writer, 'a', 'same', '正文');
+    expect(await reader.cachedBookIds(), {'a'});
+    expect(await reader.cachedChapterIds('a'), {'same'});
+    await writer.clear(bookId: 'a');
+    expect(await reader.savedCatalogue('a'), isNull);
+    expect(await reader.cachedBookIds(), isEmpty);
+    await writer.saveBook(_book('a'));
+    await _write(writer, 'a', 'same', '新正文');
+    expect(await reader.cachedBookIds(), {'a'});
+    await writer.clear();
+    expect(await reader.savedCatalogue('a'), isNull);
+    expect(await reader.cachedBookIds(), isEmpty);
+  });
+
+  test('catalogue writes remain readable with the old eager box', () async {
+    final store = ChapterCacheStore();
+    await store.saveBook(_book('a'));
+    await _write(store, 'a', 'same', '正文');
+    await Hive.close();
+
+    final legacy = await Hive.openBox<dynamic>('chapter_cache_catalog_v1');
+    final raw = legacy.get('book:a');
+    expect(CachedBook.fromMap(raw)!.chapters.single.title, '第一章');
+    expect(raw['cachedChapterIds'], ['same']);
+    expect(legacy.get('size:a'), 6);
+  });
+
+  test(
     'cold reads and subsequent writes avoid decoding unrelated bodies',
     () async {
       var reads = 0;
@@ -92,8 +227,8 @@ void main() {
         final store = ChapterCacheStore(maxBytes: 8);
         await _write(store, 'a', '1', 'a');
         await _write(store, 'manual', '1', 'manual', pinned: true);
-        final catalog = Hive.box<dynamic>('chapter_cache_catalog_v1');
-        final before = catalog.get('book:a');
+        final catalog = Hive.lazyBox<dynamic>('chapter_cache_catalog_v1');
+        final before = await catalog.get('book:a');
         await _write(store, 'a', '1', '12345678');
         // Simulate an old catalogue surviving the replacement of the body.
         await catalog.put('book:a', before);
@@ -110,7 +245,7 @@ void main() {
         expect(await reopened.read(bookId: 'manual', chapterId: '1'), 'manual');
         await reopened.clear(bookId: 'a');
         expect(
-          Hive.box('chapter_cache_catalog_v1').containsKey('size:a'),
+          Hive.lazyBox('chapter_cache_catalog_v1').containsKey('size:a'),
           isFalse,
         );
       },
@@ -124,7 +259,7 @@ void main() {
     await _write(store, 'other', '1', 'healthy');
     await _write(store, 'manual', '1', 'manual', pinned: true);
     await _write(store, 'stale', '1', 'a');
-    final catalog = Hive.box('chapter_cache_catalog_v1');
+    final catalog = Hive.lazyBox('chapter_cache_catalog_v1');
     await catalog.put('size:stale', -1);
     final data = Hive.lazyBox('chapter_cache_v1');
     for (final key in data.keys.toList()) {
@@ -373,7 +508,7 @@ void main() {
       await _write(store, 'x', '2', '正文二');
       // Another book's write evicts a chapter while 'x' still has text cached.
       await _write(store, 'x', '3', '正文三');
-      final box = Hive.box('chapter_cache_catalog_v1');
+      final box = Hive.lazyBox('chapter_cache_catalog_v1');
       // A catalogue survives while any of its chapters is still cached.
       expect(box.containsKey('book:x'), isTrue);
       // The interrupted download of 'a' resumes and fills its chapters.
@@ -746,7 +881,7 @@ void main() {
       );
       addTearDown(download.dispose);
       await store.savedCatalogue('a');
-      final catalog = Hive.box('chapter_cache_catalog_v1');
+      final catalog = Hive.lazyBox('chapter_cache_catalog_v1');
       final counts = <int>[];
       final watch = catalog.watch(key: 'book:a').listen((event) {
         counts.add(event.value['cachedChapterCount'] as int? ?? 0);
@@ -941,10 +1076,10 @@ class _BodyMarkerAdapter extends TypeAdapter<_BodyMarker> {
 class _ReadOnlyHive extends Fake implements HiveInterface {
   @override
   dynamic noSuchMethod(Invocation invocation) {
-    if (invocation.memberName == #openBox) {
-      return Future<Box<dynamic>>.value(_ReadOnlyCatalogue());
-    }
     if (invocation.memberName == #openLazyBox) {
+      if (invocation.positionalArguments.first == 'chapter_cache_catalog_v1') {
+        return Future<LazyBox<dynamic>>.value(_ReadOnlyCatalogue());
+      }
       return Future<LazyBox<dynamic>>.value(_ReadOnlyBox());
     }
     if (invocation.memberName == #isBoxOpen) {
@@ -957,7 +1092,7 @@ class _ReadOnlyHive extends Fake implements HiveInterface {
   }
 }
 
-class _ReadOnlyCatalogue extends Fake implements Box<dynamic> {
+class _ReadOnlyCatalogue extends Fake implements LazyBox<dynamic> {
   @override
   bool get isOpen => true;
 }
@@ -984,11 +1119,11 @@ class _FailingCatalogueHive extends Fake implements HiveInterface {
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
-    if (invocation.memberName == #openBox) {
+    if (invocation.memberName == #openLazyBox) {
       final name = invocation.positionalArguments.first as String;
-      final opened = Hive.openBox<dynamic>(name);
+      final opened = Hive.openLazyBox<dynamic>(name);
       if (name != 'chapter_cache_catalog_v1') return opened;
-      return opened.then<Box<dynamic>>(
+      return opened.then<LazyBox<dynamic>>(
         (box) => _FailingCatalogueBox(
           box,
           shouldFailPut: (key) {
@@ -1002,11 +1137,6 @@ class _FailingCatalogueHive extends Fake implements HiveInterface {
     if (invocation.memberName == #boxExists) {
       return Hive.boxExists(invocation.positionalArguments.first as String);
     }
-    if (invocation.memberName == #openLazyBox) {
-      return Hive.openLazyBox<dynamic>(
-        invocation.positionalArguments.first as String,
-      );
-    }
     if (invocation.memberName == #lazyBox) {
       return Hive.lazyBox<dynamic>(
         invocation.positionalArguments.first as String,
@@ -1019,8 +1149,8 @@ class _FailingCatalogueHive extends Fake implements HiveInterface {
   }
 }
 
-class _FailingCatalogueBox extends Fake implements Box<dynamic> {
-  final Box<dynamic> _delegate;
+class _FailingCatalogueBox extends Fake implements LazyBox<dynamic> {
+  final LazyBox<dynamic> _delegate;
   final bool Function(dynamic key) _shouldFailPut;
 
   _FailingCatalogueBox(this._delegate, {required this._shouldFailPut});
@@ -1035,7 +1165,7 @@ class _FailingCatalogueBox extends Fake implements Box<dynamic> {
   Iterable<dynamic> get keys => _delegate.keys;
 
   @override
-  dynamic get(dynamic key, {dynamic defaultValue}) =>
+  Future<dynamic> get(dynamic key, {dynamic defaultValue}) =>
       _delegate.get(key, defaultValue: defaultValue);
 
   @override
