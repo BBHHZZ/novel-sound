@@ -47,6 +47,42 @@ void main() {
     }
   });
 
+  testWidgets(
+    'custom order keeps shelf identity and protects hidden home on startup',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'shell_layout_v1':
+            '{"order":["profile","shelf","home","drama"],"hidden":["home","drama"]}',
+      });
+      StartupPreferences.instance.load(await SharedPreferences.getInstance());
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(home: RootShell(backendStarter: () async {})),
+        ),
+      );
+      await tester.pump();
+      expect(shellVisibleTab.value, 2);
+      expect(find.byType(LibraryPage), findsOneWidget);
+      Finder label(String name) => find.descendant(
+        of: find.byType(ShellDock),
+        matching: find.text(name),
+      );
+      expect(label('首页'), findsNothing);
+      expect(label('短剧'), findsNothing);
+      expect(
+        tester.getCenter(label('我的')).dx,
+        lessThan(tester.getCenter(label('书架')).dx),
+      );
+      await tester.tap(label('我的'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(shellVisibleTab.value, 3);
+      await tester.tap(label('书架'));
+      await tester.pump();
+      expect(shellVisibleTab.value, 2);
+    },
+  );
+
   group('StartupPreferences', () {
     test(
       'defaults, persistence, and legacy/malformed preference tolerance',

@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../services/shell_layout.dart';
 import '../l10n/app_localizations.dart';
 import '../services/app_theme.dart';
 import '../services/app_style_tokens.dart';
@@ -18,6 +19,7 @@ import 'wenku/wenku_ui.dart';
 class ShellDock extends StatelessWidget {
   const ShellDock({
     super.key,
+    this.layout = const ShellLayout(),
     required this.selectedIndex,
     required this.onSelected,
     required this.overVideo,
@@ -38,12 +40,12 @@ class ShellDock extends StatelessWidget {
 
   final bool animating;
   final bool showDrama;
+  final ShellLayout layout;
 
+  List<int> get _tabs => layout.visibleIds(showDrama);
   int get _displayIndex =>
-      !showDrama && selectedIndex > 0 ? selectedIndex - 1 : selectedIndex;
-
-  void _selectDisplayIndex(int index) =>
-      onSelected(!showDrama && index > 0 ? index + 1 : index);
+      _tabs.indexOf(selectedIndex).clamp(0, _tabs.length - 1);
+  void _selectDisplayIndex(int index) => onSelected(_tabs[index]);
 
   List<GlassDockItem> _localizedItems(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -90,6 +92,7 @@ class ShellDock extends StatelessWidget {
     final presentation = Theme.of(context).extension<ThemePresentation>();
     if (presentation != null && !einkModeNotifier.value) {
       return ThemePackageDock(
+        layout: layout,
         spec: presentation.dock,
         navigation: presentation.navigation,
         selectedIndex: selectedIndex,
@@ -101,6 +104,7 @@ class ShellDock extends StatelessWidget {
     final tokens = AppStyleTokens.of(context);
     if (tokens.isMinimal) {
       return MinimalShellDock(
+        tabs: _tabs,
         selectedIndex: _displayIndex,
         onSelected: _selectDisplayIndex,
         overVideo: overVideo,
@@ -109,6 +113,7 @@ class ShellDock extends StatelessWidget {
     }
     if (tokens.isClassic) {
       return ClassicShellDock(
+        tabs: _tabs,
         selectedIndex: _displayIndex,
         onSelected: _selectDisplayIndex,
         overVideo: overVideo,
@@ -122,7 +127,10 @@ class ShellDock extends StatelessWidget {
           : staticMaterial
           ? _lightweight
           : const PerformancePreferences(),
-      child: Builder(builder: _buildDock),
+      child: KeyedSubtree(
+        key: ValueKey(layout.order.map((t) => t.name).join()),
+        child: Builder(builder: _buildDock),
+      ),
     );
     if (overVideo && Theme.of(context).brightness != Brightness.dark) {
       dock = Theme(
@@ -134,6 +142,7 @@ class ShellDock extends StatelessWidget {
   }
 
   Widget _buildDock(BuildContext context) {
+    final items = _localizedItems(context);
     final padding = MediaQuery.paddingOf(context);
     final eink = WenkuTheme.isEinkOf(context);
     final underlay =
@@ -212,10 +221,7 @@ class ShellDock extends StatelessWidget {
                 reduceMotion: eink || usesSoftwareGpuRendering,
                 onSelected: _selectDisplayIndex,
                 onReselected: _selectDisplayIndex,
-                items: [
-                  for (final (index, item) in _localizedItems(context).indexed)
-                    if (showDrama || index != 1) item,
-                ],
+                items: [for (final id in _tabs) items[id]],
               ),
             ),
           ),

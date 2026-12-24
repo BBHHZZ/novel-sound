@@ -13,12 +13,14 @@ class MinimalShellDock extends StatelessWidget {
     required this.onSelected,
     required this.overVideo,
     this.showDrama = true,
+    this.tabs,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onSelected;
   final bool overVideo;
   final bool showDrama;
+  final List<int>? tabs;
 
   static const _barHeight = 56.0;
 
@@ -30,7 +32,9 @@ class MinimalShellDock extends StatelessWidget {
       (LucideIcons.library_big, l10n.navBookshelf),
       (LucideIcons.circle_user_round, l10n.navMine),
     ];
-    return showDrama ? all : [all[0], all[2], all[3]];
+    return [
+      for (final id in tabs ?? [0, if (showDrama) 1, 2, 3]) all[id],
+    ];
   }
 
   @override

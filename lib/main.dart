@@ -100,6 +100,8 @@ import 'services/shelf_view_store.dart';
 import 'services/secure_key_provider.dart';
 import 'services/startup_failure.dart';
 import 'services/startup_preferences.dart';
+import 'services/shell_layout.dart';
+import 'pages/plugin_source_pages.dart' show openBookSourceSearch;
 import 'services/windows_hive_data_migration.dart';
 import 'services/windows_portable_profile.dart';
 import 'services/swipe_guide_store.dart';
@@ -1014,7 +1016,10 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   )..value = 1;
 
   /// 滑动动画的起点页码（可为小数：打断上一次动画时从当前显示位置继续）。
-  late double _pageFrom = _index.toDouble();
+  List<int> _tabs = ShellLayoutStore.instance.value.visibleIds(
+    DramaFeaturePreferences.visible,
+  );
+  late double _pageFrom = _tabs.indexOf(_index).toDouble();
 
   /// 首次访问延迟挂载的目标页：静止帧里先挂载（不 Offstage 但 Transform
   /// 放在屏外），挂载帧结束后清除并启动滑动。
@@ -1057,7 +1062,11 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   /// - 墨水屏：局部刷新代价高，dock 显隐跳变会看到明显残影，完全禁用。
   final DockAutoHide _dockAutoHide = DockAutoHide(
     disabledProbe: () =>
-        isWindowsDesktop || isLinuxDesktop || einkModeNotifier.value,
+        !ShellLayoutStore.instance.value.autoHide ||
+        isWindowsDesktop ||
+        isLinuxDesktop ||
+        isMacOSDesktop ||
+        einkModeNotifier.value,
   );
 
   /// 盖在 RootShell 之上的路由的动画监听：子路由 pop 回 RootShell 时把
@@ -1079,7 +1088,13 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   /// 首页头部是普通 sliver（不是折叠 AppBar），把 offset 归零即等价，吸顶的
   /// 分类栏会自己重新吸住。
   void _selectTab(int index) {
-    if (index == 1 && !DramaFeaturePreferences.visible) return;
+    if (!_tabs.contains(index)) return;
+    if (index == _index && _premount != null) {
+      ++_premountGeneration;
+      setState(() => _premount = null);
+      shellVisibleTab.value = index;
+      return;
+    }
     _lastBackPressedAt = null;
     // 切 tab 是「回到入口」的明确动作：dock 收起时用户够不到它，必须在
     // 这类操作里无条件露出（与 DockAutoHide.reveal 的约定一致）。
@@ -1140,7 +1155,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   void _startPageMotion(double from, int index) {
     if (einkModeNotifier.value || MediaQuery.disableAnimationsOf(context)) {
       _pageMotion.value = 1;
-      _pageFrom = index.toDouble();
+      _pageFrom = _tabs.indexOf(index).toDouble();
       return;
     }
     _pageFrom = from;
@@ -1150,7 +1165,18 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
   /// 当前显示的连续页码（动画中为小数，静止时等于 [_index]）。
   double _currentPage() =>
       _pageFrom +
-      (_index - _pageFrom) * Curves.easeOutCubic.transform(_pageMotion.value);
+      (_tabs.indexOf(_index) - _pageFrom) *
+          Curves.easeOutCubic.transform(_pageMotion.value);
+
+  void _browse() {
+    if (!_tabs.contains(ShellTab.home.id)) {
+      unawaited(openBookSourceSearch(context));
+    } else if (isWindowsDesktop) {
+      desktopTab.value = ShellTab.home.id;
+    } else {
+      _selectTab(ShellTab.home.id);
+    }
+  }
 
   Widget _tabChild(int index) =>
       _tabCache.putIfAbsent(index, () => _buildTabChild(index));
@@ -1177,8 +1203,8 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
         // 切到短剧 tab。
         return LibraryPage(
           onEditingChanged: _onLibraryEditingChanged,
-          onBrowse: () => _selectTab(0),
-          onFindDrama: DramaFeaturePreferences.visible
+          onBrowse: _browse,
+          onFindDrama: _tabs.contains(ShellTab.drama.id)
               ? () => _selectTab(1)
               : null,
         );
@@ -1206,7 +1232,9 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
       desktopTab.value = _index;
     }
     shellVisibleTab.value = _index;
-    DramaFeaturePreferences.visibility.addListener(_onDramaFeatureChanged);
+    DramaFeaturePreferences.visibility.addListener(_onNavigationChanged);
+    ShellLayoutStore.instance.addListener(_onNavigationChanged);
+    if (isWindowsDesktop) desktopTab.addListener(_desktopSelectionChanged);
     _scheduleAutoOpenLastRead();
     _startBackend();
   }
@@ -1278,27 +1306,35 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
     return false;
   }
 
-  void _onDramaFeatureChanged() {
+  void _desktopSelectionChanged() {
+    shellVisibleTab.value = desktopTab.value;
+  }
+
+  void _onNavigationChanged() {
     if (!mounted) return;
-    final enabled = DramaFeaturePreferences.visible;
-    if (!enabled && desktopTab.value == 1) desktopTab.value = 0;
+    final tabs = ShellLayoutStore.instance.value.visibleIds(
+      DramaFeaturePreferences.visible,
+    );
+    _dockAutoHide.reveal();
+    if (isWindowsDesktop && !tabs.contains(desktopTab.value)) {
+      desktopTab.value = ShellTab.shelf.id;
+    }
     setState(() {
-      _tabCache.remove(2);
-      if (enabled) return;
-      _visitedTabs.remove(1);
-      _tabCache.remove(1);
-      if (_index == 1 || _premount == 1) {
-        ++_premountGeneration;
-        if (_index == 1) {
-          _index = 0;
-          // 默认启动页可能就是短剧，此时首页还没挂载。
-          _visitedTabs.add(_index);
-        }
-        _premount = null;
-        _pageFrom = _index.toDouble();
-        _pageMotion.value = 1;
-        shellVisibleTab.value = _index;
+      ++_premountGeneration;
+      _premount = null;
+      if (tabs.contains(1) != _tabs.contains(1)) _tabCache.remove(2);
+      _tabs = tabs;
+      if (!_tabs.contains(_index)) _index = ShellTab.shelf.id;
+      _visitedTabs.add(_index);
+      // Preserve mounted pages on reorder. Disabling the feature must
+      // release the video player, even when the tab was already hidden.
+      if (!DramaFeaturePreferences.visible) {
+        _visitedTabs.remove(1);
+        _tabCache.remove(1);
       }
+      _pageFrom = _tabs.indexOf(_index).toDouble();
+      _pageMotion.value = 1;
+      shellVisibleTab.value = isWindowsDesktop ? desktopTab.value : _index;
     });
   }
 
@@ -1389,7 +1425,9 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
     PluginManager.instance.removeListener(_onDramaChromeChanged);
     LegadoSourceStore.instance.removeListener(_onDramaChromeChanged);
     einkModeNotifier.removeListener(_onEinkModeChanged);
-    DramaFeaturePreferences.visibility.removeListener(_onDramaFeatureChanged);
+    DramaFeaturePreferences.visibility.removeListener(_onNavigationChanged);
+    ShellLayoutStore.instance.removeListener(_onNavigationChanged);
+    desktopTab.removeListener(_desktopSelectionChanged);
     _dockReveal.detach();
     _homeScroll.dispose();
     _dockAutoHide.dispose();
@@ -1420,8 +1458,8 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
               else
                 const SizedBox.shrink(),
               LibraryPage(
-                onBrowse: () => desktopTab.value = 0,
-                onFindDrama: DramaFeaturePreferences.visible
+                onBrowse: _browse,
+                onFindDrama: _tabs.contains(ShellTab.drama.id)
                     ? () => desktopTab.value = 1
                     : null,
               ),
@@ -1433,6 +1471,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
     }
     final tablet = TabletLayout.activeOf(context);
     final showDrama = DramaFeaturePreferences.visible;
+    final layout = ShellLayoutStore.instance.value;
     AudioFloatingRouteScope.configure(
       context,
       hidden: _index == 1,
@@ -1495,6 +1534,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                     selected: _index,
                     onSelected: _selectTab,
                     showDrama: showDrama,
+                    layout: layout,
                   ),
                 Expanded(
                   key: const ValueKey('root-tab-content'),
@@ -1525,10 +1565,13 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                                               !(i == _index ||
                                                   i == _premount ||
                                                   (_pageMotion.isAnimating &&
-                                                      (i - page).abs() < 1)),
+                                                      _tabs.contains(i) &&
+                                                      (_tabs.indexOf(i) - page)
+                                                              .abs() <
+                                                          1)),
                                           child: Transform.translate(
                                             offset: Offset(
-                                              (i - page) * width,
+                                              (_tabs.indexOf(i) - page) * width,
                                               0,
                                             ),
                                             // RepaintBoundary 把页面内容缓存为独立图层：
@@ -1577,6 +1620,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
                       overVideo: dramaOnVideo,
                     ),
                     showDrama: showDrama,
+                    layout: layout,
                   ),
                 ),
         ),

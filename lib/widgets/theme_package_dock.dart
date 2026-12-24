@@ -2,12 +2,14 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../services/shell_layout.dart';
 import '../services/theme_package.dart';
 
 /// Package-owned bottom navigation. Opacity affects the plate, never labels.
 class ThemePackageDock extends StatelessWidget {
   const ThemePackageDock({
     super.key,
+    this.layout = const ShellLayout(),
     required this.spec,
     this.navigation = const ThemeNavigationSpec(),
     required this.selectedIndex,
@@ -20,6 +22,7 @@ class ThemePackageDock extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelected;
   final bool showDrama;
+  final ShellLayout layout;
   final bool overVideo;
 
   @override
@@ -40,15 +43,15 @@ class ThemePackageDock extends StatelessWidget {
         Icons.person_outline,
       ),
     };
-    final items = [
+    final all = [
       ('home', icons.$1, '首页'),
-      if (showDrama) ('drama', icons.$2, '短剧'),
+      ('drama', icons.$2, '短剧'),
       ('shelf', icons.$3, '书架'),
       ('profile', icons.$4, '我的'),
     ];
-    final selected = !showDrama && selectedIndex > 0
-        ? selectedIndex - 1
-        : selectedIndex;
+    final ids = layout.visibleIds(showDrama);
+    final items = [for (final id in ids) all[id]];
+    final selected = ids.indexOf(selectedIndex);
     final surface = overVideo ? const Color(0xff17191d) : scheme.surface;
     final text = overVideo ? Colors.white : scheme.onSurface;
     final accent = overVideo ? Colors.white : scheme.primary;
@@ -91,9 +94,7 @@ class ThemePackageDock extends StatelessWidget {
                           selected: selected == index,
                           button: true,
                           child: InkWell(
-                            onTap: () => onSelected(
-                              !showDrama && index > 0 ? index + 1 : index,
-                            ),
+                            onTap: () => onSelected(ids[index]),
                             child: Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,

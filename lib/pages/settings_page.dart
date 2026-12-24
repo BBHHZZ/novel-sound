@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/shell_layout.dart';
 import '../services/app_build_info.dart';
 import '../services/app_theme.dart';
 import '../services/renderer_capabilities.dart';
@@ -1285,22 +1286,23 @@ class _SettingsPageState extends State<SettingsPage> {
     rowBuilder: (context) => ListenableBuilder(
       listenable: Listenable.merge([
         StartupPreferences.instance.defaultPage,
+        ShellLayoutStore.instance,
         DramaFeaturePreferences.visibility,
       ]),
       builder: (context, _) {
-        final showDrama = DramaFeaturePreferences.visible;
-        final effective = StartupPreferences.instance.resolveDefaultPage(
-          dramaEnabled: showDrama,
+        final tabs = ShellLayoutStore.instance.value.visibleIds(
+          DramaFeaturePreferences.visible,
         );
+        final effective = StartupPreferences.instance.resolveDefaultPage();
         return GlassSettingMenu<StartupPage>(
           key: const ValueKey('settings-startup-default-page'),
           icon: CupertinoIcons.home,
           label: '启动默认页',
           value: effective,
           options: {
-            StartupPage.home: StartupPage.home.label,
+            if (tabs.contains(0)) StartupPage.home: StartupPage.home.label,
             StartupPage.shelf: StartupPage.shelf.label,
-            if (showDrama) StartupPage.drama: StartupPage.drama.label,
+            if (tabs.contains(1)) StartupPage.drama: StartupPage.drama.label,
           },
           reduceMotion: MediaQuery.disableAnimationsOf(context),
           onChanged: (page) => _setStartupDefaultPage(context, page),
