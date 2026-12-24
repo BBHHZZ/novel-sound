@@ -29,6 +29,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/book_detail.dart';
 import '../../models/media_item.dart';
+import '../../services/book_cover_preferences.dart';
+import '../book_cover_template.dart';
 import '../../services/app_style_tokens.dart';
 import '../copyable_text.dart';
 import '../home/home_media_card.dart';
@@ -118,7 +120,10 @@ class DetailArchiveIdentity extends StatelessWidget {
           child: SizedBox(
             width: width,
             height: height,
-            child: item.cover.isEmpty
+            child:
+                item.cover.isEmpty &&
+                    !(usesBookCover(item) &&
+                        BookCoverScope.of(context).value.active)
                 ? fallback
                 : StoryCover(
                     item: item,

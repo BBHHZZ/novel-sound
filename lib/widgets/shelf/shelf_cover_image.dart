@@ -6,7 +6,10 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../models/media_item.dart';
 import '../../services/app_theme.dart';
+import '../../services/book_cover_preferences.dart';
+import '../book_cover_template.dart';
 import '../../services/poster_cache.dart';
+import '../../services/shelf_store.dart';
 import '../../services/theme_package.dart';
 import '../home/home_archive.dart' show einkCoverFilter;
 import '../reader/heif_illustration_provider.dart';
@@ -44,10 +47,11 @@ Widget applyThemeCoverStyle(
   Widget child, {
   double radius = 0,
   bool includeOverlay = true,
+  ThemeCoverSpec? override,
 }) {
   final spec = einkModeNotifier.value
       ? null
-      : Theme.of(context).extension<ThemePresentation>()?.covers;
+      : override ?? Theme.of(context).extension<ThemePresentation>()?.covers;
   Widget styled = child;
   if (includeOverlay && spec?.overlay == true) {
     styled = Stack(
@@ -144,9 +148,15 @@ Future<void> precacheShelfCover(
   String url,
   double width, {
   double? devicePixelRatio,
+  MediaItem? item,
 }) async {
   final value = url.trim();
   if (!isRemoteCover(value)) return;
+  final prefs = BookCoverPreferences.instance;
+  if ((item == null || usesBookCover(item)) &&
+      (prefs.offlineOnly || prefs.value.preferTemplate)) {
+    return;
+  }
   final ratio = devicePixelRatio ?? MediaQuery.devicePixelRatioOf(context);
   try {
     await precacheImage(
@@ -258,6 +268,7 @@ class ShelfCoverImage extends StatelessWidget {
     required this.height,
     this.fallback,
     this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
     this.radius = 0,
     this.decodeWidth,
     @visibleForTesting this.useHeifBridge,
@@ -268,6 +279,7 @@ class ShelfCoverImage extends StatelessWidget {
   final double width, height;
   final Widget? fallback;
   final BoxFit fit;
+  final Alignment alignment;
   final double radius;
   final int? decodeWidth;
   @visibleForTesting
@@ -279,19 +291,36 @@ class ShelfCoverImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final settings = BookCoverScope.of(context);
+    final options = usesBookCover(item)
+        ? settings.value
+        : const BookCoverOptions();
+    final brightness = Theme.of(context).brightness;
+    final design = options.custom ? options.design(brightness) : null;
     final baseFallback = fallback ?? _fallback();
-    final value = item.cover.trim();
+    final overridePath = options.active && item.id.trim().isNotEmpty
+        ? ShelfStore.instance.editedCoverOf(item)
+        : null;
+    final value = overridePath ?? item.cover.trim();
     final ratio = MediaQuery.devicePixelRatioOf(context);
     final decode = decodeWidth ?? shelfCoverDecodeWidth(width, ratio);
-    final coverSpec = einkModeNotifier.value
-        ? null
-        : Theme.of(context).extension<ThemePresentation>()?.covers;
+    final coverSpec =
+        design?.spec ??
+        (einkModeNotifier.value
+            ? null
+            : Theme.of(context).extension<ThemePresentation>()?.covers);
     final seedKey = item.id.trim().isNotEmpty
         ? '${item.kind}:${item.id.trim()}'
         : item.title.trim();
     final themeCoverPath = coverSpec?.resolveCoverPath(seedKey);
     final Widget placeholder =
-        themeCoverPath != null && themeCoverPath.isNotEmpty
+        design != null || (options.active && themeCoverPath == null)
+        ? BookCoverTemplate(
+            item: item,
+            design: design ?? const CoverDesign(),
+            brightness: brightness,
+          )
+        : themeCoverPath != null && themeCoverPath.isNotEmpty
         ? Image.file(
             File(themeCoverPath),
             key: const ValueKey('theme-shelf-cover'),
@@ -303,8 +332,24 @@ class ShelfCoverImage extends StatelessWidget {
           )
         : baseFallback;
     final Widget art;
-    if (value.isEmpty) {
+    if (value.isEmpty ||
+        (options.preferTemplate &&
+            overridePath == null &&
+            isRemoteCover(value))) {
       art = placeholder;
+    } else if (isRemoteCover(value) &&
+        options.wifiOnly &&
+        settings.offlineOnly) {
+      art = _OfflineCover(
+        key: ValueKey(value),
+        url: value,
+        lookup: settings.lookupCached,
+        bridge: useHeifBridge ?? shouldUseHeifBridge(value),
+        decode: decode,
+        fit: fit,
+        alignment: alignment,
+        placeholder: placeholder,
+      );
     } else if (isRemoteCover(value)) {
       if (useHeifBridge ?? shouldUseHeifBridge(value)) {
         art = Image(
@@ -331,6 +376,7 @@ class ShelfCoverImage extends StatelessWidget {
           cacheManager: PosterCache.instance,
           imageUrl: value,
           fit: fit,
+          alignment: alignment,
           memCacheWidth: decode,
           // New grid cells enter the viewport continuously while scrolling.
           // A fade on every cache miss reads as a flash and keeps compositing
@@ -352,6 +398,7 @@ class ShelfCoverImage extends StatelessWidget {
           file,
           fit: fit,
           placeholderBuilder: (_) => placeholder,
+          errorBuilder: (_, _, _) => placeholder,
         );
       } else {
         art = Image.file(
@@ -363,11 +410,21 @@ class ShelfCoverImage extends StatelessWidget {
         );
       }
     }
-    Widget result = SizedBox(width: width, height: height, child: art);
+    Widget result = art;
     if (einkModeNotifier.value) {
       result = ColorFiltered(colorFilter: einkCoverFilter, child: result);
     }
-    return applyThemeCoverStyle(context, result, radius: radius);
+    final styled = applyThemeCoverStyle(
+      context,
+      result,
+      radius: radius,
+      override: design?.spec,
+    );
+    return SizedBox(
+      width: width,
+      height: height,
+      child: fitBookCover(styled, design?.ratio ?? CoverRatio.original),
+    );
   }
 
   Widget _fallback() => ShelfCoverFallback(
@@ -375,5 +432,65 @@ class ShelfCoverImage extends StatelessWidget {
     width: width,
     height: height,
     applyThemeStyle: false,
+  );
+}
+
+/// CacheManager.getFileFromCache never refreshes a stale file over the network.
+/// Cache the lookup per URL, including while rebuilding a scrolling shelf.
+class _OfflineCover extends StatefulWidget {
+  const _OfflineCover({
+    super.key,
+    required this.url,
+    required this.lookup,
+    required this.bridge,
+    required this.decode,
+    required this.fit,
+    required this.alignment,
+    required this.placeholder,
+  });
+  final String url;
+  final bool bridge;
+  final Future<String?> Function(String) lookup;
+  final int decode;
+  final BoxFit fit;
+  final Alignment alignment;
+  final Widget placeholder;
+  @override
+  State<_OfflineCover> createState() => _OfflineCoverState();
+}
+
+class _OfflineCoverState extends State<_OfflineCover> {
+  late final Future<String?> cached = widget.lookup(widget.url);
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+    future: cached,
+    builder: (context, snapshot) {
+      final path = snapshot.data;
+      if (path == null) return widget.placeholder;
+      if (widget.bridge) {
+        // Use a local key and loader: never revalidate a stale URL on mobile.
+        final file = File(path);
+        return Image(
+          image: HeifIllustrationProvider(
+            file.uri.toString(),
+            maxWidth: widget.decode,
+            maxHeight: shelfCoverHeifMaxHeight(widget.decode),
+            loader: (_) => file.readAsBytes(),
+          ),
+          fit: widget.fit,
+          alignment: widget.alignment,
+          excludeFromSemantics: true,
+          errorBuilder: (_, _, _) => widget.placeholder,
+        );
+      }
+      return Image.file(
+        File(path),
+        fit: widget.fit,
+        alignment: widget.alignment,
+        cacheWidth: widget.decode,
+        excludeFromSemantics: true,
+        errorBuilder: (_, _, _) => widget.placeholder,
+      );
+    },
   );
 }

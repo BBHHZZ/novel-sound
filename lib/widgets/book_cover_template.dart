@@ -77,24 +77,29 @@ class BookCoverTemplate extends StatelessWidget {
             ),
           ),
         );
+        Widget image(String file) => Image.file(
+          File(file),
+          fit: BoxFit.cover,
+          cacheWidth: (width * MediaQuery.devicePixelRatioOf(context))
+              .ceil()
+              .clamp(1, 1536),
+          excludeFromSemantics: true,
+          errorBuilder: (_, _, _) {
+            // An album file may have been removed independently of the default.
+            final fallback = design.spec.defaultCoverPath;
+            if (fallback == null || fallback.isEmpty || fallback == file) {
+              return artwork;
+            }
+            return image(fallback);
+          },
+        );
         return SizedBox(
           width: width,
           height: height,
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (path == null)
-                artwork
-              else
-                Image.file(
-                  File(path),
-                  fit: BoxFit.cover,
-                  cacheWidth: (width * MediaQuery.devicePixelRatioOf(context))
-                      .ceil()
-                      .clamp(1, 1536),
-                  excludeFromSemantics: true,
-                  errorBuilder: (_, _, _) => artwork,
-                ),
+              if (path == null) artwork else image(path),
               if (path != null && (design.title || design.author))
                 const DecoratedBox(
                   decoration: BoxDecoration(

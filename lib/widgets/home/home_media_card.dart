@@ -10,7 +10,10 @@ import '../media_card.dart' show mediaLengthLabel;
 import 'classic_home_cover_artwork.dart';
 import 'home_archive.dart';
 import 'home_design.dart';
-import '../shelf/shelf_cover_image.dart' show applyThemeCoverStyle;
+import '../shelf/shelf_cover_image.dart'
+    show applyThemeCoverStyle, ShelfCoverImage;
+import '../book_cover_template.dart';
+import '../../services/book_cover_preferences.dart';
 
 String homeKindLabel(String kind) => switch (kind) {
   'video' => '短剧',
@@ -59,6 +62,26 @@ class StoryCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = HomePalette.of(context);
+    if (usesBookCover(item) && BookCoverScope.of(context).value.active) {
+      return LayoutBuilder(
+        builder: (context, bounds) {
+          final width = bounds.hasBoundedWidth
+              ? bounds.maxWidth
+              : cacheWidth.toDouble();
+          final height = bounds.hasBoundedHeight
+              ? bounds.maxHeight
+              : width * 1.4;
+          return ShelfCoverImage(
+            item: item,
+            width: width,
+            height: height,
+            fit: fit,
+            alignment: alignment,
+            decodeWidth: cacheWidth.clamp(1, 1200),
+          );
+        },
+      );
+    }
     final fallback = AppStyleTokens.of(context).isClassic
         ? CustomPaint(
             painter: ClassicHomeCoverArtwork(item.kind),

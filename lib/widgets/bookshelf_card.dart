@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../models/media_item.dart';
 import '../services/app_locale_service.dart';
 import '../services/app_style_tokens.dart';
+import '../services/book_cover_preferences.dart';
+import 'book_cover_template.dart';
 import 'cover_tag_chip.dart';
 import 'home/home_design.dart';
 import 'shelf/shelf_cover_image.dart';
@@ -38,6 +40,10 @@ class _ShelfCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = HomePalette.of(context);
     final fallback = _DefaultCover(item: item);
+    final options = BookCoverScope.of(context).value;
+    final design = options.custom && usesBookCover(item)
+        ? options.design(Theme.of(context).brightness)
+        : null;
     return SizedBox(
       key: const Key('bookshelf-cover'),
       width: width,
@@ -54,6 +60,7 @@ class _ShelfCover extends StatelessWidget {
                   color: palette.soft,
                   child: ShelfCoverImage(
                     item: item,
+                    radius: design == null ? 0 : radius,
                     fallback: fallback,
                     width: width,
                     height: height,
@@ -77,6 +84,7 @@ class _ShelfCover extends StatelessWidget {
             ),
             radius: radius,
             includeOverlay: false,
+            override: design?.spec,
           ),
           if (!selected && (badge != null || pinned))
             ShelfGridBadges(
