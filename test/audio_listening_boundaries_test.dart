@@ -414,7 +414,7 @@ void main() {
         await tester.tap(find.text('听书书签'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('跨章片尾'));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 500));
       } else {
         first.endPlayback();
       }

@@ -1279,8 +1279,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
               _appliedVoice = candidate;
               break;
             } on PlatformException catch (error) {
-              if (error.code != 'voice_unavailable' || candidate == null)
+              if (error.code != 'voice_unavailable' || candidate == null) {
                 rethrow;
+              }
             }
           }
           if (!_current(token)) return;
