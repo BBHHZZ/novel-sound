@@ -27,6 +27,7 @@ import '../services/player_layout_preferences.dart';
 import '../services/player_preferences.dart';
 import '../services/book_open_preferences.dart';
 import '../services/classic_shelf_header_preferences.dart';
+import '../services/shelf_view_store.dart';
 import '../services/boss_key_preferences.dart';
 import '../services/playback_hotkey_preferences.dart';
 import '../services/drama_mute_preferences.dart';
@@ -238,6 +239,7 @@ class _SettingsPageState extends State<SettingsPage> {
               _themeTransitionItem(),
               if (!AppStyleTokens.of(context).isArchive)
                 _shelfHeaderStyleItem(),
+              _shelfUnreadCountItem(),
               if (!isMediaDesktop) _tabletModeItem(),
               if (isDarkAppearance(
                 systemBrightness: MediaQuery.platformBrightnessOf(context),
@@ -889,6 +891,32 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     }
   }
+
+  SettingsItem _shelfUnreadCountItem() => SettingsItem(
+    icon: LucideIcons.book_open_check,
+    title: '书架显示未读章数',
+    keywords: const ['角标', '封面', '剩余章节', '阅读进度'],
+    rowBuilder: (context) => ListenableBuilder(
+      listenable: ShelfViewStore.instance,
+      builder: (context, _) => SettingsToggleRow(
+        icon: LucideIcons.book_open_check,
+        title: '书架显示未读章数',
+        description: '宫格和双列封面只显示当前章节之后的未读数，追平后隐藏',
+        value: ShelfViewStore.instance.state.showUnreadCount,
+        onChanged: (value) async {
+          try {
+            await ShelfViewStore.instance.setShowUnreadCount(value);
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(const SnackBar(content: Text('未读章数显示已更新，但未能保存')));
+            }
+          }
+        },
+      ),
+    ),
+  );
 
   SettingsItem _shelfHeaderStyleItem() => SettingsItem(
     icon: LucideIcons.panels_top_left,

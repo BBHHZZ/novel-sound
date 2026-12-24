@@ -299,6 +299,7 @@ mixin _LibraryClassicViews on _LibraryClassicHeader {
   }
 
   Widget _classicGrid(List<_ShelfEntry> entries, int tab) {
+    final unread = tab == 0 && ShelfViewStore.instance.state.showUnreadCount;
     // Capture one delegate per parent build. The collapsing header changes
     // only the viewport height, which the GridView handles during layout.
     Record? previous;
@@ -321,6 +322,7 @@ mixin _LibraryClassicViews on _LibraryClassicHeader {
           context,
           availableWidth: constraints.maxWidth,
           columns: columns,
+          showInfo: !unread,
         );
         final key = (constraints.maxWidth, columns, bottom, aspect);
         if (previous == key) return grid!;
@@ -346,8 +348,9 @@ mixin _LibraryClassicViews on _LibraryClassicHeader {
             return BookshelfGridCard(
               key: ValueKey('shelf-grid-${entry.selectionKey}'),
               item: entry.item,
-              badgeText: entry.badgeText,
-              infoText: entry.infoText,
+              badgeText: unread ? null : entry.badgeText,
+              coverBadge: unread ? _unreadBadge(entry) : null,
+              infoText: unread ? null : entry.infoText,
               editing: _editing,
               selected: _selected.contains(entry.selectionKey),
               pinned: entry.pinned,
@@ -363,6 +366,8 @@ mixin _LibraryClassicViews on _LibraryClassicHeader {
   Widget _classicDoubleGrid(List<_ShelfEntry> entries, int tab) =>
       LayoutBuilder(
         builder: (context, constraints) {
+          final unread =
+              tab == 0 && ShelfViewStore.instance.state.showUnreadCount;
           final columns = isWindowsDesktop || TabletLayout.activeOf(context)
               ? ((constraints.maxWidth - ShelfTokens.screenPadding * 2) / 340)
                     .floor()
@@ -400,7 +405,8 @@ mixin _LibraryClassicViews on _LibraryClassicHeader {
               return BookshelfDoubleCard(
                 key: ValueKey('shelf-double-${entry.selectionKey}'),
                 item: entry.item,
-                badgeText: entry.badgeText,
+                badgeText: unread ? null : entry.badgeText,
+                coverBadge: unread ? _unreadBadge(entry) : null,
                 subtitleText: entry.subtitleText,
                 editing: _editing,
                 selected: _selected.contains(entry.selectionKey),
