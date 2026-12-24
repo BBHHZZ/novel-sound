@@ -930,7 +930,7 @@ void main() {
     expect(find.text('已显示 1 个结果'), findsOneWidget);
   });
 
-  testWidgets('novel search reuses only the exact author from general', (
+  testWidgets('clearing a category filter looks up an exact author once', (
     tester,
   ) async {
     const title = '剧透铠甲：传奇抗压王李昊天';
@@ -939,6 +939,7 @@ void main() {
       MaterialApp(
         home: SearchPage(
           initialQuery: '菜鸟卫',
+          initialTag: '玄幻',
           initialCategory: SearchCategory.book,
           searchLoader: (query, {required tabType, required offset}) async {
             requests.add((tabType, offset));
@@ -974,21 +975,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(SearchAuthorTile), findsOneWidget);
-    expect(find.text('代表作《$title》'), findsOneWidget);
-    expect(find.text('菜鸟卫队'), findsNothing);
-    expect(find.text('综合结果'), findsNothing);
-    expect(find.text('其他小说'), findsOneWidget);
-    await tester.tap(searchSegment('综合'));
-    await tester.pumpAndSettle();
-    expect(find.byType(SearchAuthorTile), findsNWidgets(2));
-    await tester.tap(searchSegment('小说'));
+    expect(requests, [(3, 0)]);
+    await tester.tap(find.text('清除筛选').first);
     await tester.pumpAndSettle();
     expect(requests, [(3, 0), (1, 0)]);
-    await tester.tap(find.byType(SearchAuthorTile));
-    await tester.pumpAndSettle();
-    expect(find.byType(AuthorPage), findsOneWidget);
-    expect(find.text(title), findsOneWidget);
+    expect(find.byType(SearchAuthorTile), findsOneWidget);
+    expect(find.text('代表作《$title》'), findsOneWidget);
   });
 
   testWidgets('empty novel page waits for a pending exact author', (

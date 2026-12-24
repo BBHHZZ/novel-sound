@@ -528,7 +528,12 @@ class _SearchPageState extends State<SearchPage> {
   /// 可见结果就停下”的规则补页,而不会无界连发请求。
   void _setFilters(SearchFilters next) {
     if (!mounted) return;
+    final clearedTag = _filters.tag != null && next.tag == null;
     setState(() => _filters = next);
+    if (clearedTag && _bookKeywordSearch) {
+      final books = _feeds[_tabIndex];
+      if (books.initialized) _lookUpBookAuthor(books);
+    }
     _scheduleLoadMoreIfNeeded(_tabIndex, _requestGeneration);
   }
 
