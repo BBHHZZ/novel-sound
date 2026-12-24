@@ -263,6 +263,12 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
     if (mounted) {
       setState(() {
         _libraryPreview = null;
+        if (preview.records.isEmpty) {
+          _message = result.groups > 0
+              ? '已合并书架分组 ${result.groups} 个。'
+              : '未能导入分组，请检查本机分组数量和存储状态。';
+          return;
+        }
         final groups = result.groups > 0 ? '、分组 ${result.groups} 个' : '';
         _message = result.shelf > 0
             ? '已合并书架 ${result.shelf} 本、历史 ${result.history} 本$groups；'
@@ -291,6 +297,9 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
       return '未取得可核对的番茄书架数据，本次仅将 ${parsed.records.length} 本导入浏览历史，'
           '不写入书架；保留较新的本机阅读位置。';
     }
+    if (parsed.records.isEmpty && parsed.canMerge) {
+      return '本次只导入 ${parsed.folderCount} 个空分组，保留已有分组。';
+    }
     final folderSummary = parsed.folderCount > 0
         ? ' 将同时导入 ${parsed.folderCount} 个书架分组'
               '${parsed.folderBookCount > 0 ? '（${parsed.folderBookCount} 本已归类）' : ''}。'
@@ -304,10 +313,21 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
         '$folderSummary${coverage.message}';
   }
 
-  String _mergeButtonLabel(FanqieImportPreview parsed) => parsed.shelfCount > 0
-      ? '导入书架 ${parsed.shelfCount} 本、历史 ${parsed.records.length} 本'
-            '${parsed.folderCount > 0 ? '、分组 ${parsed.folderCount} 个' : ''}'
-      : '导入 ${parsed.records.length} 本到浏览历史';
+  String _mergeButtonLabel(FanqieImportPreview parsed) {
+    final folders = parsed.shelfWritable && parsed.folderCount > 0
+        ? '分组 ${parsed.folderCount} 个'
+        : '';
+    if (parsed.records.isEmpty && folders.isNotEmpty) return '导入书架$folders';
+    if (parsed.shelfCount == 0 && folders.isEmpty) {
+      return '导入 ${parsed.records.length} 本到浏览历史';
+    }
+    final parts = [
+      if (parsed.shelfCount > 0) '书架 ${parsed.shelfCount} 本',
+      '历史 ${parsed.records.length} 本',
+      if (folders.isNotEmpty) folders,
+    ];
+    return '导入${parts.join('、')}';
+  }
 
   Future<void> _loadLatest() async {
     try {
@@ -532,9 +552,7 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
                 child: SettingsAction(
                   key: const ValueKey('fanqie-merge'),
                   label: _mergeButtonLabel(parsed),
-                  onPressed: enabled && parsed.records.isNotEmpty
-                      ? _mergeLibrary
-                      : null,
+                  onPressed: enabled && parsed.canMerge ? _mergeLibrary : null,
                 ),
               ),
           ],
@@ -620,8 +638,7 @@ class _FanqieHistoryImportPageState extends State<FanqieHistoryImportPage> {
                 label: parsed == null
                     ? '解析并预览已保存的数据'
                     : _mergeButtonLabel(parsed),
-                onPressed:
-                    enabled && (parsed == null || parsed.records.isNotEmpty)
+                onPressed: enabled && (parsed == null || parsed.canMerge)
                     ? parsed == null
                           ? _prepareLibrary
                           : _mergeLibrary

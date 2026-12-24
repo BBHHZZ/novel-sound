@@ -6,6 +6,8 @@ import 'dart:io';
 import '../lib/models/fanqie_library_import.dart';
 // ignore: avoid_relative_lib_imports
 import '../lib/models/media_item.dart';
+// ignore: avoid_relative_lib_imports
+import '../lib/models/shelf_categories.dart';
 
 /// Converts an exported, unpacked capture into a portable local-library backup.
 /// No credentials or network requests; output contains personal reading data.
@@ -71,34 +73,38 @@ Future<void> main(List<String> args) async {
       if (resolveFanqieChapter(record, chapters)) matched++;
     }
   }
+  final now = DateTime.now().millisecondsSinceEpoch;
   final groupIds = <String, String>{
-    for (var i = 0; i < folderNames.length; i++)
-      folderNames[i]: 'g${i.toRadixString(36)}-imp',
+    if (shelfWritable)
+      for (final name in folderNames.take(ShelfGroupLimits.visible))
+        name: newShelfGroupId(now),
   };
+  final assignments = <String, dynamic>{};
+  for (final entry in bookFolders.entries) {
+    final group = groupIds[entry.value];
+    if (group == null || !shelfIds.contains(entry.key)) continue;
+    if (assignments.length >= ShelfGroupLimits.assignments) break;
+    assignments['book:${entry.key}'] = {'group': group, 'at': now};
+  }
+  if (shelfWritable && groupIds.length < folderNames.length) {
+    stderr.writeln(
+      '超出本机分组上限，跳过 ${folderNames.length - groupIds.length} 个分组，保留书籍。',
+    );
+  }
   final groups = <String, dynamic>{
     'version': 1,
+    'skipOverflow': true,
     'groups': {
       for (final entry in groupIds.entries)
-        entry.value: {
-          'name': entry.key,
-          'at': folderNames.indexOf(entry.key) + 1,
-          'deleted': false,
-        },
+        entry.value: {'name': entry.key, 'at': now, 'deleted': false},
     },
-    'assignments': {
-      for (final entry in bookFolders.entries)
-        if (shelfIds.contains(entry.key) && groupIds.containsKey(entry.value))
-          'book:${entry.key}': {
-            'group': groupIds[entry.value],
-            'at': folderNames.indexOf(entry.value) + 1,
-          },
-    },
+    'assignments': assignments,
   };
   await File(args[1]).writeAsString(
     jsonEncode({
       'format': 'fqapp.library-backup',
       'version': 1,
-      'createdAt': DateTime.now().millisecondsSinceEpoch,
+      'createdAt': now,
       'shelf': [
         if (shelfWritable)
           for (final record in records)
@@ -107,7 +113,7 @@ Future<void> main(List<String> args) async {
       ],
       'history': records,
       'watched': [],
-      if (shelfWritable && folderNames.isNotEmpty) 'groups': groups,
+      if (groupIds.isNotEmpty) 'groups': groups,
     }),
   );
   stdout.writeln(
@@ -121,8 +127,8 @@ Future<void> main(List<String> args) async {
           .where((r) => (r['title'] as String).isNotEmpty)
           .length,
       'withChapterId': records.where((r) => r['chapterId'] != null).length,
-      'folders': folderNames.length,
-      'fileBooks': bookFolders.length,
+      'folders': groupIds.length,
+      'fileBooks': assignments.length,
       'skippedNonNovelOrDeleted': parser.skipped,
       'receivedResponses': parser.received,
       'failedResponses': parser.failed,

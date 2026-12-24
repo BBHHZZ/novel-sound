@@ -580,6 +580,30 @@ void main() {
       },
     );
 
+    test('repeat imports preserve an explicit local move to unfiled', () async {
+      final store = ShelfGroupStore.instance;
+      final service = FanqieLibraryImportService();
+      final preview = await service.prepare(
+        FanqieLibraryCapture({
+          'sources': [
+            _source('shelf_list', {
+              'items': [
+                {'book_id': '1', 'book_type': 0, 'group_name': '云端'},
+              ],
+            }),
+          ],
+        }),
+        BackendRequest(),
+        (_) {},
+      );
+      expect((await service.merge(preview)).assignments, 1);
+      await store.assignKeys(['book:1'], ShelfGroupStore.unfiled);
+      await store.reload();
+      expect((await service.merge(preview)).assignments, 0);
+      await store.reload();
+      expect(store.groupOfKey('book:1'), ShelfGroupStore.unfiled);
+    });
+
     test('incomplete shelf never writes folders', () async {
       final capture = FanqieLibraryCapture({
         'parts': <String>[],

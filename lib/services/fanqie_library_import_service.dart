@@ -1,14 +1,10 @@
-import 'platform_channel.dart';
-import 'dart:convert';
-
-import 'package:flutter/foundation.dart';
-
 import '../models/fanqie_library_capture.dart';
 import '../models/fanqie_library_import.dart';
 import '../models/media_item.dart';
 import '../models/shelf_identity.dart';
 import 'api_client.dart';
 import 'backend_transport.dart';
+import 'fanqie_library_capture_service.dart';
 import 'library_store.dart';
 import 'shelf_group_store.dart';
 import 'shelf_store.dart';
@@ -65,6 +61,9 @@ class FanqieImportPreview {
     this.bookFolders = const {},
   });
 
+  bool get canMerge =>
+      records.isNotEmpty || (shelfWritable && folderNames.isNotEmpty);
+
   int get folderCount => folderNames.length;
   int get folderBookCount => bookFolders.length;
 
@@ -87,8 +86,6 @@ class FanqieImportPreview {
 }
 
 class FanqieLibraryImportService {
-  static const _files = AppMethodChannel('fqapp/library_backup');
-
   Future<FanqieImportPreview> prepare(
     FanqieLibraryCapture capture,
     BackendRequest request,
@@ -106,38 +103,12 @@ class FanqieLibraryImportService {
         parser.addSource(source);
       }
     } else {
-      var totalBytes = 0;
-      final uniqueParts = capture.parts.toSet().toList(growable: false);
-      for (var i = 0; i < uniqueParts.length; i++) {
-        final name = uniqueParts[i];
-        checkCancelled();
-        progress('正在读取备份分卷（${i + 1}/${uniqueParts.length}）');
-        final bytes = await _files.invokeMethod<Uint8List>(
-          'readFanqieCapturePart',
-          {'name': name},
-        );
-        if (bytes == null) throw const FormatException('原始分卷缺失，未导入');
-        totalBytes += bytes.length;
-        if (totalBytes > 128 * 1024 * 1024) {
-          throw const FormatException('采集分卷总量超过 128 MB，未导入');
-        }
-        final part = bytes.length < 128 * 1024
-            ? _decodePart(bytes)
-            : await compute(_decodePart, bytes);
-        checkCancelled();
-        if (part is! Map ||
-            part['format'] != 'fqapp.fanqie-library-part' ||
-            part['version'] != 1 ||
-            part['sources'] is! List) {
-          throw const FormatException('原始分卷格式不兼容，未导入');
-        }
-        for (final source in part['sources'] as List) {
-          if (source is! Map<String, dynamic>) {
-            throw const FormatException('原始响应格式不兼容，未导入');
-          }
-          parser.addSource(source);
-        }
-      }
+      await FanqieLibraryCaptureService.readParts(
+        capture.parts,
+        request,
+        progress,
+        parser.addSource,
+      );
     }
     final records = parser.records;
     if (records.length > 10000) throw const FormatException('小说超过 10000 本，未导入');
@@ -260,7 +231,9 @@ class FanqieLibraryImportService {
         // Import books and history without folder organization.
       }
     }
-    final history = await LibraryStore.instance.mergeFanqie(preview.records);
+    final history = preview.records.isEmpty
+        ? 0
+        : await LibraryStore.instance.mergeFanqie(preview.records);
     final shelf = shelfRecords.isEmpty
         ? 0
         : await ShelfStore.instance.mergeFanqie([
@@ -300,5 +273,3 @@ class FanqieLibraryImportService {
     );
   }
 }
-
-Object? _decodePart(Uint8List data) => jsonDecode(utf8.decode(data));
