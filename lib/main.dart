@@ -101,6 +101,7 @@ import 'services/secure_key_provider.dart';
 import 'services/startup_failure.dart';
 import 'services/startup_preferences.dart';
 import 'services/shell_layout.dart';
+import 'services/book_cover_preferences.dart';
 import 'services/windows_hive_data_migration.dart';
 import 'services/windows_portable_profile.dart';
 import 'services/swipe_guide_store.dart';
@@ -431,6 +432,7 @@ Future<void> _loadLocalData() async {
     // Load startup default page & auto-resume after drama visibility so hidden
     // entry fallback resolves cleanly on the very first shell frame.
     StartupPreferences.instance.load(sp);
+    BookCoverPreferences.instance.load(sp);
     AppLocaleService.instance.loadFrom(sp);
     AppearancePreferences.instance.load(sp);
     // Note: Optional preference schemas cannot block local data startup; see
@@ -675,7 +677,12 @@ class _FqAppState extends State<FqApp> {
                             child: app,
                           ),
                         );
-                        return AppLockGate(child: app);
+                        return AppLockGate(
+                          child: BookCoverScope(
+                            notifier: BookCoverPreferences.instance,
+                            child: app,
+                          ),
+                        );
                       },
                       onGenerateTitle: (context) =>
                           AppLocalizations.of(context).appTitle,
