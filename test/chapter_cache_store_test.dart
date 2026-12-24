@@ -49,7 +49,13 @@ void main() {
       var reads = 0;
       Hive.registerAdapter(_BodyMarkerAdapter(() => reads++), override: true);
       final seed = await Hive.openBox<dynamic>('chapter_cache_catalog_v1');
+      final bodies = await Hive.openBox<dynamic>('chapter_cache_v1');
       for (final id in ['current', 'other']) {
+        await bodies.put('chapter:["$id","same"]', {
+          'bookId': id,
+          'chapterId': 'same',
+          'text': 'body of $id',
+        });
         await seed.put('book:$id', {
           ..._book(id).toMap(),
           'cachedChapterIds': ['same'],
@@ -69,7 +75,10 @@ void main() {
         _book('current'),
         token: store.writeToken('current'),
       );
-      await store.read(bookId: 'current', chapterId: 'same');
+      expect(
+        await store.read(bookId: 'current', chapterId: 'same'),
+        'body of current',
+      );
       expect(
         reads,
         0,
