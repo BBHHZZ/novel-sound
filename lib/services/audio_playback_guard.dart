@@ -26,6 +26,9 @@ void _applySleepTimerChoice(_AudioPlaybackController c, SleepTimerChoice next) {
     c._sleepTimerTick?.cancel();
     if (c._closed) return;
     // 到期也要撤销锁屏、挂起和音频中断留下的自动恢复意图。
+    if (c._wantPlay && !c._completed) {
+      unawaited(c._persistProgress(sleepStop: '$minutes 分钟'));
+    }
     unawaited(c._pauseForOtherMedia());
     c._update(() {
       c._sleepChoice = const SleepTimerChoice.off();
@@ -152,6 +155,7 @@ Future<void> _recoverSubtitlesOnce(
     if (track.isNotEmpty || !c._subtitlesEstimated) {
       c._subtitles = track;
       c._subtitlesEstimated = false;
+      c._detectRepeats();
     }
     c._publishReadAlong();
     c._publishListeningSession(playing: c._player?.playing ?? false);
@@ -211,7 +215,7 @@ void _onChapterFinished(
     c._update(() => c._sleepChoice = next);
     c._publishMoreState();
   }
-  if (shouldAdvance && c._index + 1 < c._chapters.length) {
+  if (shouldAdvance) {
     unawaited(
       c._switchChapter(
         c._index + 1,
@@ -250,10 +254,16 @@ void _handleChapterCompleted(
         'skip_outro=${c._skipOutroFired}',
   );
   _cancelTrackRecovery(c);
-  final shouldAdvance = c._wantPlay && c._autoAdvance;
+  final shouldAdvance =
+      c._wantPlay &&
+      c._autoAdvance &&
+      !c._sleepChoice.endOfChapter &&
+      !c.atLastChapter;
   c._update(() {
     c._completed = true;
-    c._wantPlay = false;
+    // 本章照常记为听完。移动端在下一章准备好前仍可暂停。
+    c._advancing = (isAndroidPlatform || isIOSPlatform) && shouldAdvance;
+    c._wantPlay = c._advancing;
     c._position.value = _AudioPlaybackController._boundedPosition(
       player.position,
       c._duration,
@@ -262,7 +272,9 @@ void _handleChapterCompleted(
   c._publishReadAlong();
   c._listenTime.stop();
   c._syncForeground();
-  unawaited(c._persistProgress());
+  unawaited(
+    c._persistProgress(sleepStop: c._sleepChoice.endOfChapter ? '听完本章' : null),
+  );
   // _openChapter resets completion before its source is ready.
   // The next player's playing event will publish the actual start.
   c._publishListeningSession(playing: false);

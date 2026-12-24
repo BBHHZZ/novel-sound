@@ -21,7 +21,11 @@ import 'package:fqapp/services/legado_http_tts_rule.dart';
 import 'package:fqapp/services/legado_http_tts_synthesizer.dart';
 import 'package:fqapp/services/listening_session.dart';
 import 'package:fqapp/services/system_tts.dart';
+import 'package:fqapp/services/narration_roles.dart';
+import 'package:fqapp/services/reader_ai_features.dart';
 import 'package:fqapp/widgets/audio/tts_live_control_sheet.dart';
+import 'package:fqapp/widgets/home/home_sheet.dart';
+import 'package:fqapp/widgets/settings/settings_widgets.dart';
 
 import 'support/controlled_player.dart';
 import 'support/fakes.dart' show MemoryReaderStore;
@@ -54,6 +58,9 @@ void main() {
     messenger.setMockMethodCallHandler(_playerMethods, (_) async => null);
     messenger.setMockMethodCallHandler(_methods, (call) async {
       calls.add(call);
+      if (call.method == 'setVoice' && call.arguments['voice'] == 'removed') {
+        throw PlatformException(code: 'voice_unavailable');
+      }
       if (call.method == 'engines') {
         return {
           'defaultEngine': 'com.google.android.tts',
@@ -98,6 +105,243 @@ void main() {
     messenger.setMockMethodCallHandler(_methods, null);
     messenger.setMockMethodCallHandler(_playerMethods, null);
   });
+
+  test('按句纠正对话，AI 只接收有效编号，正文变化后不沿用旧标注', () async {
+    const text = '韩立说道：“你来了。请坐！”她点了点头。';
+    final script = NarrationRoles('a', 'c', text, 'engine');
+    expect(script.lines, hasLength(2));
+    expect(script.speaker(0), '韩立');
+    script.enabled = true;
+    script.voices['韩立'] = 'v1';
+    script.manual[1] = '南宫婉';
+    final names = ReaderAiFeaturesStore.parseSpeakers(
+      '{"speakers":{"0":"韩立","1":"错误","999":"冒名"}}',
+      script.contexts.keys.toSet(),
+    );
+    expect(names, {0: '韩立'});
+    script.inferred.addAll(names);
+    await script.save();
+    final loaded = NarrationRoles('a', 'c', text, 'engine');
+    await loaded.load();
+    expect(loaded.speaker(1), '南宫婉');
+    expect(loaded.segment(text.indexOf('你'), text.length).voice, 'v1');
+    final changed = NarrationRoles('a', 'c', '新版$text', 'engine');
+    await changed.load();
+    expect(changed.manual, isEmpty);
+    expect(changed.voices['韩立'], 'v1');
+    final next = NarrationRoles('a', 'next', '“你好”', 'engine');
+    await next.load();
+    expect(next.cast, contains('韩立'));
+    expect(next.manual, isEmpty);
+    expect(loaded.relatedLines(0), [0]);
+  });
+
+  test('多角色串行切换对话与旁白，原文和队列顺序保持不变', () async {
+    const text = '韩立说道：“你来了。”她点了点头。';
+    final script = NarrationRoles('roles', 'c', text, null)..enabled = true;
+    script.voices['韩立'] = 'zh-cn-local-1';
+    await script.save();
+    final playback = SystemTtsPlayback(
+      SystemTtsBook(
+        bookId: 'roles',
+        title: '测试',
+        chapters: [Chapter(itemId: 'c', title: '', volumeName: '')],
+        startIndex: 0,
+        initialContent: ChapterContent.fromCacheText(text),
+        historyStore: MemoryReaderStore(),
+      ),
+      beforePlay: () async {},
+      onStop: () {},
+    );
+    addTearDown(playback.close);
+    playback.start();
+    Future<void> waitFor(int count) async {
+      for (
+        var i = 0;
+        i < 100 && calls.where((c) => c.method == 'speak').length < count;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(calls.where((c) => c.method == 'speak'), hasLength(count));
+    }
+
+    await waitFor(1);
+    for (var i = 1; i <= 2; i++) {
+      final id = calls.lastWhere((c) => c.method == 'speak').arguments['id'];
+      await emitTtsEvent({'type': 'done', 'id': id});
+      await waitFor(i + 1);
+    }
+    expect(
+      calls
+          .where((c) => c.method == 'speak')
+          .map((c) => c.arguments['text'])
+          .join(),
+      text,
+    );
+    expect(
+      calls
+          .where((c) => c.method == 'setVoice')
+          .map((c) => c.arguments['voice']),
+      ['zh-cn-local-1', null],
+    );
+  });
+
+  test('相邻角色语音包被移除后使用默认对话，再恢复旁白', () async {
+    const text = '“你来了。”“是的。”她点了点头。';
+    final script = NarrationRoles('roles', 'c', text, null)..enabled = true;
+    script.manual.addAll({0: '韩立', 1: '小马'});
+    script.voices['小马'] = 'removed';
+    script.voices[NarrationRoles.fallback] = 'dialogue';
+    script.voices['韩立'] = 'zh-cn-local-1';
+    await script.save();
+    final playback = SystemTtsPlayback(
+      SystemTtsBook(
+        bookId: 'roles',
+        title: '测试',
+        chapters: [Chapter(itemId: 'c', title: '', volumeName: '')],
+        startIndex: 0,
+        initialContent: ChapterContent.fromCacheText(text),
+        historyStore: MemoryReaderStore(),
+      ),
+      beforePlay: () async {},
+      onStop: () {},
+    );
+    addTearDown(playback.close);
+    playback.start();
+    Future<void> waitFor(int count) async {
+      for (
+        var i = 0;
+        i < 100 && calls.where((c) => c.method == 'speak').length < count;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(calls.where((c) => c.method == 'speak'), hasLength(count));
+    }
+
+    await waitFor(1);
+    for (var i = 1; i <= 2; i++) {
+      final id = calls.lastWhere((c) => c.method == 'speak').arguments['id'];
+      await emitTtsEvent({'type': 'done', 'id': id});
+      await waitFor(i + 1);
+    }
+    expect(
+      calls
+          .where((c) => c.method == 'speak')
+          .map((c) => c.arguments['text'])
+          .join(),
+      text,
+    );
+    expect(
+      calls
+          .where((c) => c.method == 'setVoice')
+          .map((c) => c.arguments['voice']),
+      ['zh-cn-local-1', 'removed', 'dialogue', null],
+    );
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('系统朗读面板可分配人物音色并手动纠正台词 $brightness', (tester) async {
+      final compact = brightness == Brightness.dark;
+      final size = compact ? const Size(320, 568) : const Size(430, 932);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final playback = SystemTtsPlayback(
+        SystemTtsBook(
+          bookId: 'cast',
+          title: '测试',
+          chapters: [Chapter(itemId: 'c', title: '', volumeName: '')],
+          startIndex: 0,
+          initialContent: ChapterContent.fromCacheText(
+            '韩立说道：“你来了。”\n韩立问道：“路上还顺利吗？”'
+            '${compact ? '\n“还好。”' * 80 : ''}',
+          ),
+          historyStore: MemoryReaderStore(),
+        ),
+        beforePlay: () async {},
+        onStop: () {},
+      );
+      playback.start();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.createTheme(brightness),
+          debugShowCheckedModeBanner: false,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showTtsLiveControlSheet(context, playback),
+                child: const Text('打开'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      final entry = find.byKey(const ValueKey('tts-live-roles'));
+      await tester.ensureVisible(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      final panel = find.byWidgetPredicate(
+        (widget) => widget is HomeSheetFrame && widget.title == '多角色朗读',
+      );
+      expect(panel, findsOneWidget);
+      expect(tester.getSize(panel).height, lessThan(size.height * .6));
+      expect(
+        find.descendant(of: panel, matching: find.byType(SettingsSwitch)),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('本书启用'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('韩立').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('韩立').first);
+      await tester.pumpAndSettle();
+      if (!compact) {
+        final progress = playback.progress;
+        await tester.tap(find.byTooltip('试听 中文 (离线) · 晓晓'));
+        await tester.pumpAndSettle();
+        expect(
+          calls.lastWhere((c) => c.method == 'speak').arguments['text'],
+          '你好，这是我的声音。',
+        );
+        expect(playback.progress, progress);
+        expect(playback.wantPlay, isFalse);
+      }
+      await tester.tap(
+        find.byKey(const ValueKey('tts-voice-option-zh-cn-local-1')),
+      );
+      await tester.pumpAndSettle();
+      final line = find.text('“你来了。”');
+      await tester.ensureVisible(line);
+      await tester.pumpAndSettle();
+      await tester.tap(line);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), '南宫婉');
+      if (!compact) await tester.tap(find.text('一起修改本章同角色的 2 句'));
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      if (compact) {
+        expect(find.text('“还好。”').evaluate().length, lessThan(80));
+        await tester.drag(
+          find.descendant(of: panel, matching: find.byType(ListView)),
+          const Offset(0, -300),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('应用').hitTestable(), findsOneWidget);
+      }
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      expect(playback.roles!.voices['韩立'], 'zh-cn-local-1');
+      expect(playback.roles!.speaker(0), '南宫婉');
+      expect(playback.roles!.speaker(1), compact ? '韩立' : '南宫婉');
+      await playback.close();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   test(
     'SystemTtsPreferences clamps/persists pitch & voice, copyWith keeps volume, and SystemTtsVoice sorts Chinese local first',
@@ -302,6 +546,85 @@ void main() {
       expect(playback.wantPlay, isFalse);
       expect(playback.hasSleepTimer, isFalse);
       expect(calls.where((c) => c.method == 'speak'), isEmpty);
+    },
+  );
+
+  test(
+    'Android HTTP TTS permanent focus loss permits one-tap resume',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(
+        pathChannel,
+        (_) async => Directory.systemTemp.path,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(pathChannel, null));
+      final notices = <Map>[];
+      messenger.setMockMethodCallHandler(_playerMethods, (call) async {
+        if (call.method == 'startListenForeground') {
+          notices.add(call.arguments as Map);
+        }
+        return null;
+      });
+      final players = <ControlledNativePlayer>[];
+      final playback = SystemTtsPlayback(
+        SystemTtsBook(
+          bookId: 'http-focus',
+          title: '朗读焦点测试',
+          chapters: [Chapter(itemId: '1', title: '第一章', volumeName: '')],
+          startIndex: 0,
+          initialContent: ChapterContent.fromCacheText('第一段。第二段。'),
+          historyStore: MemoryReaderStore(),
+        ),
+        httpRule: const LegadoHttpTtsRule(
+          id: '1',
+          name: 'mock',
+          urlRule: 'https://example.invalid',
+        ),
+        httpSynthesizer: _TestSynthesizer(),
+        httpPlayerFactory: () {
+          final player = ControlledNativePlayer();
+          players.add(player);
+          return player;
+        },
+        beforePlay: () async {},
+        onStop: () {},
+      );
+      addTearDown(playback.close);
+      Future<void> until(bool Function() ready) async {
+        final watch = Stopwatch()..start();
+        while (!ready() &&
+            playback.error == null &&
+            watch.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(playback.error, isNull);
+        expect(ready(), isTrue);
+      }
+
+      playback.start();
+      await until(() => players.isNotEmpty && players.first.isPlaying);
+      final first = players.first;
+      first.emitPosition(const Duration(seconds: 60));
+      final progress = playback.progress;
+      expect(progress, greaterThan(0));
+      // Media3 stops playback before emitting its permanent focus-loss event.
+      await first.pause();
+      first.onAudioFocusLost!();
+      await until(() => !playback.wantPlay && first.disposed);
+      await until(
+        () => notices.isNotEmpty && notices.last['playWhenReady'] == false,
+      );
+      expect(notices.last['playing'], isFalse);
+      expect(playback.progress, progress);
+      await playback.resume();
+      await until(() => players.length == 2 && players.last.isPlaying);
+      expect(playback.wantPlay, isTrue);
+      // A delayed event from the disposed decoder cannot stop its successor.
+      first.onAudioFocusLost!();
+      expect(playback.wantPlay, isTrue);
+      expect(players.last.isPlaying, isTrue);
     },
   );
 

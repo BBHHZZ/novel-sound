@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -7,10 +9,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fqapp/models/chapter_media.dart';
+import 'package:fqapp/models/audio_extra.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/audio_page.dart';
+import 'package:fqapp/services/audio_bookmark_store.dart';
 import 'package:fqapp/services/audio_preferences.dart';
 import 'package:fqapp/services/desktop_platform.dart';
+import 'package:fqapp/services/ios_audio_session.dart';
 import 'package:fqapp/services/listening_session.dart';
 import 'package:fqapp/services/native_player.dart';
 import 'package:fqapp/services/platform_channel.dart';
@@ -109,6 +114,461 @@ void main() {
     await tester.tap(find.text('原速'));
     await tester.pumpAndSettle();
     expect(player.rate, 1);
+  });
+
+  for (final action in [null, 'pause', 'playPause']) {
+    testWidgets(
+      'Android keeps the session buffering between chapters, action=$action',
+      (tester) async {
+        const channel = MethodChannel('fqapp/native_player');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final updates = <Map>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'startListenForeground') {
+            updates.add(call.arguments as Map);
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final first = _NativeEndingPlayer();
+        final second = _NativeEndingPlayer();
+        final next = Completer<AudioSource>();
+        await _mount(
+          tester,
+          player: first,
+          secondPlayer: second,
+          nextSource: next.future,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await _flush(tester);
+        updates.clear();
+        first.endPlayback();
+        await _flush(tester);
+        await tester.pump(const Duration(seconds: 5));
+        expect(updates, isNotEmpty);
+        expect(
+          updates.map((update) => update['playWhenReady']),
+          everyElement(true),
+        );
+        expect(updates.last['playing'], isFalse);
+        expect(updates.last['seekSupported'], isFalse);
+        if (action != null) {
+          await PlatformChannels.notify(channel.name, 'onNotificationAction', {
+            'action': action,
+          });
+          await _flush(tester);
+          expect(updates.last['playWhenReady'], isFalse);
+        }
+        next.complete(_source('2'));
+        await _flush(tester);
+        expect(
+          second.calls.where((call) => call == 'play'),
+          hasLength(action == null ? 1 : 0),
+        );
+        expect(updates.last['chapterId'], '2');
+        expect(updates.last['playWhenReady'], action == null);
+        expect(updates.last['seekSupported'], isTrue);
+        if (action == null) {
+          second.endPlayback();
+          await _flush(tester);
+          expect(updates.last['playWhenReady'], isFalse);
+        }
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+  }
+
+  testWidgets('永久失焦后一次点击即可恢复，拔耳机后不自动播放', (tester) async {
+    final player = ControlledNativePlayer();
+    await _mount(tester, player: player);
+    player.onAudioFocusLost!();
+    await _flush(tester);
+    expect(player.isPlaying, isFalse);
+    await tester.tap(find.byKey(const Key('audio_play')));
+    await _flush(tester);
+    expect(player.isPlaying, isTrue);
+    await PlatformChannels.notify(
+      'fqapp/native_player',
+      'onAudioBecomingNoisy',
+      null,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _flush(tester);
+    expect(player.isPlaying, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('iOS 后台换章时来电，仅在未手动暂停时恢复', (tester) async {
+    const session = MethodChannel('fqapp/audio_session');
+    const events = MethodChannel('fqapp/audio_session/events');
+    const native = MethodChannel('fqapp/native_player');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final updates = <Map>[];
+    Map identity = {};
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(session, (call) async {
+      if (call.method == 'claim' || call.method == 'cancelInterruption') {
+        identity = call.arguments as Map;
+      }
+      return call.method == 'beginBackgroundWindow' ? 1 : null;
+    });
+    messenger.setMockMethodCallHandler(native, (call) async {
+      if (call.method == 'startListenForeground') {
+        updates.add(call.arguments as Map);
+      }
+      return null;
+    });
+    addTearDown(() {
+      for (final channel in [session, events, native]) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    // iOS 事件通道在应用生命周期内仅注册一次，两次换章使用同一个 messenger。
+    for (final manualPause in [false, true]) {
+      final player = _NativeEndingPlayer();
+      final next = Completer<AudioSource>();
+      await _mount(tester, player: player, nextSource: next.future);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      player.endPlayback();
+      await _flush(tester);
+      expect(updates.last['playWhenReady'], true);
+      expect(updates.last['playing'], false);
+      expect(updates.last['seekSupported'], false);
+      final original = identity;
+      Future<void> send(String action, {String? chapter}) async {
+        await messenger.handlePlatformMessage(
+          events.name,
+          const StandardMethodCodec().encodeSuccessEnvelope({
+            ...original,
+            'action': action,
+            if (chapter != null) ...{'chapterId': chapter, 'positionMs': 12000},
+          }),
+          (_) {},
+        );
+        await _flush(tester);
+      }
+
+      await send('interruptionPause');
+      expect(updates.last['playWhenReady'], false);
+      if (manualPause) await send('pause');
+      await send('interruptionResume');
+      next.complete(_source('2'));
+      await _flush(tester);
+      expect(player.calls, contains('reopen'));
+      expect(player.isPlaying, !manualPause);
+      expect(updates.last['chapterId'], '2');
+      expect(updates.last['seekSupported'], true);
+      await IosAudioSession.update(
+        owner: original['owner'] as String,
+        title: '听书',
+        episode: '第二章',
+        chapterId: '2',
+        playing: !manualPause,
+        positionMs: 0,
+        durationMs: 120000,
+        rate: 1,
+        hasPrev: true,
+        hasNext: false,
+      );
+      await send('seek', chapter: '1');
+      expect(player.calls, isNot(contains('seek:12000ms')));
+      await send('seek', chapter: '2');
+      expect(player.calls, contains('seek:12000ms'));
+      expect(player.isPlaying, !manualPause);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _flush(tester);
+    }
+
+    // Foreground handoff uses a new decoder, unlike background reopen. Route
+    // changes and interruptions must still reach the controller while it
+    // waits for the next chapter's source and has no active decoder.
+    for (final headphonesRemoved in [false, true]) {
+      final first = _NativeEndingPlayer();
+      final second = _NativeEndingPlayer();
+      final next = Completer<AudioSource>();
+      await _mount(
+        tester,
+        player: first,
+        secondPlayer: second,
+        nextSource: next.future,
+      );
+      final original = Map.of(identity);
+      first.endPlayback();
+      await _flush(tester);
+      expect(first.calls, contains('pauseForHandoff'));
+      expect(first.disposed, isTrue);
+      expect(identity['intent'], original['intent']);
+      expect(updates.last['playWhenReady'], isTrue);
+      expect(updates.last['seekSupported'], isFalse);
+
+      Future<void> send(String action) async {
+        await messenger.handlePlatformMessage(
+          events.name,
+          const StandardMethodCodec().encodeSuccessEnvelope({
+            ...original,
+            'action': action,
+          }),
+          (_) {},
+        );
+        await _flush(tester);
+      }
+
+      await send(headphonesRemoved ? 'pause' : 'interruptionPause');
+      expect(updates.last['playWhenReady'], isFalse);
+      if (!headphonesRemoved) await send('interruptionResume');
+      next.complete(_source('2'));
+      await _flush(tester);
+      expect(second.isPlaying, !headphonesRemoved);
+      expect(updates.last['chapterId'], '2');
+      expect(updates.last['playWhenReady'], !headphonesRemoved);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _flush(tester);
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  for (final smart in [true, false]) {
+    testWidgets('同音色连续两章只在启用时跳过重复首尾 smart=$smart', (tester) async {
+      final first = _NativeEndingPlayer();
+      final next = _NativeEndingPlayer();
+      await AudioPreferences.instance.saveBookPlayback(
+        'boundary-book',
+        smartSkip: smart,
+      );
+      await _mount(
+        tester,
+        player: first,
+        secondPlayer: next,
+        subtitleLoader: (item, _) async => SubtitleTrack([
+          const SubtitleCue(startMs: 0, text: '欢迎收听长篇有声小说'),
+          const SubtitleCue(startMs: 5000, text: '本节目由听书工作室制作'),
+          SubtitleCue(startMs: 10000, text: '第$item章正文'),
+          const SubtitleCue(startMs: 108000, text: '今天的故事就讲到这里'),
+          const SubtitleCue(startMs: 114000, text: '感谢您的收听明天再见'),
+        ]),
+      );
+      await _flush(tester);
+      first.endPlayback();
+      await _flush(tester);
+      await _flush(tester);
+      next.emitPosition(const Duration(milliseconds: 500));
+      await _flush(tester);
+      expect(next.calls.contains('seek:10000ms'), smart);
+      next.emitPosition(const Duration(seconds: 109));
+      await _flush(tester);
+      expect(next.isPlaying, !smart);
+    });
+  }
+
+  for (final bookmark in [false, true]) {
+    testWidgets('字幕迟到时跨章书签=$bookmark 主动拖到片尾仍继续播放，拖回正文恢复智能跳过', (tester) async {
+      final first = _NativeEndingPlayer();
+      final next = _NativeEndingPlayer();
+      final delayed = Completer<SubtitleTrack>();
+      SubtitleTrack track(String item) => SubtitleTrack([
+        const SubtitleCue(startMs: 0, text: '欢迎收听长篇有声小说'),
+        const SubtitleCue(startMs: 5000, text: '本节目由听书工作室制作'),
+        SubtitleCue(startMs: 10000, text: '第$item章正文'),
+        const SubtitleCue(startMs: 108000, text: '今天的故事就讲到这里'),
+        const SubtitleCue(startMs: 114000, text: '感谢您的收听明天再见'),
+      ]);
+      addTearDown(() {
+        if (!delayed.isCompleted) delayed.complete(track('2'));
+      });
+      await AudioPreferences.instance.saveBookPlayback(
+        'boundary-book',
+        smartSkip: true,
+      );
+      await _mount(
+        tester,
+        player: first,
+        secondPlayer: next,
+        subtitleLoader: (item, _) async =>
+            item == '1' ? track(item) : delayed.future,
+      );
+      await _flush(tester);
+      if (bookmark) {
+        await Hive.openBox<dynamic>(
+          AudioBookmarkStore.boxName,
+          bytes: Uint8List(0),
+        );
+        addTearDown(Hive.close);
+        await AudioBookmarkStore.add(
+          const AudioBookmark(
+            bookId: 'boundary-book',
+            chapterId: '2',
+            title: '第二章',
+            toneId: '0',
+            position: Duration(seconds: 109),
+            createdAt: 1,
+            excerpt: '跨章片尾',
+          ),
+        );
+        await tester.tap(find.byTooltip('更多'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('听书书签'));
+        await tester.tap(find.text('听书书签'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('跨章片尾'));
+        await tester.pump(const Duration(milliseconds: 500));
+      } else {
+        first.endPlayback();
+      }
+      await _flush(tester);
+      await _flush(tester);
+      expect(next.isPlaying, isTrue);
+
+      Future<void> seek(double ms) async {
+        final row = tester.widget<AudioTimeSeekRow>(
+          find.byType(AudioTimeSeekRow),
+        );
+        row.onChanged!(ms);
+        row.onChangeEnd!(ms);
+        await _flush(tester);
+      }
+
+      // 本章还没有字幕时，先通过播放器进度条明确选择片尾位置。
+      if (!bookmark) await seek(109000);
+      expect(next.calls, contains('seek:109000ms'));
+      delayed.complete(track('2'));
+      await _flush(tester);
+      next.emitPosition(const Duration(seconds: 110));
+      await _flush(tester);
+      expect(next.isPlaying, isTrue);
+      expect(ListeningSession.instance.completed, isFalse);
+
+      // 用户改选正文位置后，下一次自然进入片尾应恢复智能跳过。
+      await seek(60000);
+      next.emitPosition(const Duration(seconds: 109));
+      await _flush(tester);
+      expect(next.isPlaying, isFalse);
+    });
+  }
+  test('听书书签写盘重开，保留原位置、字幕和备注，按书隔离', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'fqapp-audio-marks-',
+    );
+    Hive.init(directory.path);
+    addTearDown(() async {
+      await Hive.close();
+      await directory.delete(recursive: true);
+    });
+    const mark = AudioBookmark(
+      bookId: 'boundary-book',
+      chapterId: '1',
+      title: '第一章',
+      toneId: '123',
+      position: Duration(milliseconds: 12345),
+      createdAt: 12,
+      excerpt: '原声字幕',
+    );
+    expect(await AudioBookmarkStore.add(mark), isTrue);
+    await AudioBookmarkStore.updateNote(mark, '伏笔');
+    expect(await AudioBookmarkStore.add(mark), isFalse);
+    await Hive.close();
+    final marks = await AudioBookmarkStore.load('boundary-book');
+    expect(marks.single.toMap(), {...mark.toMap(), 'note': '伏笔'});
+    expect(await AudioBookmarkStore.load('another-book'), isEmpty);
+    await AudioBookmarkStore.remove(marks.single);
+    await Hive.close();
+    expect(await AudioBookmarkStore.load('boundary-book'), isEmpty);
+  });
+
+  testWidgets('听书书签固定点击位置，编辑后仍能回跳和删除', (tester) async {
+    await Hive.openBox<dynamic>(
+      AudioBookmarkStore.boxName,
+      bytes: Uint8List(0),
+    );
+    addTearDown(Hive.close);
+    final player = ControlledNativePlayer();
+    final next = ControlledNativePlayer();
+    await _mount(tester, player: player, secondPlayer: next);
+    Future<void> settle() async {
+      await _flush(tester);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openList() async {
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('听书书签'));
+      await tester.tap(find.text('听书书签'));
+      await settle();
+    }
+
+    player.emitPosition(const Duration(milliseconds: 12345));
+    await tester.tap(find.byTooltip('添加听书书签'));
+    player.emitPosition(const Duration(seconds: 24));
+    await settle();
+    expect(find.text('已添加书签 · 00:12'), findsOneWidget);
+    await tester.tap(find.text('查看'));
+    await settle();
+    await tester.tap(find.byTooltip('编辑备注'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '伏笔');
+    player.emitPosition(const Duration(seconds: 38));
+    await tester.tap(find.text('保存'));
+    await settle();
+    expect(find.text('伏笔'), findsOneWidget);
+    await tester.tap(find.text('伏笔'));
+    await settle();
+    expect(player.calls, contains('seek:12345ms'));
+    await tester.tap(find.byTooltip('添加听书书签'));
+    await settle();
+    expect(find.text('已有书签 · 00:12'), findsOneWidget);
+    await AudioBookmarkStore.add(
+      const AudioBookmark(
+        bookId: 'boundary-book',
+        chapterId: '2',
+        title: '第二章',
+        toneId: '0',
+        position: Duration(seconds: 45),
+        createdAt: 1,
+        excerpt: '下一章内容',
+      ),
+    );
+    await openList();
+    await tester.tap(find.text('下一章内容'));
+    await settle();
+    expect(next.calls, contains('seek:45000ms'));
+    await openList();
+    await tester.tap(find.byTooltip('删除书签').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除书签').last);
+    await settle();
+    expect(find.text('伏笔'), findsNothing);
+    expect(find.text('下一章内容'), findsOneWidget);
+  });
+
+  testWidgets('本书音量在起播前恢复，移动滑块后跨章生效', (tester) async {
+    await AudioPreferences.instance.saveBookPlayback(
+      'boundary-book',
+      rate: 1.4,
+      volume: .4,
+    );
+    final first = _NativeEndingPlayer();
+    final second = ControlledNativePlayer();
+    await _mount(tester, player: first, secondPlayer: second, savedRate: 1.2);
+    expect(first.calls, containsAllInOrder(['rate:1.4', 'volume:0.4', 'play']));
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    final slider = find.byKey(const ValueKey('audio-book-volume'));
+    await tester.ensureVisible(slider);
+    await tester.pumpAndSettle();
+    await tester.tap(slider);
+    await tester.pumpAndSettle();
+    expect(first.calls, contains('volume:0.5'));
+    expect(
+      (await AudioPreferences.instance.bookPlayback('boundary-book')).volume,
+      .5,
+    );
+    first.endPlayback();
+    await _flush(tester);
+    expect(second.calls, containsAllInOrder(['volume:0.5', 'play']));
   });
 
   for (final savedRate in <double?>[null, 1.25]) {
@@ -636,6 +1096,7 @@ Future<void> _mount(
   double? savedRate,
   double? initialRate,
   Future<AudioSource>? nextSource,
+  SubtitleLoader? subtitleLoader,
   List<String>? sourceRequests,
   Size surfaceSize = const Size(430, 932),
 }) async {
@@ -657,6 +1118,7 @@ Future<void> _mount(
         ],
         startIndex: startIndex,
         initialRate: initialRate,
+        subtitleLoader: subtitleLoader,
         historyStore: ControlledReaderStore(
           entry: {
             'id': 'boundary-book',
@@ -695,6 +1157,21 @@ Future<void> _flush(WidgetTester tester) async {
 }
 
 class _NativeEndingPlayer extends ControlledNativePlayer {
+  @override
+  Future<void> pauseForInterruption() => pause();
+
+  @override
+  Future<void> pauseForHandoff() async {
+    calls.add('pauseForHandoff');
+    await pause();
+  }
+
+  @override
+  Future<void> reopen(String cdnUrl, String keyHex) async {
+    calls.add('reopen');
+    emitPosition(Duration.zero);
+  }
+
   void endPlayback() {
     // Media3 can report isPlaying=false before STATE_ENDED. Its subsequent
     // pause acknowledgement does not produce another onIsPlayingChanged.

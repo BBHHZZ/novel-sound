@@ -22,6 +22,9 @@ import '../models/media_item.dart';
 import '../services/api_client.dart';
 import '../services/app_log.dart';
 import '../services/app_theme.dart';
+import '../services/audio_bookmark_store.dart';
+import '../services/offline_transcript.dart';
+import '../services/audio_time_format.dart';
 import '../services/audio_download_store.dart';
 import '../services/audio_history.dart';
 import '../services/audio_floating_routes.dart';
@@ -32,6 +35,7 @@ import '../services/audio_playback_choice.dart';
 import '../services/audio_subtitle_synth.dart';
 import '../services/audio_time_point_lookup.dart';
 import '../services/audio_preferences.dart';
+import '../services/audio_repeat_detector.dart';
 import '../services/audio_source_preferences.dart';
 import '../services/platform_capabilities.dart';
 import '../services/backend_transport.dart';
@@ -66,6 +70,7 @@ import '../widgets/audio/audio_real_sections.dart';
 import '../widgets/audio/audio_skip_points_rows.dart';
 import '../widgets/audio/audio_sections.dart';
 import '../widgets/audio/audio_subtitle_scroller.dart';
+import '../widgets/audio/listening_stats_sheet.dart';
 import '../widgets/audio/voice_settings_sheet.dart';
 import '../widgets/reader/reader_listen_capsule.dart';
 import '../widgets/chapter_cache_sheet.dart';
@@ -73,6 +78,7 @@ import '../widgets/comment_emoji.dart';
 import '../widgets/comment_images.dart';
 import '../widgets/home/home_design.dart';
 import '../widgets/home/home_sheet.dart';
+import '../widgets/wenku/wenku_overlay.dart' show confirmArchiveAction;
 import '../widgets/settings/settings_presentation.dart';
 import '../widgets/settings/settings_widgets.dart';
 import 'detail_page.dart';
@@ -80,6 +86,8 @@ import 'reader_page.dart';
 import 'system_tts_settings_page.dart';
 
 part 'audio_listening_layout.dart';
+part '../widgets/audio/audio_bookmarks.dart';
+part '../widgets/audio/offline_transcript_sheet.dart';
 part '../services/audio_playback_guard.dart';
 part '../services/audio_playback_controller.dart';
 part '../services/audio_source_selection.dart';
@@ -803,6 +811,7 @@ class _AudioPageState extends State<AudioPage> {
           AudioTopBar(
             onCollapse: () => Navigator.maybePop(context),
             onMore: _showMore,
+            trailing: _bookmarkButton(palette.ink),
           ),
           Expanded(
             child: Row(
@@ -1008,6 +1017,85 @@ class _AudioPageState extends State<AudioPage> {
       );
       return;
     }
+    await _showSubtitleSheet();
+  }
+
+  ValueChanged<int>? _subtitleSeekHandler(SubtitleTrack track) {
+    final session = c;
+    if (!session._ready || track.isEmpty) return null;
+    return (ms) {
+      if (mounted &&
+          identical(_session, session) &&
+          identical(session._subtitles, track)) {
+        unawaited(session._seekTo(Duration(milliseconds: ms)));
+      }
+    };
+  }
+
+  Future<void> _showSubtitleTiming() async {
+    final session = c;
+    await showHomeSheet<void>(
+      context: context,
+      title: '字幕校准',
+      children: [
+        StatefulBuilder(
+          builder: (context, refresh) {
+            final ms = session._subtitleDelay;
+            void change(int value) => refresh(() => session._calibrate(value));
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  ms == 0
+                      ? '原始时间'
+                      : '字幕${ms < 0 ? "提前" : "延后"} ${(ms.abs() / 1000).toStringAsFixed(1)} 秒',
+                  style: TextStyle(
+                    color: HomePalette.of(context).accentText,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: '提前 0.1 秒',
+                      icon: const Icon(LucideIcons.minus),
+                      onPressed: ms <= -10000 ? null : () => change(ms - 100),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        min: -10000,
+                        max: 10000,
+                        divisions: 200,
+                        value: ms.toDouble(),
+                        onChanged: (v) => change(v.round()),
+                        semanticFormatterCallback: (v) =>
+                            '${(v / 1000).toStringAsFixed(1)} 秒',
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '延后 0.1 秒',
+                      icon: const Icon(LucideIcons.plus),
+                      onPressed: ms >= 10000 ? null : () => change(ms + 100),
+                    ),
+                  ],
+                ),
+                Text(
+                  '本书各章共用，正值让字幕晚一点出现。',
+                  style: TextStyle(color: HomePalette.of(context).muted),
+                ),
+                TextButton(
+                  onPressed: ms == 0 ? null : () => change(0),
+                  child: const Text('恢复原始时间'),
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showSubtitleSheet() async {
     final palette = HomePalette.of(context);
     await showModalBottomSheet<void>(
       context: context,
@@ -1023,19 +1111,32 @@ class _AudioPageState extends State<AudioPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    snapshot.chapterTitle,
-                    key: const ValueKey('audio-read-along-chapter'),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: palette.ink, fontSize: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          snapshot.chapterTitle,
+                          key: const ValueKey('audio-read-along-chapter'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: palette.ink, fontSize: 16),
+                        ),
+                      ),
+                      if (snapshot.track.isNotEmpty)
+                        TextButton(
+                          onPressed: _showSubtitleTiming,
+                          child: const Text('字幕校准'),
+                        ),
+                    ],
                   ),
                   // 官方只显示服务端文稿；这份是本地估算的，必须告诉用户，
                   // 否则会被当成官方时间轴相信。
                   if (c.subtitlesEstimated) ...[
                     const SizedBox(height: 4),
                     Text(
-                      '字幕为本地估算，可能与声音有偏差',
+                      c._subtitles is RecognizedTranscript
+                          ? '字幕由本机语音识别生成，可能存在误差'
+                          : '字幕为本地估算，可能与声音有偏差',
                       key: const ValueKey('audio-subtitle-estimated'),
                       style: TextStyle(color: palette.muted, fontSize: 11.5),
                     ),
@@ -1058,9 +1159,7 @@ class _AudioPageState extends State<AudioPage> {
                               track: snapshot.track,
                               position: snapshot.position,
                               viewportHeight: box.maxHeight,
-                              // 官方 `subtitle/x0` 对文稿页同样传
-                              // `setScrollingSeekEnable(false)`，drag/fling
-                              // 在本版本不可达，所以这里也不启用。
+                              onSeek: _subtitleSeekHandler(snapshot.track),
                               fontSize: 16,
                               // 官方字段 `o` 的默认值就是 3（`getInt` 的返回值
                               // 被丢弃后硬置 3），只有内联槽会 `setStartLine(1)`。
@@ -1444,7 +1543,6 @@ class _AudioPageState extends State<AudioPage> {
         Builder(
           builder: (sheetContext) {
             final palette = HomePalette.of(sheetContext);
-            final radius = AudioQuickRows.cardRadiusOf(sheetContext, palette);
             final dividerColor = palette.line.withValues(
               alpha: palette.eink ? 0.9 : 0.55,
             );
@@ -1480,18 +1578,7 @@ class _AudioPageState extends State<AudioPage> {
                   ),
                   const SizedBox(height: 12),
                   SettingsPresentation(
-                    child: Material(
-                      color: homeSheetCardColor(palette),
-                      clipBehavior: Clip.antiAlias,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(radius),
-                        side: BorderSide(
-                          color: palette.eink
-                              ? Colors.black
-                              : palette.line.withValues(alpha: 0.7),
-                          width: 0.8,
-                        ),
-                      ),
+                    child: AudioSettingsCard(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1500,6 +1587,29 @@ class _AudioPageState extends State<AudioPage> {
                             points: snapshot.skipPoints,
                             onChanged: (points) =>
                                 unawaited(c.setSkipPoints(points)),
+                          ),
+                          Divider(
+                            height: 1,
+                            indent: 48,
+                            endIndent: 16,
+                            color: dividerColor,
+                          ),
+                          StatefulBuilder(
+                            builder: (context, refresh) {
+                              void toggle(bool value) =>
+                                  refresh(() => c._setSmartSkip(value));
+                              return SettingsRow(
+                                icon: LucideIcons.sparkles,
+                                title: '智能跳过重复片段',
+                                subtitle: '比对本书相邻章节的同音色字幕，优先使用手动跳点',
+                                trailing: SettingsSwitch(
+                                  value: c._smartSkip,
+                                  onChanged: toggle,
+                                  semanticLabel: '智能跳过重复片段',
+                                ),
+                                onTap: () => toggle(!c._smartSkip),
+                              );
+                            },
                           ),
                           Divider(
                             height: 1,
@@ -1564,6 +1674,118 @@ class _AudioPageState extends State<AudioPage> {
                               },
                             ),
                           ),
+                          Divider(
+                            height: 1,
+                            indent: 48,
+                            endIndent: 16,
+                            color: dividerColor,
+                          ),
+                          SettingsRow(
+                            icon: LucideIcons.bookmark,
+                            title: '听书书签',
+                            onTap: () {
+                              Navigator.pop(context);
+                              unawaited(_showBookmarks());
+                            },
+                          ),
+                          SettingsRow(
+                            icon: LucideIcons.chart_bar,
+                            title: '听书统计',
+                            onTap: () async {
+                              Navigator.pop(context);
+                              await c._persistProgress();
+                              if (mounted) {
+                                await showListeningStats(this.context);
+                              }
+                            },
+                          ),
+                          if (c._subtitles.isNotEmpty)
+                            SettingsRow(
+                              icon: LucideIcons.timer,
+                              title: '字幕校准',
+                              onTap: () {
+                                Navigator.pop(context);
+                                unawaited(_showSubtitleTiming());
+                              },
+                            ),
+                          if (OfflineTranscript.isSupported())
+                            SettingsRow(
+                              icon: LucideIcons.captions,
+                              title: '离线识别字幕',
+                              enabled: !snapshot.loading,
+                              onTap: () {
+                                Navigator.pop(context);
+                                unawaited(_showTranscriptOptions());
+                              },
+                            ),
+                          if (!isMediaDesktop)
+                            StatefulBuilder(
+                              builder: (context, refresh) {
+                                final percent =
+                                    '${(c._bookVolume * 100).round()}%';
+                                return Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    8,
+                                    16,
+                                    4,
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            LucideIcons.volume_2,
+                                            size: 18,
+                                            color: palette.muted,
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Text(
+                                              '本书音量',
+                                              style: TextStyle(
+                                                color: palette.ink,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            percent,
+                                            style: TextStyle(
+                                              color: palette.accentText,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      Slider(
+                                        key: const ValueKey(
+                                          'audio-book-volume',
+                                        ),
+                                        value: c._bookVolume,
+                                        divisions: 20,
+                                        label: percent,
+                                        semanticFormatterCallback: (value) =>
+                                            '本书音量 ${(value * 100).round()}%',
+                                        onChanged: snapshot.loading
+                                            ? null
+                                            : (value) {
+                                                unawaited(
+                                                  c._changeBookVolume(value),
+                                                );
+                                                refresh(() {});
+                                              },
+                                        onChangeEnd: (value) => unawaited(
+                                          AudioPreferences.instance
+                                              .saveBookPlayback(
+                                                c.request.bookId,
+                                                volume: value,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
                         ],
                       ),
                     ),

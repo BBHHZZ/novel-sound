@@ -730,6 +730,12 @@ extension _AudioSourceSelection on _AudioPlaybackController {
         title: choice.title,
         cover: choice.cover,
       );
+      // Permanent focus loss can precede the first position and _subscribe.
+      player.onAudioFocusLost = () {
+        if (current() && !transaction.installed) {
+          unawaited(_pauseForOtherMedia());
+        }
+      };
       transaction.subscriptions.add(
         player.positionStream.listen((position) {
           if (player.playing &&
@@ -741,8 +747,8 @@ extension _AudioSourceSelection on _AudioPlaybackController {
           }
         }),
       );
-      if (isMediaDesktop) {
-        await DesktopListeningVolume.apply(player);
+      if (isMediaDesktop || _bookVolume != 1) {
+        await _applyBookVolume(player);
         if (!current()) throw StateError('声音切换已取消');
       }
       if (_wantPlay) {
@@ -839,7 +845,7 @@ extension _AudioSourceSelection on _AudioPlaybackController {
         previousCompleted = _completed;
     final oldPosition = transaction.oldPlayer?.position ?? _position.value;
     final oldDuration = _duration,
-        subtitles = _subtitles,
+        subtitles = _originalSubtitles,
         timeTrack = _timeTrack;
     final estimated = _subtitlesEstimated, trackReady = _timeTrackReady;
     final excerpt = _excerpt, played = _hasPlayed, skip = _skipPoints;

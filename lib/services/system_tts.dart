@@ -25,6 +25,7 @@ import 'chapter_cache_store.dart';
 import 'chapter_text_formatter.dart';
 import 'listening_session.dart';
 import 'narration_sentence.dart';
+import 'narration_roles.dart';
 import 'native_player.dart';
 import 'ios_audio_session.dart';
 import 'reader_style_store.dart';
@@ -508,6 +509,70 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   String? error;
   String? _engine;
   String? _voice;
+  String? _appliedVoice;
+  NarrationRoles? _roles;
+  NarrationRoles? get roles => _roles;
+  String? _sampleId;
+
+  // 试听不进正文队列。暂停和换章都会撤销尚未开始的试听。
+  Future<void> sampleRole(String? voice) async {
+    if (closed || loading || !_ready || !_appActive || isHttpTts) {
+      throw StateError('当前无法试听');
+    }
+    final stopped = pause();
+    final token = _generation;
+    final id = 'sample-${identityHashCode(this)}-${++_serial}';
+    _sampleId = id;
+    await stopped;
+    bool valid() => !closed && !wantPlay && token == _generation && _appActive;
+    if (!valid() || _sampleId != id) return;
+    await _engineCall<void>(() async {
+      if (!valid() || _sampleId != id) return;
+      final chosen = voice ?? _voice;
+      if (_appliedVoice != chosen) {
+        await SystemTts.setVoice(chosen);
+        _appliedVoice = chosen;
+      }
+      if (valid() && _sampleId == id) {
+        await SystemTts.speak('你好，这是我的声音。', id);
+      }
+    });
+  }
+
+  Future<void> stopRoleSample() async {
+    if (_sampleId == null) return;
+    _sampleId = null;
+    if (!closed && !wantPlay) {
+      await _engineCall<void>(SystemTts.stop).catchError((Object _) {});
+    }
+  }
+
+  Future<void> applyRoles(NarrationRoles draft) async {
+    if (closed ||
+        isHttpTts ||
+        draft.chapterId != chapter.itemId ||
+        draft.bookId != book.bookId ||
+        draft.text != _text ||
+        draft.engine != _engine) {
+      throw StateError('章节或引擎已改变');
+    }
+    final original = _roles;
+    await draft.save();
+    if (closed || original != _roles || draft.chapterId != chapter.itemId) {
+      return;
+    }
+    _roles = draft;
+    if (wantPlay && !loading && _ready) {
+      final token = ++_generation;
+      _offset = _safeOffset(_rangeSeen ? _offset : _pieceStart);
+      _resetQueue(_offset);
+      _schedulePump(token);
+      await _pumps;
+    } else {
+      _publish();
+    }
+  }
+
   double _rate = 1.0;
   double _pitch = 1.0;
   DateTime? _sleepDeadline;
@@ -689,6 +754,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     if (!_ready) return;
 
     if (engineChanged) {
+      _roles = null;
       _ready = false;
       if (wantPlay && !loading) {
         final token = ++_generation;
@@ -724,6 +790,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       if (voiceChanged) {
         try {
           await SystemTts.setVoice(_voice);
+          _appliedVoice = _voice;
         } on MissingPluginException {
           // Allow lightweight platform mocks without setVoice.
         }
@@ -911,7 +978,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       },
       onSeek: isHttpTts
           ? (milliseconds) => unawaited(_httpSeek(milliseconds))
-          : isAndroidPlatform
+          : isAndroidPlatform || isIOSPlatform
           ? _seekSpeech
           : null,
     );
@@ -985,6 +1052,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     error = null;
     index = next;
     _text = '';
+    _roles = null;
     _spokenTitleLength = 0;
     _displayContent = null;
     // The old piece belongs to the previous chapter's coordinates; keeping it
@@ -1022,7 +1090,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       _text = spoken.text;
       _spokenTitleLength = spoken.titleLength;
       if (_text.trim().isEmpty) throw StateError('本章没有可朗读的文字');
-      if (isAndroidPlatform && !isHttpTts) {
+      if ((isAndroidPlatform || isIOSPlatform) && !isHttpTts) {
         _estimatedDurationMs = _estimateSpeechMs(_text);
       }
       _offset = _safeOffset(_offset.clamp(0, _text.length));
@@ -1080,12 +1148,24 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         _maxLength = (await SystemTts.initialize(prefs)).clamp(2, 300);
         if (!_current(token)) return;
+        _appliedVoice = _voice;
       }
       _ready = true;
       if (isMediaDesktop && !isHttpTts && DesktopListeningVolume.hasSelection) {
         await applyListeningVolume();
         if (!_current(token)) return;
       }
+    }
+    if (!isHttpTts && _roles == null) {
+      final script = NarrationRoles(
+        book.bookId,
+        chapter.itemId,
+        _text,
+        _engine,
+      );
+      await script.load();
+      if (!_current(token)) return;
+      _roles = script;
     }
     loading = false;
     _resetQueue(_offset);
@@ -1134,6 +1214,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Drops the engine side of the session and rewinds the enqueue cursor.
   void _resetQueue(int offset) {
+    _sampleId = null;
     _queued.clear();
     _speakingId = null;
     _cursor = offset;
@@ -1154,10 +1235,14 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     // Re-checked per sentence: a pause inside the loop must not enqueue more.
     // The macOS flutter_tts bridge has one callback ID and no per-sentence
     // start events. Keep its ID bound to the utterance actually playing.
-    final queueDepth = isMacOSDesktop ? 1 : 2;
+    // 部分引擎在真正播出时才读取音色。分角色时不预排另一种音色。
+    final queueDepth = isMacOSDesktop || _roles?.enabled == true ? 1 : 2;
     while (_current(token) && _queued.length < queueDepth) {
-      final range = nextSentenceRange(_text, _cursor, maxLength: _maxLength);
-      if (range == null) return;
+      final sentence = nextSentenceRange(_text, _cursor, maxLength: _maxLength);
+      if (sentence == null) return;
+      final segment = _roles?.segment(sentence.start, sentence.end);
+      final range = (start: sentence.start, end: segment?.end ?? sentence.end);
+      final voice = segment?.voice ?? _voice;
       _cursor = range.end;
       final id = '${identityHashCode(this)}-${++_serial}';
       _queued[id] = range;
@@ -1173,13 +1258,40 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         await _notificationQueue;
         if (!_current(token) || !_queued.containsKey(id)) return;
       }
-      await _engineCall<void>(
-        () => SystemTts.speak(
+      await _engineCall<void>(() async {
+        if (!_current(token)) return;
+        if (_appliedVoice != voice) {
+          // Android can lose a voice pack after the cast was saved.
+          // Keep the assignment intact and cache only the accepted voice.
+          final candidates = <String?>{
+            voice,
+            if (segment?.voice != null &&
+                _roles?.voices[NarrationRoles.fallback] != null)
+              _roles!.voices[NarrationRoles.fallback],
+            _voice,
+            null,
+          };
+          for (final candidate in candidates) {
+            if (!_current(token)) return;
+            if (candidate == _appliedVoice) break;
+            try {
+              await SystemTts.setVoice(candidate);
+              _appliedVoice = candidate;
+              break;
+            } on PlatformException catch (error) {
+              if (error.code != 'voice_unavailable' || candidate == null) {
+                rethrow;
+              }
+            }
+          }
+          if (!_current(token)) return;
+        }
+        await SystemTts.speak(
           _text.substring(range.start, range.end),
           id,
           queue: !flush,
-        ),
-      );
+        );
+      });
       if (!_current(token)) return;
     }
   }
@@ -1221,6 +1333,13 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       final player = _httpPlayerFactory()..iosMediaOwner = _mediaOwner;
       final generation = _httpPlayerGeneration;
       _httpPlayer = player;
+      player.onAudioFocusLost = () {
+        if (_current(token) &&
+            generation == _httpPlayerGeneration &&
+            identical(_httpPlayer, player)) {
+          unawaited(_stopForFocusLoss());
+        }
+      };
       _httpCompleteSubscription = player.completedStream.listen((completed) {
         if (completed) {
           unawaited(_httpUtteranceDone(token, generation, id, player));
@@ -1249,6 +1368,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       }
       await player.play();
       if (!_current(token) || request.isCancelled) return;
+      if (!player.playWhenReady) {
+        await _stopForFocusLoss();
+        return;
+      }
       loading = false;
       _publish();
     } catch (error) {
@@ -1466,6 +1589,12 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     }
     final id = value['id'];
     if (id is! String) return;
+    if (id == _sampleId) {
+      if (value['type'] == 'done' || value['type'] == 'error') {
+        unawaited(stopRoleSample());
+      }
+      return;
+    }
     final range = _queued[id];
     // A queued utterance that has not started yet, or a callback from the
     // piece that is already behind us: neither may move the reader.
@@ -1574,6 +1703,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     _pendingFocusResume = false;
     _ready = false;
     await _halt(keepFocus: false);
+    await _persistProgress();
   }
 
   /// [keepFocus] 为真时停朗读但**不放弃音频焦点**：一旦弃了，系统在对方
@@ -1821,7 +1951,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     if (notification) {
       _syncNotification();
-    } else if (isAndroidPlatform &&
+    } else if ((isAndroidPlatform || isIOSPlatform) &&
         (_textPercent != _publishedPercent ||
             _remainingBucketSeconds != _publishedBucketSeconds)) {
       // Range callbacks can arrive on every word. Coalesce them and send the
@@ -1882,7 +2012,9 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
               ? _notificationChapter
               : '系统朗读 · ${chapter.title}',
           positionMs: _estimatedPositionMs,
-          seekEnabled: !isAndroidPlatform || isHttpTts || _canSeekSpeech,
+          seekEnabled: isIOSPlatform
+              ? !loading && _canSeekSpeech
+              : !isAndroidPlatform || isHttpTts || _canSeekSpeech,
           durationMs: _estimatedDurationMs,
           speed: _estimatedDurationMs > 0 ? _rate : 1.0,
           chapterId: chapter.itemId,
@@ -1925,6 +2057,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appActive = playbackAppIsActive(state);
+    if (!_appActive) unawaited(stopRoleSample());
     if (isLinuxDesktop && state == AppLifecycleState.detached) {
       _visibilityResumeGeneration = null;
       unawaited(close());

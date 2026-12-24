@@ -456,7 +456,8 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
   }()
   private var sink: FlutterEventSink?
   private var utterances: [ObjectIdentifier: String] = [:]
-  private var voice: AVSpeechSynthesisVoice?
+  private(set) var voice: AVSpeechSynthesisVoice?
+  private var engineVoice: AVSpeechSynthesisVoice?
   private var rate = AVSpeechUtteranceDefaultSpeechRate
   private var pitch: Float = 1
   private var volume: Float = 1
@@ -476,7 +477,7 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
     synthesizer.stopSpeaking(at: .immediate)
   }
 
-  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
     case "engines":
@@ -499,18 +500,19 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
       result(list)
     case "initialize":
       stop()
+      engineVoice = AVSpeechSynthesisVoice(language: "zh-CN")
+      if let engine = args["engine"] as? String, engine.hasPrefix("{"),
+         let data = engine.data(using: .utf8),
+         let selection = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] {
+        engineVoice = AVSpeechSynthesisVoice.speechVoices().first {
+          $0.name == selection["name"] && $0.language == selection["locale"]
+        } ?? engineVoice
+      }
+      voice = engineVoice
       if let voiceId = args["voice"] as? String, !voiceId.isEmpty {
         voice = AVSpeechSynthesisVoice.speechVoices().first {
           $0.identifier == voiceId || $0.name == voiceId
-        } ?? AVSpeechSynthesisVoice(language: "zh-CN")
-      } else if let engine = args["engine"] as? String, engine.hasPrefix("{"),
-         let data = engine.data(using: .utf8),
-         let selection = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] {
-        voice = AVSpeechSynthesisVoice.speechVoices().first {
-          $0.name == selection["name"] && $0.language == selection["locale"]
-        }
-      } else {
-        voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        } ?? engineVoice
       }
       guard voice != nil else {
         result(FlutterError(code: "tts_failed", message: "系统语音不可用，请在设置中安装中文语音", details: nil))
@@ -533,9 +535,9 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
       if let voiceId = args["voice"] as? String, !voiceId.isEmpty {
         voice = AVSpeechSynthesisVoice.speechVoices().first {
           $0.identifier == voiceId || $0.name == voiceId
-        } ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        } ?? engineVoice
       } else {
-        voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        voice = engineVoice
       }
       result(nil)
     case "preview":
@@ -644,10 +646,13 @@ final class AudioSessionBridge: NSObject {
   private static var configured = false
   private static var sessionActive = false
   private static var playing = false
+  // 缓冲期间仍可被耳机断开或电话中断，但媒体进度不应继续走。
+  private static var wantsPlayback = false
   private static var backgroundWindows: [Int: UIBackgroundTaskIdentifier] = [:]
   private static var nextBackgroundWindow = 0
   private static var artwork: MPMediaItemArtwork?
   private static var artworkKey: String?
+  private static var chapterID: String?
   private static var artworkTask: URLSessionDataTask?
 
   static func register(messenger: FlutterBinaryMessenger) {
@@ -693,6 +698,7 @@ final class AudioSessionBridge: NSObject {
         if let args = call.arguments as? [String: Any], matches(args),
            (args["intent"] as? Int ?? -1) >= intent {
           playing = args["playing"] as? Bool ?? false
+          wantsPlayback = playing
           let center = MPNowPlayingInfoCenter.default()
           if center.nowPlayingInfo != nil {
             center.playbackState = playing ? .playing : .paused
@@ -773,7 +779,8 @@ final class AudioSessionBridge: NSObject {
     // 空间音频；影视要走 moviePlayback，否则 AirPods 的语音优化会压到音轨上。
     let wanted = mode == "video" ? AVAudioSession.Mode.moviePlayback
                                  : AVAudioSession.Mode.spokenAudio
-    let changed = !configured || sessionMode != mode
+    let changed = !configured || sessionMode != mode ||
+      session.category != .playback || session.mode != wanted
     guard changed else { return }
     do {
       try session.setCategory(.playback, mode: wanted, options: [])
@@ -800,6 +807,7 @@ final class AudioSessionBridge: NSObject {
     configureSession(arguments["mode"] as? String ?? "audio")
     // 只有 playing 为真才强行激活：暂停时保持会话，让锁屏卡片留在原地。
     let nowPlaying = arguments["playing"] as? Bool ?? false
+    wantsPlayback = arguments["playWhenReady"] as? Bool ?? nowPlaying
     if nowPlaying { activateSession() }
     playing = nowPlaying
 
@@ -811,18 +819,25 @@ final class AudioSessionBridge: NSObject {
     let hasPrev = arguments["hasPrev"] as? Bool ?? false
     let hasNext = arguments["hasNext"] as? Bool ?? false
     let cover = arguments["cover"] as? String ?? ""
+    chapterID = arguments["chapterId"] as? String
+    let canSeek = (arguments["seekSupported"] as? Bool ?? true) && durationMs > 0
 
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: title.isEmpty ? "什锦铺" : title,
       MPMediaItemPropertyAlbumTitle: episode,
-      MPMediaItemPropertyPlaybackDuration: Double(durationMs) / 1000.0,
-      MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(positionMs) / 1000.0,
+      MPMediaItemPropertyArtist: episode,
       MPNowPlayingInfoPropertyPlaybackRate: nowPlaying ? rate : 0.0,
       MPNowPlayingInfoPropertyDefaultPlaybackRate: rate,
       MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
       MPNowPlayingInfoPropertyIsLiveStream: false,
       MPMediaItemPropertyAlbumTrackNumber: 1,
     ]
+    if durationMs > 0 {
+      info[MPMediaItemPropertyPlaybackDuration] = Double(durationMs) / 1000.0
+      info[MPNowPlayingInfoPropertyElapsedPlaybackTime] =
+        Double(min(max(positionMs, 0), durationMs)) / 1000.0
+    }
+    if let chapterID { info[MPNowPlayingInfoPropertyExternalContentIdentifier] = chapterID }
     if cover != artworkKey {
       artwork = nil
       artworkKey = nil
@@ -832,9 +847,7 @@ final class AudioSessionBridge: NSObject {
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     MPNowPlayingInfoCenter.default().playbackState = nowPlaying ? .playing : .paused
 
-    MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtist] = episode
-
-    commands(enabled: true, hasPrev: hasPrev, hasNext: hasNext)
+    commands(enabled: true, hasPrev: hasPrev, hasNext: hasNext, canSeek: canSeek)
     if !cover.isEmpty { loadArtwork(coverURL: cover) }
   }
 
@@ -862,11 +875,13 @@ final class AudioSessionBridge: NSObject {
   private static func clearMedia() {
     for token in Array(backgroundWindows.keys) { endBackgroundWindow(token) }
     playing = false
+    wantsPlayback = false
     interruptedSession = nil
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     MPNowPlayingInfoCenter.default().playbackState = .stopped
     commands(enabled: false, hasPrev: false, hasNext: false)
     artwork = nil
+    chapterID = nil
     artworkKey = nil
     artworkTask?.cancel()
     artworkTask = nil
@@ -891,13 +906,13 @@ final class AudioSessionBridge: NSObject {
 
   // MARK: - 远端命令
 
-  private static func commands(enabled: Bool, hasPrev: Bool, hasNext: Bool) {
+  private static func commands(enabled: Bool, hasPrev: Bool, hasNext: Bool, canSeek: Bool = false) {
     let center = MPRemoteCommandCenter.shared()
     center.playCommand.isEnabled = enabled
     center.pauseCommand.isEnabled = enabled
     center.togglePlayPauseCommand.isEnabled = enabled
     center.stopCommand.isEnabled = enabled
-    center.changePlaybackPositionCommand.isEnabled = enabled
+    center.changePlaybackPositionCommand.isEnabled = enabled && canSeek
     center.previousTrackCommand.isEnabled = enabled && hasPrev
     center.nextTrackCommand.isEnabled = enabled && hasNext
     center.skipForwardCommand.isEnabled = false
@@ -928,7 +943,11 @@ final class AudioSessionBridge: NSObject {
       guard let seek = event as? MPChangePlaybackPositionCommandEvent else {
         return .commandFailed
       }
-      emit(["action": "seek", "positionMs": Int(seek.positionTime * 1000)])
+      guard seek.positionTime.isFinite, seek.positionTime >= 0,
+            seek.positionTime < Double(Int.max) / 1000 else { return .commandFailed }
+      var payload: [String: Any] = ["action": "seek", "positionMs": Int(seek.positionTime * 1000)]
+      if let chapterID { payload["chapterId"] = chapterID }
+      emit(payload)
       return .success
     }
     commands(enabled: false, hasPrev: false, hasNext: false)
@@ -950,7 +969,7 @@ final class AudioSessionBridge: NSObject {
         guard !interrupted else { return }
         interrupted = true
         sessionActive = false
-        interruptedSession = playing && owner != nil ? sessionID : nil
+        interruptedSession = wantsPlayback && owner != nil ? sessionID : nil
         if interruptedSession != nil { emit(["action": "interruptionPause"]) }
       case .ended:
         let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt)
@@ -977,7 +996,7 @@ final class AudioSessionBridge: NSObject {
       // 拔耳机时 iOS 会把音频切到外放，听书场景里这是打扰，直接暂停。
       if reason == .oldDeviceUnavailable {
         interruptedSession = nil
-        if playing { emit(["action": "pause"]) }
+        if wantsPlayback { emit(["action": "pause"]) }
       }
     }
   }
