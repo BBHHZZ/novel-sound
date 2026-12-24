@@ -630,7 +630,14 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       if (!mounted || generation != _loadGeneration) return;
       Map<String, dynamic>? saved;
       try {
-        saved = restorePosition ?? await _history.load(widget.bookId);
+        saved =
+            restorePosition ??
+            (await BookResume.load(
+              _readerStore,
+              widget.bookId,
+              // The user may have picked a different chapter explicitly.
+              [chapter],
+            )).reading;
         if (saved?['kind'] != null && saved?['kind'] != 'book') saved = null;
       } catch (_) {
         // History storage must not prevent an available chapter from opening.

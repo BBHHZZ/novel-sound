@@ -1803,6 +1803,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       'chapterCount': _chapters.length,
       'positionVersion': 2,
       'textOffset': position.offset,
+      'sourceTextLength': position.length,
       'position': 0.0,
       'maxScroll': 0.0,
       'progress':
@@ -1813,10 +1814,11 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     };
     final operation = _historyWrites.then((_) async {
       final previous = await _history.load(book.bookId);
-      await _history.save({
-        if (previous?['kind'] == 'book') ...previous!,
-        ...snapshot,
-      }, createHistory: true);
+      // A paragraph timestamp from the visual reader belongs to its old
+      // anchor, not necessarily to the sentence currently being spoken.
+      final entry = {if (previous?['kind'] == 'book') ...previous!, ...snapshot}
+        ..remove('readingStartMs');
+      await _history.save(entry, createHistory: true);
     });
     _historyWrites = operation.catchError((Object _) {});
     return _historyWrites;

@@ -393,6 +393,7 @@ mixin _ReaderPageFields on State<ReaderPage> {
   int _textOffset = 0;
   int _pageIndex = 0;
   Map<String, dynamic>? _savedPosition;
+  ({String chapter, int offset, int time})? _listeningCheckpoint;
   bool _needsRestore = true;
   bool _requestedStartAtEnd = false;
 
