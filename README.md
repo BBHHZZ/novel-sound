@@ -38,7 +38,7 @@
 * **五频道聚合：** 小说、听书、短剧、漫剧、漫画集中浏览与搜索，进度自动保存，下次打开接着看。
 * **阅读体验：** 字体、字号、行距、翻页方式随心调，支持深色、纯黑与墨水屏模式，段评、划线、书签、净化替换一应俱全。
 * **听书：** 真人有声书与系统朗读双引擎，可调倍速、定时停止，支持后台播放。
-* **书源扩展：** 兼容 legado（开源阅读）JSON 书源，可导入社区书源；支持 ZIP 书源插件，第三方插件警告后可装。
+* **内容源与扩展** 支持导入 Legado（开源阅读）社区 JSON 书源和 ZIP 内容源插件。安装第三方插件前会提示风险。
 * **主题自定义：** 自定义主题与社区主题包导入，浅色、深色、OLED、墨水屏四种外观。
 * **离线与同步：** 章节与剧集提前下载离线看；书架分组整理，本地备份导出恢复，WebDAV 多端同步。
 * **本地书：** 导入 TXT / EPUB 等本地电子书，与在线作品同架管理。
@@ -148,11 +148,20 @@ App 本体为 Flutter 项目，核心以预编译二进制随仓分发，本地�
 
 ## 👥 贡献者
 
-感谢每一位参与改进什锦铺的朋友。
+<p align="center">感谢每一位参与改进什锦铺的朋友。</p>
 
+<p align="center">
 <a href="https://github.com/ch6vip/novel-sound/graphs/contributors">
-<img src=".github/contributors.svg" alt="贡献者">
+<picture>
+<source media="(max-width: 600px)" srcset=".github/contributors-mobile.svg">
+<img src=".github/contributors.svg" alt="什锦铺贡献者头像墙，点击查看贡献统计">
+</picture>
 </a>
+</p>
+
+<p align="center">
+<a href="https://github.com/ch6vip/novel-sound/graphs/contributors">查看贡献统计</a> · <a href="CONTRIBUTING.md">参与贡献</a>
+</p>
 
 ## Star History
 
@@ -168,7 +177,7 @@ App 本体为 Flutter 项目，核心以预编译二进制随仓分发，本地�
 
 ## ❤️ 致谢
 
-感谢 [Wenku8 界面项目](assets/licenses/wenku8/PORTING.md)与 [LINUX DO](https://linux.do/) 社区。ZIP 书源插件体系的形态设计源自 [@CoCo-1114](https://github.com/CoCo-1114) 的方案与参考实现（#648），在此致谢。legado 书源格式兼容参考开源阅读的公开格式规范实现。
+感谢 [Wenku8 界面项目](assets/licenses/wenku8/PORTING.md)与 [LINUX DO](https://linux.do/) 社区。ZIP 内容源插件体系的形态设计源自 [@CoCo-1114](https://github.com/CoCo-1114) 的方案与参考实现（#648），在此致谢。legado 书源格式兼容参考开源阅读的公开格式规范实现。
 
 以及所有提交代码、反馈问题、参与测试的朋友。
 
