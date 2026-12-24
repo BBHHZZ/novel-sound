@@ -247,7 +247,7 @@ class _RolesSheetState extends State<_RolesSheet> {
             TextFormField(
               initialValue: name,
               autofocus: true,
-              maxLength: 20,
+              maxLength: NarrationRoles.nameLimit,
               decoration: const InputDecoration(
                 labelText: '角色名',
                 helperText: '填“旁白”使用原来的朗读音色',

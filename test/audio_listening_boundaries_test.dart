@@ -1,3 +1,4 @@
+import 'package:fqapp/services/narration_roles.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -27,6 +28,118 @@ import 'package:fqapp/widgets/audio/audio_control_rows.dart';
 import 'support/controlled_player.dart';
 
 void main() {
+  testWidgets('倍速拖动按实际起点记录听点', (tester) async {
+    final history = ControlledReaderStore();
+    final player = ControlledNativePlayer();
+    await _mount(tester, player: player, history: history, initialRate: 2);
+    player.emitPosition(const Duration(seconds: 34));
+    await _flush(tester);
+    final row = tester.widget<AudioTimeSeekRow>(find.byType(AudioTimeSeekRow));
+    row.onChanged!(12000);
+    row.onChangeEnd!(12000);
+    await _flush(tester);
+    expect(
+      history.writes.where((e) => e['seekFrom'] == 34).single['position'],
+      12,
+    );
+  });
+  testWidgets('撤销片尾跳过不能唤醒已暂停的播放', (tester) async {
+    final first = _NativeEndingPlayer();
+    await AudioPreferences.instance.setSkipOutroSeconds('boundary-book', 12);
+    await _mount(tester, player: first);
+    await tester.tap(find.byTooltip('暂停'));
+    await _flush(tester);
+    expect(first.isPlaying, isFalse);
+    await first.seek(const Duration(seconds: 109));
+    await _flush(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('撤销'));
+    await _flush(tester);
+    expect(
+      first.isPlaying,
+      isFalse,
+      reason: 'paused user must not hear audio on undo',
+    );
+  });
+  testWidgets('冷启动回退到零时不再跳过固定片头', (tester) async {
+    final first = _NativeEndingPlayer();
+    await AudioPreferences.instance.setSkipIntroSeconds('boundary-book', 30);
+    final options = ListeningOptions()..rewind = 15;
+    await options.save('boundary-book');
+    await _mount(
+      tester,
+      player: first,
+      history: ControlledReaderStore(
+        entry: {
+          'id': 'boundary-book',
+          'kind': 'audio',
+          'chapterId': '1',
+          'position': 10.0,
+          'duration': 120.0,
+          'time': DateTime.now()
+              .subtract(const Duration(minutes: 6))
+              .millisecondsSinceEpoch,
+        },
+      ),
+    );
+    await _flush(tester);
+    expect(
+      first.position,
+      Duration.zero,
+      reason: 'rewind must not move forward',
+    );
+  });
+  test('扩展汉字不影响跨章别名和角色导入', () async {
+    SharedPreferences.setMockInitialValues({});
+    final roles = NarrationRoles('abc', 'one', '“你好”', null);
+    roles.setIdentity('小马', '马哥', '男声');
+    roles.manual[0] = '𠮷' * 13;
+    roles.voices['𠮷' * 13] = 'voice';
+    await roles.save();
+    final next = NarrationRoles('abc', 'two', '“你好”', null);
+    await next.load();
+    expect(next.aliases['马哥'], '小马');
+    expect(next.remembered, contains('𠮷' * 13));
+    next.importCast(roles.exportCast(), {'voice'});
+    expect(next.voices['𠮷' * 13], 'voice');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'tts_profiles_v1_abc',
+      '{"names":["小马",12],"aliases":{"马哥":"小马","坏行":42},"profiles":{}}',
+    );
+    final recovered = NarrationRoles('abc', 'three', '', null);
+    await recovered.load();
+    expect(recovered.aliases, {'马哥': '小马'});
+  });
+  testWidgets('显示字幕提前不能扩大 AI 已听范围', (tester) async {
+    await AudioPreferences.instance.saveBookPlayback(
+      'boundary-book',
+      subtitleDelay: -10000,
+    );
+    final player = ControlledNativePlayer();
+    await _mount(
+      tester,
+      player: player,
+      subtitleLoader: (_, _) async => const SubtitleTrack([
+        SubtitleCue(startMs: 12000, text: '第一句'),
+        SubtitleCue(startMs: 14000, text: '第二句'),
+        SubtitleCue(startMs: 16000, text: '第三句'),
+      ]),
+    );
+    for (final n in [1, 2, 3, 4]) {
+      player.emitPosition(Duration(seconds: n));
+      await _flush(tester);
+    }
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('AI 听书回顾'));
+    await tester.tap(find.text('AI 听书回顾'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('本章摘要'));
+    await tester.pumpAndSettle();
+    expect(find.text('发送并生成'), findsNothing, reason: 'no line heard yet');
+  });
+
   test('无字幕章节只匹配两端连续相同的音频帧', () async {
     final folder = await Directory.systemTemp.createTemp('repeat-test-');
     addTearDown(() => folder.delete(recursive: true));
@@ -1079,6 +1192,35 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('连播重试成功后仍可撤销并恢复剩余章节', (tester) async {
+    final first = _NativeEndingPlayer();
+    final requests = <String>[];
+    await AudioPreferences.instance.setSkipOutroSeconds('boundary-book', 12);
+    await _mount(
+      tester,
+      player: first,
+      includeThird: true,
+      loader: (itemId, {toneId}) async {
+        requests.add(itemId);
+        if (itemId == '2' && requests.length == 2) {
+          throw StateError('fail once');
+        }
+        return _source(itemId);
+      },
+    );
+    await pickTimer(tester, '听完 2 章');
+    first.emitPosition(const Duration(seconds: 109));
+    for (var i = 0; i < 4; i++) {
+      await _flush(tester);
+    }
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(requests, ['1', '2', '2']);
+    await tester.tap(find.text('撤销'));
+    await _flush(tester);
+    await _flush(tester);
+    expect(requests.last, '1', reason: 'undo after retry');
+    expect(find.text('剩2章'), findsOneWidget);
+  });
   testWidgets('初次缓冲时选择定时仅在起播后补写一次睡前起点', (tester) async {
     final gate = Completer<void>();
     final player = ControlledNativePlayer(playGate: gate);

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:characters/characters.dart';
 import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -19,6 +20,7 @@ class NarrationRoles {
   final voices = <String, String>{};
   final manual = <int, String>{};
   final inferred = <int, String>{};
+  static const nameLimit = 24;
   static const fallback = '对话';
   static const narrator = '旁白';
 
@@ -65,11 +67,12 @@ class NarrationRoles {
         .split(RegExp(r'[,，、\s]+'))
         .where((s) => s.isNotEmpty)
         .toSet();
-    if (aliases.containsKey(name) ||
+    if (name.characters.length > nameLimit ||
+        aliases.containsKey(name) ||
         list.any(
           (a) =>
               a == name ||
-              a.length > 24 ||
+              a.characters.length > nameLimit ||
               a == fallback ||
               a == narrator ||
               aliases.containsValue(a) ||
@@ -158,7 +161,7 @@ class NarrationRoles {
     for (final e in (data['voices'] as Map).entries) {
       if (e.key is! String ||
           (e.key as String).trim().isEmpty ||
-          e.key.length > 24 ||
+          (e.key as String).characters.length > nameLimit ||
           e.value is! String ||
           e.key == narrator) {
         throw const FormatException();
@@ -190,13 +193,15 @@ class NarrationRoles {
   }
 
   static bool _validProfile(Object? value) =>
-      value is String && value.trim().isNotEmpty && value.runes.length <= 24;
+      value is String &&
+      value.trim().isNotEmpty &&
+      value.characters.length <= 24;
 
   void _readIdentity(dynamic data, {bool strict = true}) {
     bool valid(dynamic v) =>
         v is String &&
         v.trim().isNotEmpty &&
-        v.length <= 24 &&
+        v.characters.length <= nameLimit &&
         v != fallback &&
         v != narrator;
     if (data is! Map ||
@@ -206,14 +211,18 @@ class NarrationRoles {
       throw const FormatException();
     }
     for (final name in data['names']) {
-      if (!valid(name)) throw const FormatException();
+      if (!valid(name)) {
+        if (strict) throw const FormatException();
+        continue;
+      }
       remembered.add(name);
     }
     for (final entry in (data['aliases'] as Map).entries) {
       if (!valid(entry.key) ||
           !valid(entry.value) ||
           data['aliases'].containsKey(entry.value)) {
-        throw const FormatException();
+        if (strict) throw const FormatException();
+        continue;
       }
       aliases[entry.key] = entry.value;
     }

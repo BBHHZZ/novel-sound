@@ -49,7 +49,7 @@ void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
   }
   final prior = old['listeningPoints'];
   final points = prior is List ? prior.whereType<Map>().toList() : <Map>[];
-  final before = old['position'], after = entry['position'];
+  final before = entry.remove('seekFrom'), after = entry['position'];
   final changed =
       old['chapterId'] != entry['chapterId'] ||
       old['toneId'] != entry['toneId'];
@@ -57,7 +57,11 @@ void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
   if (paused ||
       changed ||
       (before is num && after is num && (before - after).abs() >= 20)) {
-    final source = paused ? entry : old;
+    final source = paused
+        ? entry
+        : changed
+        ? old
+        : {...entry, 'position': before};
     final pos = source['position'];
     if (pos is num &&
         pos.isFinite &&

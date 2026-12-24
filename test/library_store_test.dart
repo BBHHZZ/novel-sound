@@ -49,6 +49,33 @@ void main() {
     expect(replayed['sleepStops'], hasLength(1));
   });
 
+  test('听点按跳转前快照计算，定期保存不推断跳转', () async {
+    await store.init();
+    final audio = scopedHistoryStore(store, 'audio');
+    Future<void> write(int position, {double? from}) => audio.addHistory({
+      'id': 'seek',
+      'chapterId': 'c',
+      'chapterTitle': '章节',
+      'toneId': 'voice',
+      'position': position,
+      'seekFrom': ?from,
+      'time': position * 1000,
+    });
+    await write(3);
+    await write(30);
+    expect((await audio.historyEntry('seek'))!['listeningPoints'], isNull);
+    await write(12, from: 34);
+    final saved = (await audio.historyEntry('seek'))!;
+    expect(saved.containsKey('seekFrom'), isFalse);
+    expect((saved['listeningPoints'] as List).single['position'], 34);
+    await write(90, from: 44);
+    expect(
+      ((await audio.historyEntry('seek'))!['listeningPoints'] as List)
+          .first['position'],
+      44,
+    );
+  });
+
   test('听点随听书历史落盘并只保留最近十个暂停位置', () async {
     await store.init();
     final audio = scopedHistoryStore(store, 'audio');

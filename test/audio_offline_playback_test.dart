@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:fqapp/models/audio_extra.dart';
 import 'package:fqapp/services/offline_transcript.dart';
+import 'package:fqapp/services/listening_options.dart';
 import 'package:fqapp/services/listening_session.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -336,6 +337,7 @@ void main() {
     String? initialToneId,
     TimePointLoader? timePoints,
     MemoryReaderStore? history,
+    bool backup = false,
   }) async {
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
@@ -353,7 +355,12 @@ void main() {
           initialToneId: initialToneId,
           historyStore: history ?? MemoryReaderStore(),
           downloadStore: store,
-          voicesLoader: () async => const [],
+          voicesLoader: () async => backup
+              ? const [
+                  AudioVoice(id: 'toneA', label: '甲'),
+                  AudioVoice(id: 'toneB', label: '乙'),
+                ]
+              : const [],
           extrasLoader: (_) async => const AudioExtras(),
           sourceLoader: (itemId, {toneId}) async {
             requests.add('$itemId:$toneId');
@@ -384,6 +391,42 @@ void main() {
     await waitFor(tester, () => players.isNotEmpty && players.first.isPlaying);
     return tester.element(find.byType(AudioPage));
   }
+
+  testWidgets(
+    'automatic retry skips a downloaded voice after decoder failure',
+    (tester) async {
+      await (ListeningOptions()..backupTone = true).save('book');
+      store.chapters['2|toneA'] = downloaded(itemId: '2');
+      store.chapters['2|toneB'] = downloaded(
+        itemId: '2',
+        toneId: 'toneB',
+        keyHex: '11112222333344445555666677778888',
+      );
+      final players = <FakeNativePlayer>[];
+      final requests = <String>[];
+      await listeningSession(
+        tester,
+        players: players,
+        requests: requests,
+        backup: true,
+      );
+      players.first.completedEvents.add(true);
+      await waitFor(tester, () => players.length > 1 && players.last.isPlaying);
+      expect(players.last.calls, contains(startsWith('create:file://')));
+      expect(
+        players.last.createdKeys.single,
+        '00112233445566778899aabbccddeeff',
+      );
+      players.last.errors.add(StateError('decoder failed'));
+      await waitFor(tester, () => players.length > 2 && players.last.isPlaying);
+      expect(players.last.calls, contains(startsWith('create:file://')));
+      expect(
+        players.last.createdKeys.single,
+        '11112222333344445555666677778888',
+      );
+      expect(requests, ['1:0']);
+    },
+  );
 
   testWidgets(
     'automatic voice uses the active download for a cross-chapter seek',

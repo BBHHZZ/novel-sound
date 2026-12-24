@@ -72,7 +72,7 @@ extension _SkipActions on _AudioPlaybackController {
     if (!outro &&
         _outroNotice?.isActive == true &&
         _lastAdvanceGeneration == generation &&
-        _outroNoticeGeneration == generation - 1) {
+        _outroNoticeGeneration == _advanceOrigin) {
       return;
     }
     _outroNotice?.cancel();
@@ -84,6 +84,8 @@ extension _SkipActions on _AudioPlaybackController {
       );
     }
     final seek = _manualSeekRevision;
+    final playing = _wantPlay;
+    final pause = _pauseRevision;
     final timer = _sleepChoice;
     final revision = _sleepRevision;
     void restoreTimer() {
@@ -102,13 +104,18 @@ extension _SkipActions on _AudioPlaybackController {
         _skipOutroFired = outro;
         restoreTimer();
         await _seekTo(from);
-        if (outro && _current(generation) && !_wantPlay && !_completed) {
+        if (outro &&
+            playing &&
+            pause == _pauseRevision &&
+            _current(generation) &&
+            !_wantPlay &&
+            !_completed) {
           await _togglePlayback();
         }
       } else if (outro &&
           _lastAdvanceGeneration == _generation &&
           _index == index + 1 &&
-          _generation == generation + 1) {
+          _advanceOrigin == generation) {
         _outroNotice?.cancel();
         restoreTimer();
         await _openChapter(
