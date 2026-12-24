@@ -134,8 +134,14 @@ class ShellLayoutStore extends ValueNotifier<ShellLayout> {
     final next = () async {
       if (previous != null) await previous;
       final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(key, encoded)) {
-        throw StateError('Layout was not saved');
+      try {
+        if (!await prefs.setString(key, encoded)) {
+          throw StateError('Layout was not saved');
+        }
+      } catch (_) {
+        // Drop the failed write from SharedPreferences' optimistic cache.
+        await prefs.reload();
+        rethrow;
       }
       value = ShellLayout.decode(encoded);
     }();

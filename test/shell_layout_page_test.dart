@@ -74,6 +74,10 @@ void main() {
       await tap(t, key('layout-apply'));
       expect(store.value.hidden, isEmpty);
       expect(
+        (await SharedPreferences.getInstance()).get(ShellLayoutStore.key),
+        isNull,
+      );
+      expect(
         ClassicShelfHeaderPreferences.instance.value,
         ClassicShelfHeaderStyle.minimal,
       );
