@@ -44,6 +44,7 @@ void main() {
       () => ReaderChapterOrder.instance.setReversed(book.id, true),
     );
     addTearDown(() => ReaderChapterOrder.instance.setReversed(book.id, false));
+    var priorIds = {first.itemId};
     await pumpReaderWidget(
       tester,
       MaterialApp(
@@ -52,7 +53,7 @@ void main() {
           title: book.title,
           aiReadyOverride: true,
           priorLoader: (_) async =>
-              AiProofreadPriorHistory(cachedChapterIds: {first.itemId}),
+              AiProofreadPriorHistory(cachedChapterIds: priorIds),
         ),
       ),
     );
@@ -82,6 +83,47 @@ void main() {
     final text = await tester.runAsync(() => reader.chapterLoader!(first));
     expect(text, contains('本地校对阅读正文'));
     expect(find.textContaining('本地校对阅读正文'), findsOneWidget);
+
+    // Save an actual paragraph edit while the proofread route is still
+    // mounted underneath, then return through the reader navigation path.
+    final retired = AiBookProofread.retained(book.id)!;
+    final paragraph = find.textContaining('本地校对阅读正文');
+    final rect = tester.getRect(paragraph);
+    await tester.longPressAt(Offset(rect.left + 45, rect.top + 12));
+    await pumpReaderAndSettle(tester);
+    final edit = find.byKey(const ValueKey('reader-action-edit'));
+    expect(edit, findsOneWidget);
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await pumpReaderAndSettle(tester);
+    expect(find.text('编辑正文段落'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '编辑后的本地校对阅读正文。');
+    priorIds = <String>{};
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await pumpReaderAndSettle(tester);
+    expect(retired.isRetired, isTrue);
+    await tester.runAsync(() => retired.start());
+    expect(retired.phase, AiProofreadPhase.idle);
+
+    Navigator.of(tester.element(find.byType(ReaderPage))).pop();
+    await pumpReaderAndSettle(tester);
+    expect(find.byType(AiBookProofreadPage), findsOneWidget);
+    expect(entry, findsNothing);
+    final fresh = AiBookProofread.retained(book.id)!;
+    expect(identical(retired, fresh), isFalse);
+    expect(fresh.isRetired, isFalse);
+    expect(fresh.entries, isEmpty);
+    expect(
+      fresh.chapters.map((c) => c.itemId).toSet(),
+      book.chapters.map((c) => c.itemId).toSet(),
+    );
+    fresh.restoreCached({book.chapters.last.itemId});
+    await pumpReaderAndSettle(tester);
+    expect(
+      find.byKey(ValueKey('ai_proofread_entry_${book.chapters.last.itemId}')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
 
     await pumpReaderWidget(tester, const SizedBox.shrink());
     await pumpReaderAndSettle(tester);

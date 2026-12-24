@@ -172,6 +172,7 @@ extension _ReaderPageListeningLaunch on _ReaderPageState {
             temporaryOriginal: _aiTemporaryOriginal,
             replacementContext: bookContext,
             replacementTarget: TextReplacementTarget.tts,
+            recordStatus: false,
           );
           return view.composition.replacement;
         },

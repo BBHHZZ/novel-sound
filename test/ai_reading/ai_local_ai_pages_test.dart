@@ -12,11 +12,13 @@ import 'package:fqapp/pages/ai_reading/feedback/ai_feedback_detail_sheet.dart';
 import 'package:fqapp/pages/ai_reading/feedback/ai_feedback_manage_page.dart';
 import 'package:fqapp/pages/ai_reading/feedback/ai_feedback_widgets.dart';
 import 'package:fqapp/pages/ai_reading/settings/ai_trial_page.dart';
+import 'package:fqapp/services/ai_reading/ai_chapter_snapshot.dart';
 import 'package:fqapp/services/ai_reading/ai_chapter_source.dart';
 import 'package:fqapp/services/ai_reading/ai_models.dart';
 import 'package:fqapp/services/ai_reading/ai_settings.dart';
 import 'package:fqapp/services/ai_reading/ai_store.dart';
 import 'package:fqapp/services/app_theme.dart';
+import 'package:fqapp/services/chapter_text_formatter.dart';
 import 'package:fqapp/services/imported_book_store.dart';
 import 'package:fqapp/services/reader_style_store.dart';
 import 'package:fqapp/widgets/settings/settings_widgets.dart';
@@ -295,6 +297,90 @@ void main() {
     });
     expect(find.textContaining(chapter.title), findsOneWidget);
     expect(find.textContaining('章节，'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('本地书试验不会被同章旧版本反馈挡住', (tester) async {
+    final seeded = await tester.runAsync(seedBook);
+    final (book, chapter, source, _) = seeded!;
+    // 按哈希排序并依次保存，确保旧版本反馈先于当前版本反馈读取，
+    // 无论底层存储按键值还是插入顺序迭代。
+    final versions =
+        [
+              for (final text in ['本地正文版本甲。', '本地正文版本乙。'])
+                ChapterContent.fromPlainText(text, illustrationsChecked: true),
+            ]
+            .map(
+              (content) => (
+                text: content.toCacheText(),
+                snapshot: AiChapterSnapshotBuilder.fromContent(
+                  content,
+                  chapter.title,
+                ),
+              ),
+            )
+            .toList()
+          ..sort(
+            (a, b) =>
+                a.snapshot.canonicalHash.compareTo(b.snapshot.canonicalHash),
+          );
+    final old = versions.first;
+    final current = versions.last;
+    expect(old.snapshot.canonicalHash, isNot(current.snapshot.canonicalHash));
+    await tester.runAsync(() async {
+      for (final version in versions) {
+        await AiStore.instance.putAggregate(
+          _aggregate(
+            bookId: book.id,
+            chapterId: chapter.itemId,
+            snapshot: version.snapshot,
+            feedback: _feedback(
+              bookId: book.id,
+              chapterId: chapter.itemId,
+              snapshot: version.snapshot,
+              feedbackId: 'feedback-${version.snapshot.canonicalHash}',
+            ),
+          ),
+        );
+      }
+      await ReaderStyleStore.instance.updateBook(book.id, {
+        'chapterContentEdits': {chapter.itemId: current.text},
+      });
+      final actual = await source.snapshotForChapter(
+        bookId: book.id,
+        chapterId: chapter.itemId,
+        chapterTitle: chapter.title,
+      );
+      expect(actual?.canonicalHash, current.snapshot.canonicalHash);
+      expect(
+        (await AiStore.instance.allAggregates()).map(
+          (aggregate) => aggregate.canonicalHash,
+        ),
+        [old.snapshot.canonicalHash, current.snapshot.canonicalHash],
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.createTheme(Brightness.light),
+        home: AiTrialPage(
+          bookId: book.id,
+          title: book.title,
+          chapterSource: source,
+        ),
+      ),
+    );
+    final runButton = find.widgetWithText(FilledButton, '用当前提示词运行试验');
+    await _pumpUntil(tester, () {
+      final buttons = runButton.evaluate();
+      return buttons.isNotEmpty &&
+          (buttons.first.widget as FilledButton).onPressed != null;
+    });
+    await tester.tap(runButton);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('对 1 个章节发送完整原文请求'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 }

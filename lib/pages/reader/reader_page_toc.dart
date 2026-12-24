@@ -212,6 +212,7 @@ extension _ReaderToc on _ReaderPageState {
     );
     if (!mounted || choice == null) return;
     _changingChapter = true;
+    _replacementCancellation?.cancel();
     try {
       _stopAutoTurn();
       _pauseListenFollow();

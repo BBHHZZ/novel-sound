@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../models/media_item.dart';
 import '../../../services/ai_reading/ai_chapter_snapshot.dart';
 import '../../../services/ai_reading/ai_chapter_source.dart';
 import '../../../services/ai_reading/ai_controller.dart';
@@ -154,41 +153,33 @@ class _AiTrialPageState extends State<AiTrialPage> {
           titles[chapter.itemId] = chapter.title;
         }
       }
+      // 同一章可能保留多份正文版本的反馈。先归集哈希，再读取一次
+      // 当前正文；旧版本排在前面时也不能挡住当前版本的有效反馈。
+      final feedbackHashes = <String, Set<String>>{};
+      for (final feedback in cases) {
+        feedbackHashes
+            .putIfAbsent(feedback.chapterId, () => <String>{})
+            .add(feedback.canonicalHash);
+      }
       final chapters = <AiTrialChapter>[];
-      final seen = <String>{};
-      if (book != null) {
-        for (final feedback in cases) {
-          if (!seen.add(feedback.chapterId)) continue;
-          Chapter? chapter;
-          for (final item in book.chapters) {
-            if (item.itemId == feedback.chapterId) {
-              chapter = item;
-              break;
-            }
-          }
-          if (chapter == null) continue;
-          final content = await _source.chapterContentForBook(
-            widget.bookId,
-            chapter.itemId,
-          );
-          if (content == null) continue;
-          try {
-            final snapshot = AiChapterSnapshotBuilder.fromContent(
-              content,
-              chapter.title,
-            );
-            if (snapshot.canonicalHash != feedback.canonicalHash) continue;
-          } catch (_) {
-            continue;
-          }
-          chapters.add(
-            AiTrialChapter(
-              chapterId: chapter.itemId,
-              title: chapter.title,
-              content: content,
-            ),
-          );
+      for (final entry in feedbackHashes.entries) {
+        final chapterId = entry.key;
+        final title = titles[chapterId];
+        if (title == null) continue;
+        final content = await _source.chapterContentForBook(
+          widget.bookId,
+          chapterId,
+        );
+        if (content == null) continue;
+        try {
+          final snapshot = AiChapterSnapshotBuilder.fromContent(content, title);
+          if (!entry.value.contains(snapshot.canonicalHash)) continue;
+        } catch (_) {
+          continue;
         }
+        chapters.add(
+          AiTrialChapter(chapterId: chapterId, title: title, content: content),
+        );
       }
       if (!mounted) return;
       setState(() {

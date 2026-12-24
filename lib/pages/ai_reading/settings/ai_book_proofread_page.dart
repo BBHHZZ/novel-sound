@@ -104,6 +104,7 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   bool _loading = true;
   bool _pauseDialogOpen = false;
   bool _routeCurrent = false;
+  bool _rebindScheduled = false;
   bool _compactHeader = false;
   bool _supportsLiveUpdates = false;
   String? _loadError;
@@ -141,7 +142,34 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
     super.didChangeDependencies();
     _messenger = ScaffoldMessenger.maybeOf(context);
     _routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
-    if (_routeCurrent && !_loading) _syncPauseDialog();
+    if (_routeCurrent && !_loading) {
+      if (!_scheduleRetiredRunnerRebind()) _syncPauseDialog();
+    }
+  }
+
+  /// The reader opened from a result can edit a chapter or resplit a TXT
+  /// while this route stays mounted. Its old shared runner is then disposed.
+  bool _scheduleRetiredRunnerRebind() {
+    if (widget.runner != null || _runner?.isRetired != true) return false;
+    if (_rebindScheduled || !_routeCurrent || _loading) return true;
+    _rebindScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _rebindScheduled = false;
+      if (!mounted ||
+          !_routeCurrent ||
+          _loading ||
+          _runner?.isRetired != true) {
+        return;
+      }
+      _runner?.removeListener(_onChanged);
+      _runner = null;
+      _priorCachedIds = const {};
+      _filter = _EntryFilter.all;
+      // A re-split local import may also have a different catalogue.
+      if (_isLocalBook) _sourceChapters = const [];
+      unawaited(_prepare());
+    });
+    return true;
   }
 
   Future<void> _toggleTracking(AiBookProofread runner) async {
@@ -343,9 +371,12 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
         _aiReady = AiReadingController.instance.isReady;
       }
       try {
-        final prior = await (widget.priorLoader ?? loadAiProofreadPriorHistory)(
-          widget.bookId,
-        );
+        final prior = widget.priorLoader != null
+            ? await widget.priorLoader!(widget.bookId)
+            : await loadAiProofreadPriorHistory(
+                widget.bookId,
+                chapters: _sourceChapters,
+              );
         _priorCachedIds = prior.cachedChapterIds;
         final runner = _runner;
         if (runner != null && runner.entries.isEmpty) {
@@ -363,7 +394,7 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
         _loading = false;
         _loadError = null;
       });
-      _syncPauseDialog();
+      if (!_scheduleRetiredRunnerRebind()) _syncPauseDialog();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -430,13 +461,14 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
     if (!mounted) return;
     if (identical(runner, _runner)) return;
     _runner?.removeListener(_onChanged);
-    _runner = runner..addListener(_onChanged);
+    _runner = runner;
+    if (!runner.isRetired) runner.addListener(_onChanged);
   }
 
   void _onChanged() {
     if (!mounted) return;
     setState(() {});
-    _syncPauseDialog();
+    if (!_scheduleRetiredRunnerRebind()) _syncPauseDialog();
   }
 
   void _syncPauseDialog() {
@@ -580,7 +612,11 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
     required bool restart,
   }) async {
     final runner = _runner;
-    if (runner == null || !_aiReady || _chapters.isEmpty || runner.isActive) {
+    if (runner == null ||
+        runner.isRetired ||
+        !_aiReady ||
+        _chapters.isEmpty ||
+        runner.isActive) {
       return;
     }
     var selectedStart = fromCurrent && _currentIndex > 0 ? _currentIndex : 0;
@@ -1151,7 +1187,8 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final palette = HomePalette.of(context);
-    final runner = _runner;
+    final retained = _runner;
+    final runner = retained?.isRetired == true ? null : retained;
     final active = runner?.isActive ?? false;
     return PopScope<Object?>(
       onPopInvokedWithResult: _onPopInvokedWithResult,
@@ -1197,7 +1234,10 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
         body: SafeArea(
           child: Builder(
             builder: (context) {
-              if (_loading) {
+              if (widget.runner != null && retained?.isRetired == true) {
+                return const Center(child: Text('校对任务已失效，请返回后重新打开'));
+              }
+              if (_loading || retained?.isRetired == true) {
                 return const Center(
                   key: ValueKey('ai_proofread_loading'),
                   child: CircularProgressIndicator(),
