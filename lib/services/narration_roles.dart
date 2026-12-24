@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'narration_sentence.dart';
+import 'narration_delivery.dart';
 
 typedef DialogueLine = ({int start, int end, String suggested});
 
@@ -18,6 +19,11 @@ class NarrationRoles {
   final List<DialogueLine> lines;
   bool enabled = false;
   final voices = <String, String>{};
+  final deliveries = <String, RoleDelivery>{};
+  bool balance = false;
+  String roleFor(int? line) => line == null ? narrator : speaker(line);
+  RoleDelivery? deliveryFor(String name) =>
+      deliveries[name] ?? (name == narrator ? null : deliveries[fallback]);
   final manual = <int, String>{};
   final inferred = <int, String>{};
   static const nameLimit = 24;
@@ -83,6 +89,8 @@ class NarrationRoles {
     aliases.removeWhere((_, target) => target == name);
     for (final a in list) {
       aliases[a] = name;
+      final style = deliveries.remove(a);
+      if (style != null) deliveries.putIfAbsent(name, () => style);
       final old = voices.remove(a);
       if (old != null) voices.putIfAbsent(name, () => old);
       profiles.remove(a);
@@ -145,6 +153,8 @@ class NarrationRoles {
 
   Map<String, Object> get _identity => {
     'aliases': aliases,
+    'deliveries': deliveries,
+    'balance': balance,
     'profiles': profiles,
     'names': cast.where((n) => n != fallback).take(300).toList(),
   };
@@ -178,6 +188,10 @@ class NarrationRoles {
     remembered
       ..clear()
       ..addAll(candidate.remembered);
+    deliveries
+      ..clear()
+      ..addAll(candidate.deliveries);
+    balance = candidate.balance;
     voices
       ..clear()
       ..addAll(candidate.voices);
@@ -210,6 +224,18 @@ class NarrationRoles {
         data['profiles'] is! Map) {
       throw const FormatException();
     }
+    balance = data['balance'] == true;
+    final styles = data['deliveries'];
+    if (styles is Map) {
+      for (final entry in styles.entries.take(302)) {
+        if ((valid(entry.key) ||
+                entry.key == narrator ||
+                entry.key == fallback) &&
+            entry.value is Map) {
+          deliveries[entry.key] = RoleDelivery.read(entry.value);
+        }
+      }
+    }
     for (final name in data['names']) {
       if (!valid(name)) {
         if (strict) throw const FormatException();
@@ -239,6 +265,7 @@ class NarrationRoles {
     fallback,
     for (var i = 0; i < lines.length; i++) speaker(i),
     ...voices.keys,
+    ...deliveries.keys,
     ...aliases.values,
     ...profiles.keys,
     for (final name in remembered) canonical(name),
@@ -254,8 +281,8 @@ class NarrationRoles {
   }
 
   /// 找到当前或下一个对白，把旁白和台词切开，暂停后从句中恢复也能匹配。
-  ({int end, String? voice}) segment(int start, int end) {
-    if (!enabled) return (end: end, voice: null);
+  ({int end, String? voice, int? line}) segment(int start, int end) {
+    if (!enabled) return (end: end, voice: null, line: null);
     var lo = 0, hi = lines.length;
     while (lo < hi) {
       final mid = (lo + hi) ~/ 2;
@@ -265,13 +292,14 @@ class NarrationRoles {
         hi = mid;
       }
     }
-    if (lo == lines.length) return (end: end, voice: null);
+    if (lo == lines.length) return (end: end, voice: null, line: null);
     final line = lines[lo];
     if (start < line.start) {
-      return (end: end.clamp(start + 1, line.start), voice: null);
+      return (end: end.clamp(start + 1, line.start), voice: null, line: null);
     }
     final name = speaker(lo);
     return (
+      line: lo,
       end: end.clamp(start + 1, line.end),
       voice: name == narrator ? null : voices[name] ?? voices[fallback],
     );
@@ -337,6 +365,8 @@ class NarrationRoles {
 
   NarrationRoles draft() => NarrationRoles(bookId, chapterId, text, engine)
     ..enabled = enabled
+    ..balance = balance
+    ..deliveries.addAll(deliveries)
     ..voices.addAll(voices)
     ..remembered.addAll(remembered)
     ..profiles.addAll(profiles)

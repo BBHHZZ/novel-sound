@@ -72,6 +72,7 @@ import '../widgets/audio/audio_quick_rows.dart';
 import '../widgets/audio/audio_sleep_timer.dart';
 import '../widgets/audio/audio_speed_controls.dart';
 import '../widgets/audio/tts_live_control_sheet.dart';
+import 'tts_player_page.dart';
 import '../widgets/audio/audio_real_expanded.dart';
 import '../widgets/audio/audio_real_sections.dart';
 import '../widgets/audio/audio_skip_points_rows.dart';

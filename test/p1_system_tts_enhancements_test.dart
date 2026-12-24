@@ -22,6 +22,8 @@ import 'package:fqapp/services/legado_http_tts_synthesizer.dart';
 import 'package:fqapp/services/listening_session.dart';
 import 'package:fqapp/services/system_tts.dart';
 import 'package:fqapp/services/narration_roles.dart';
+import 'package:fqapp/services/narration_delivery.dart';
+import 'package:fqapp/services/narration_mix.dart';
 import 'package:fqapp/services/reader_ai_features.dart';
 import 'package:fqapp/widgets/audio/tts_live_control_sheet.dart';
 import 'package:fqapp/widgets/home/home_sheet.dart';
@@ -95,6 +97,7 @@ void main() {
           },
         ];
       }
+      if (call.method == 'deliverySupport') return 2;
       if (call.method == 'initialize') return 300;
       return null;
     });
@@ -180,10 +183,56 @@ void main() {
     expect(other.canonical('小玉'), '玉儿');
   });
 
+  test('配乐按书保存，AI 返回必须是内置选项，截取不越过当前位置', () async {
+    const defaults = NarrationMix();
+    final mix = defaults.match('{"score":"night","effect":"surf"}');
+    expect(mix.score, Score.night);
+    expect(mix.effect, Ambience.surf);
+    expect(
+      () => mix.match('{"score":"http://untrusted","effect":"rain"}'),
+      throwsFormatException,
+    );
+    expect(NarrationMix.excerpt('🌊${"雨" * 319}后文', 321), '雨' * 319);
+    await mix.save('one');
+    expect((await NarrationMix.load('one')).levels(.5)['musicVolume'], .11);
+    expect((await NarrationMix.load('two')).enabled, isFalse);
+  });
+
+  test('角色语气跨章与迁移，自动语气限制在引擎允许范围', () async {
+    final role = NarrationRoles('b', 'c', '', null);
+    role.deliveries['林舟'] = const RoleDelivery(
+      mood: SpeechMood.automatic,
+      volume: .65,
+    );
+    role.balance = true;
+    await role.save();
+    final restored = NarrationRoles('b', 'd', '', null);
+    await restored.load();
+    final copy = NarrationRoles('new', 'a', '', null)
+      ..importCast(restored.exportCast(), {});
+    expect(copy.balance, isTrue);
+    expect(
+      copy.draft().deliveryFor('林舟')!.parameters('小心！', rate: 3, basePitch: 2),
+      {'roleRate': 3.0, 'rolePitch': 2.0, 'roleVolume': .65},
+    );
+    expect(SpeechMood.automatic.resolve('晚安'), SpeechMood.soft);
+    expect(SpeechMood.automatic.resolve('哈哈'), SpeechMood.lively);
+    expect(copy.deliveryFor('旁白'), isNull);
+  });
+
   test('多角色串行切换对话与旁白，原文和队列顺序保持不变', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     const text = '韩立说道：“你来了。”她点了点头。';
     final script = NarrationRoles('roles', 'c', text, null)..enabled = true;
     script.voices['韩立'] = 'zh-cn-local-1';
+    script.deliveries['韩立'] = const RoleDelivery(
+      speed: 1.1,
+      pitch: .8,
+      volume: .75,
+      mood: SpeechMood.soft,
+    );
+    script.balance = true;
     await script.save();
     final playback = SystemTtsPlayback(
       SystemTtsBook(
@@ -229,6 +278,23 @@ void main() {
           .map((c) => c.arguments['voice']),
       ['zh-cn-local-1', null],
     );
+    final spoken = calls.where((c) => c.method == 'speak').toList();
+    expect(spoken[1].arguments['roleVolume'], .75);
+    expect(spoken[1].arguments['rolePitch'], closeTo(.768, .0001));
+    expect(spoken[1].arguments['balance'], isTrue);
+    expect(spoken.last.arguments['rolePitch'], isNull);
+    expect(calls.any((c) => c.method == 'narrationMix'), isFalse);
+    await playback.setMix(
+      const NarrationMix(score: Score.dawn, effect: Ambience.rain),
+    );
+    MethodCall lastMix() => calls.lastWhere((c) => c.method == 'narrationMix');
+    expect(lastMix().arguments['score'], 'dawn');
+    await playback.pause();
+    expect(lastMix().arguments['musicVolume'], 0);
+    await playback.resume();
+    expect(lastMix().arguments['effectVolume'], .16);
+    await playback.close();
+    expect(lastMix().arguments['effectVolume'], 0);
   });
 
   test('相邻角色语音包被移除后使用默认对话，再恢复旁白', () async {
@@ -669,6 +735,23 @@ void main() {
       first.onAudioFocusLost!();
       expect(playback.wantPlay, isTrue);
       expect(players.last.isPlaying, isTrue);
+      final old = players.last;
+      final target = playback.spokenText.indexOf('第二段');
+      playback.seekToSentence('other', target);
+      expect(players, hasLength(2));
+      playback.seekToSentence('1', target);
+      await until(() => players.length == 3 && players.last.isPlaying);
+      expect(old.disposed, isTrue);
+      expect(playback.spokenOffset, target);
+      await playback.pause();
+      final previous = playback.spokenText.indexOf('第一段');
+      playback.seekToSentence('1', previous);
+      expect(playback.spokenOffset, previous);
+      expect(playback.wantPlay, isFalse);
+      expect(players, hasLength(3));
+      await playback.resume();
+      await until(() => players.length == 4 && players.last.isPlaying);
+      expect(playback.spokenOffset, previous);
     },
   );
 

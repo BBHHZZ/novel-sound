@@ -1,11 +1,42 @@
 part of 'tts_live_control_sheet.dart';
 
+Future<void> showTtsRolesSheet(
+  BuildContext context,
+  SystemTtsPlayback tts, {
+  int? correctLine,
+  String? pickVoice,
+}) async {
+  final roles = tts.roles;
+  if (roles == null || tts.closed) return;
+  final voices = await SystemTts.voices(engine: tts.engine);
+  if (!context.mounted ||
+      tts.closed ||
+      tts.roles != roles ||
+      ModalRoute.isCurrentOf(context) == false) {
+    return;
+  }
+  await _showTtsSheet<void>(
+    context,
+    (_) => _RolesSheet(
+      tts: tts,
+      voices: voices,
+      draft: roles.draft(),
+      correctLine: correctLine,
+      pickVoice: pickVoice,
+    ),
+  );
+}
+
 class _RolesSheet extends StatefulWidget {
   const _RolesSheet({
     required this.tts,
     required this.voices,
     required this.draft,
+    this.correctLine,
+    this.pickVoice,
   });
+  final int? correctLine;
+  final String? pickVoice;
   final SystemTtsPlayback tts;
   final List<SystemTtsVoice> voices;
   final NarrationRoles draft;
@@ -19,6 +50,22 @@ class _RolesSheetState extends State<_RolesSheet> {
   ReaderAiRequestCancellation? _request;
   bool _saving = false;
   String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    final line = widget.correctLine;
+    final voice = widget.pickVoice;
+    if (line == null && voice == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (line != null) {
+        _correct(line);
+      } else if (voice != null && widget.voices.isNotEmpty) {
+        _pick(voice);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -379,6 +426,18 @@ class _RolesSheetState extends State<_RolesSheet> {
                 subtitle: '别名、自动配音、批量修改与配置迁移',
                 onTap: busy ? null : _manageCast,
               ),
+              if (widget.tts.supportsDelivery)
+                SettingsRow(
+                  icon: LucideIcons.sliders_horizontal,
+                  title: '角色语气与音量',
+                  subtitle: '按人物调整语速、音调和音量',
+                  onTap: busy
+                      ? null
+                      : () => _showTtsSheet<void>(
+                          context,
+                          (_) => _DeliverySheet(script, widget.tts),
+                        ),
+                ),
               if (widget.voices.isEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
