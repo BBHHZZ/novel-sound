@@ -196,6 +196,10 @@ void main() {
     });
 
     testWidgets('倒序读至末章后仅更新章数不误报未读', (tester) async {
+      final wasReversed = ReaderChapterOrder.instance.isReversed(_book.id);
+      addTearDown(
+        () => ReaderChapterOrder.instance.setReversed(_book.id, wasReversed),
+      );
       addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
       setSingleChapterPrefs({
         'shelfLayout': 'grid',
