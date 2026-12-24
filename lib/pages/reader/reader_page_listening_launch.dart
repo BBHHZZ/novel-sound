@@ -379,7 +379,7 @@ extension _ReaderPageListeningLaunch on _ReaderPageState {
       if (!accepted && mounted) {
         _showMessage('无法开始播放，请检查网络');
       } else if (accepted && mounted) {
-        _showMessage('已提交播放请求，可从底部胶囊查看状态');
+        _showMessage('已提交播放请求，可在阅读菜单中查看播放状态');
       }
     } catch (_) {
       if (mounted) _showMessage('无法开始播放，请检查网络后重试');
