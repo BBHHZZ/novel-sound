@@ -413,6 +413,92 @@ class ShelfGroupStore implements ShelfCategoryMatcher {
     });
   }
 
+  /// Imports groups from an external shelf capture (番茄书架分组 / 文件夹)。
+  ///
+  /// Groups are matched by their trimmed name so an existing local group with
+  /// the same name is reused instead of duplicated. Existing non-unfiled
+  /// assignments win: only books without a visible local group are filed, so a
+  /// repeated import never overwrites the user's local arrangement. Invalid
+  /// names and records beyond the structural limits are skipped rather than
+  /// failing the whole book import.
+  Future<ShelfGroupMerge> importGroups({
+    required Iterable<String> names,
+    required Map<String, String> assignments,
+  }) {
+    return _organize(() async {
+      final box = _requireBox();
+      final next = _copyOrganization(exportOrganization());
+      final nextGroups = next['groups'] as Map<String, dynamic>;
+      final nextAssignments = next['assignments'] as Map<String, dynamic>;
+      final idByName = <String, String>{};
+      var visibleGroups = 0;
+      for (final entry in nextGroups.entries) {
+        final value = entry.value;
+        if (value is! Map || value['deleted'] == true) continue;
+        visibleGroups++;
+        final name = value['name'];
+        if (name is String) idByName.putIfAbsent(name, () => entry.key);
+      }
+
+      var ensured = 0;
+      var created = 0;
+      final seenNames = <String>{};
+      for (final raw in names) {
+        final name = raw.trim();
+        if (name.isEmpty || name.length > 30 || !seenNames.add(name)) continue;
+        if (idByName.containsKey(name)) {
+          ensured++;
+          continue;
+        }
+        if (visibleGroups >= maxVisibleGroups ||
+            nextGroups.length >= maxGroupRecords) {
+          continue;
+        }
+        final at = _stamp();
+        var id = _newGroupId();
+        while (nextGroups.containsKey(id)) {
+          id = _newGroupId();
+        }
+        nextGroups[id] = {'name': name, 'at': at, 'deleted': false};
+        idByName[name] = id;
+        visibleGroups++;
+        created++;
+        ensured++;
+      }
+
+      var assigned = 0;
+      for (final entry in assignments.entries) {
+        final key = entry.key;
+        if (ShelfIdentity.parseContentKey(key) == null) continue;
+        final group = idByName[entry.value.trim()];
+        if (group == null) continue;
+        final previous = nextAssignments[key];
+        if (previous is Map) {
+          final existing = previous['group'];
+          if (existing is String &&
+              existing != unfiled &&
+              _visibleIn(nextGroups, existing)) {
+            continue;
+          }
+          if (existing == group) continue;
+        }
+        if (previous == null && nextAssignments.length >= maxAssignments) {
+          continue;
+        }
+        nextAssignments[key] = {'group': group, 'at': _stamp()};
+        assigned++;
+      }
+
+      if (ensured == 0 && assigned == 0) {
+        return (groups: 0, assignments: 0);
+      }
+      if (created > 0 || assigned > 0) {
+        await _commit(box, next);
+      }
+      return (groups: ensured, assignments: assigned);
+    });
+  }
+
   @visibleForTesting
   Future<void> whenIdle() async {
     try {

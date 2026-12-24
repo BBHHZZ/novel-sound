@@ -6,9 +6,11 @@ import 'package:flutter/foundation.dart';
 import '../models/fanqie_library_capture.dart';
 import '../models/fanqie_library_import.dart';
 import '../models/media_item.dart';
+import '../models/shelf_identity.dart';
 import 'api_client.dart';
 import 'backend_transport.dart';
 import 'library_store.dart';
+import 'shelf_group_store.dart';
 import 'shelf_store.dart';
 
 bool _resolveChapterInVolumes(
@@ -47,6 +49,8 @@ class FanqieImportPreview {
   final bool hasShelfSource;
   final bool shelfSourceFailed;
   final FanqieShelfCoverage? shelfCoverage;
+  final List<String> folderNames;
+  final Map<String, String> bookFolders;
 
   const FanqieImportPreview(
     this.records,
@@ -57,7 +61,12 @@ class FanqieImportPreview {
     this.hasShelfSource = false,
     this.shelfSourceFailed = false,
     this.shelfCoverage,
+    this.folderNames = const [],
+    this.bookFolders = const {},
   });
+
+  int get folderCount => folderNames.length;
+  int get folderBookCount => bookFolders.length;
 
   bool get shelfWritable =>
       !shelfSourceFailed && shelfCoverage?.incomplete != true;
@@ -215,15 +224,41 @@ class FanqieLibraryImportService {
       hasShelfSource: parser.hasShelfSource,
       shelfSourceFailed: parser.shelfSourceFailed,
       shelfCoverage: parser.observedCoverage,
+      folderNames: parser.folderNames,
+      bookFolders: parser.bookFolders,
     );
   }
 
-  Future<({int shelf, int history})> merge(FanqieImportPreview preview) async {
+  Future<({int shelf, int history, int groups, int assignments})> merge(
+    FanqieImportPreview preview,
+  ) async {
     final shelfRecords = preview.shelfWritable
         ? preview.shelfRecords
         : const <Map<String, dynamic>>[];
     if (shelfRecords.isNotEmpty && !ShelfStore.instance.isReady) {
       throw StateError('书架尚未初始化');
+    }
+    final folderNames = preview.shelfWritable
+        ? preview.folderNames
+        : const <String>[];
+    final assignments = <String, String>{};
+    if (preview.shelfWritable) {
+      for (final record in shelfRecords) {
+        final id = record['id'] as String;
+        final folder = preview.bookFolders[id];
+        if (folder != null) {
+          assignments[ShelfIdentity.contentKeyFor('book', id)] = folder;
+        }
+      }
+    }
+    final importsGroups = folderNames.isNotEmpty || assignments.isNotEmpty;
+    if (importsGroups && !ShelfGroupStore.instance.isReady) {
+      // 分组是可选本地数据：Hive 可用时顺手打开；打不开也不能挡住书籍和历史导入。
+      try {
+        await ShelfGroupStore.instance.init();
+      } catch (_) {
+        // Import books and history without folder organization.
+      }
     }
     final history = await LibraryStore.instance.mergeFanqie(preview.records);
     final shelf = shelfRecords.isEmpty
@@ -247,7 +282,22 @@ class FanqieLibraryImportService {
                 ),
               ),
           ]);
-    return (shelf: shelf, history: history);
+    var groups = 0;
+    var assigned = 0;
+    if (importsGroups && ShelfGroupStore.instance.isReady) {
+      final result = await ShelfGroupStore.instance.importGroups(
+        names: folderNames,
+        assignments: assignments,
+      );
+      groups = result.groups;
+      assigned = result.assignments;
+    }
+    return (
+      shelf: shelf,
+      history: history,
+      groups: groups,
+      assignments: assigned,
+    );
   }
 }
 

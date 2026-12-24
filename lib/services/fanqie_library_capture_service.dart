@@ -720,6 +720,9 @@ class _Collection {
       reserved = false;
       if (!success) return null;
       _identities(payload, type);
+      if (resource == 'folder_list' || resource == 'folder_detail') {
+        _folderIdentities(payload, type);
+      }
       return Map<String, dynamic>.from(payload);
     } on BackendRequestAborted {
       rethrow;
@@ -879,6 +882,31 @@ class _Collection {
             number > 0
         ? text
         : null;
+  }
+
+  /// 文件夹接口的条目使用 `item_id` 作为小说 ID（不是 `book_id`）。
+  /// 只扫描文件夹响应，避免把历史/进度里的章节 `item_id` 误当成书 ID。
+  void _folderIdentities(dynamic node, int type, [int depth = 0]) {
+    if (depth > 32) return;
+    if (node is List) {
+      for (final child in node) {
+        _folderIdentities(child, type, depth + 1);
+      }
+      return;
+    }
+    if (node is! Map) return;
+    final currentType = _integer(node['book_type']) ?? type;
+    final hasBookId =
+        _id(node['book_id_str']) != null || _id(node['book_id']) != null;
+    if (!hasBookId && currentType == 0) {
+      final item = _id(node['item_id_str']) ?? _id(node['item_id']);
+      if (item != null) {
+        books.putIfAbsent(0, () => <String>{}).add(item);
+      }
+    }
+    for (final child in node.values) {
+      _folderIdentities(child, currentType, depth + 1);
+    }
   }
 
   void _identities(dynamic node, int type, [int depth = 0]) {

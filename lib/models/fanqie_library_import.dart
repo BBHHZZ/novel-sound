@@ -64,6 +64,12 @@ class FanqieLibraryImport {
   final Set<String> _shelfIds = {};
   final Set<String> _deletedShelfIds = {};
   final Set<String> _activeShelfIds = {};
+  final Set<String> _folders = <String>{};
+  final Set<String> _listedFolders = <String>{};
+  final Map<String, String> _folderNamesById = {};
+  final Map<String, String> _groupHints = {};
+  final Map<String, String> _groupIdHints = {};
+  final Map<String, String> _folderMemberships = {};
   final Map<String, int> _pendingPages = {};
   int? _expected;
   String? _shelfProblem;
@@ -111,6 +117,7 @@ class FanqieLibraryImport {
       'book_shelf_info',
       'book_list',
       'data_list',
+      'items',
     ]) {
       final value = data[field];
       if (value is List) return value.length;
@@ -135,7 +142,9 @@ class FanqieLibraryImport {
     if ((more != null && more is! bool) || (all != null && all is! bool)) {
       markShelfIncomplete('书架分页标记无效');
     } else if (more == true || all == false) {
-      final next = int.tryParse('${data['next_offset']}');
+      final next =
+          int.tryParse('${data['next_offset']}') ??
+          _inferredItemsOffset(data, offset, more);
       if (more == false ||
           next == null ||
           offset == null ||
@@ -152,6 +161,7 @@ class FanqieLibraryImport {
       'book_shelf_info',
       'book_list',
       'data_list',
+      'items',
     ];
     final present = listFields.where(data.containsKey).toList();
     if (present.isNotEmpty && !present.any((field) => data[field] is List)) {
@@ -178,6 +188,19 @@ class FanqieLibraryImport {
         _recordExpected(total);
       }
     }
+  }
+
+  /// 公共主页 `bookshelf/v` 风格：`items[]` 分页没有 `next_offset`，
+  /// 但每页返回的条数就是偏移步长。其它书架接口仍要求显式游标。
+  static int? _inferredItemsOffset(dynamic data, int? offset, dynamic more) {
+    if (more != true || offset == null || data is! Map) return null;
+    if (data.containsKey('next_offset') || data.containsKey('is_all')) {
+      return null;
+    }
+    final items = data['items'];
+    if (items is! List || items.isEmpty) return null;
+    final next = offset + items.length;
+    return next > offset && next <= 100000 ? next : null;
   }
 
   void addSource(Map<String, dynamic> source) {
@@ -230,71 +253,27 @@ class FanqieLibraryImport {
       }
     } else if (shelf) {
       _observePage(source, data);
-      if (resource == 'folder_list') return;
       _hasShelfSource = true;
-      void visit(dynamic value) {
-        if (value is List) {
-          for (final item in value) {
-            visit(item);
-          }
-        } else if (value is Map) {
-          final id = _id(value['book_id_str']) ?? _id(value['book_id']);
-          if (value.containsKey('book_type') ||
-              value.containsKey('book_id') ||
-              value.containsKey('book_id_str')) {
-            if (id == null || int.tryParse('${value['book_type']}') == null) {
-              skipped++;
-              _shelfProblem ??= '书架条目缺少有效 ID 或类型';
-              return;
-            }
-            if (_isDeleted(value)) {
-              skipped++;
-              _deletedShelfIds.add(id);
-              _activeShelfIds.remove(id);
-              _shelfIds.remove(id);
-              return;
-            }
-            if (!_deletedShelfIds.contains(id)) _activeShelfIds.add(id);
-            if (!_novel(value)) {
-              skipped++;
-              return;
-            }
-            // A book record's nested maps/lists are its own fields
-            // (author info, nested recommendations), not more shelf
-            // entries. Recursing into them would import recommendations
-            // and related books as if the user had shelved them.
-            final record = _include(value);
-            if (record != null) {
-              if (!_deletedShelfIds.contains(id)) {
-                _shelfIds.add(id);
-              }
-              final time = _time(value);
-              if (time > (record['time'] as int)) record['time'] = time;
-            }
-            return;
-          }
-          for (final entry in value.entries) {
-            final key = entry.key.toString().toLowerCase();
-            if (key.contains('recommend') || key.contains('delete')) {
-              continue;
-            }
-            final child = entry.value;
-            if (child is Map || child is List) visit(child);
-          }
-        }
+      if (resource == 'folder_list') {
+        _collectFolderList(data);
+        return;
       }
-
-      if (resource == 'folder_detail' || data is! Map) {
-        visit(data);
-      } else {
-        for (final name in [
-          'book_shelf_info_all',
-          'book_shelf_info',
-          'book_list',
-          'data_list',
-        ]) {
-          if (data[name] is List) visit(data[name]);
-        }
+      if (resource == 'folder_detail') {
+        _collectFolderDetail(source, data);
+        return;
+      }
+      if (data is! Map) {
+        _visitShelfValue(data);
+        return;
+      }
+      for (final name in [
+        'book_shelf_info_all',
+        'book_shelf_info',
+        'book_list',
+        'data_list',
+        'items',
+      ]) {
+        if (data[name] is List) _visitShelfValue(data[name]);
       }
     } else if ((resource == 'progress_list' || resource == 'progress_batch') &&
         data is List) {
@@ -327,10 +306,234 @@ class FanqieLibraryImport {
     }
   }
 
+  void _visitShelfValue(
+    dynamic value, {
+    String? folderName,
+    bool folderItems = false,
+  }) {
+    if (value is List) {
+      for (final item in value) {
+        _visitShelfValue(
+          item,
+          folderName: folderName,
+          folderItems: folderItems,
+        );
+      }
+      return;
+    }
+    if (value is! Map) return;
+    var id = _id(value['book_id_str']) ?? _id(value['book_id']);
+    String? itemFallback;
+    var fromItemId = false;
+    if (id == null && folderItems) {
+      for (final key in const [
+        'book',
+        'book_detail',
+        'book_info',
+        'detail',
+        'item_detail',
+      ]) {
+        final nested = value[key];
+        if (nested is Map) {
+          final nestedId = _id(nested['book_id_str']) ?? _id(nested['book_id']);
+          if (nestedId != null) {
+            id = nestedId;
+            break;
+          }
+        }
+      }
+      if (id == null) {
+        itemFallback = _id(value['item_id_str']) ?? _id(value['item_id']);
+        id = itemFallback;
+        fromItemId = itemFallback != null;
+      }
+    }
+    final hasBookFields =
+        value.containsKey('book_type') ||
+        value.containsKey('book_id') ||
+        value.containsKey('book_id_str');
+    final isFolderItem =
+        folderItems &&
+        (value.containsKey('item_id') || value.containsKey('item_id_str'));
+    if (id == null && (hasBookFields || isFolderItem)) {
+      skipped++;
+      _shelfProblem ??= '书架条目缺少有效 ID 或类型';
+      return;
+    }
+    if (id != null && (hasBookFields || isFolderItem)) {
+      int? type;
+      if (value.containsKey('book_type')) {
+        type = int.tryParse('${value['book_type']}');
+        if (type == null) {
+          skipped++;
+          _shelfProblem ??= '书架条目缺少有效 ID 或类型';
+          return;
+        }
+      } else if (folderItems) {
+        // 文件夹条目缺少 book_type 时按小说处理；其它媒体类型会在外层被过滤。
+        type = 0;
+      } else {
+        skipped++;
+        _shelfProblem ??= '书架条目缺少有效 ID 或类型';
+        return;
+      }
+      if (_isDeleted(value)) {
+        skipped++;
+        _deletedShelfIds.add(id);
+        _activeShelfIds.remove(id);
+        _shelfIds.remove(id);
+        _folderMemberships.remove(id);
+        _groupHints.remove(id);
+        _groupIdHints.remove(id);
+        return;
+      }
+      final isNovel = type == 0;
+      // 书架总数按真实书架身份对账；文件夹里非小说条目的 item_id 可能是
+      // 另一套媒体 ID，不能拿来冒充书架总数。
+      if (isNovel || !fromItemId) {
+        if (!_deletedShelfIds.contains(id)) _activeShelfIds.add(id);
+      }
+      if (!isNovel) {
+        skipped++;
+        return;
+      }
+      // A book record's nested maps/lists are its own fields (author info,
+      // nested recommendations), not more shelf entries. Recursing into them
+      // would import recommendations and related books as if the user had shelved them.
+      final record = _include(value, fallbackId: id);
+      if (record == null) return;
+      if (!_deletedShelfIds.contains(id)) _shelfIds.add(id);
+      final time = _time(value);
+      if (time > (record['time'] as int)) record['time'] = time;
+      if (folderName != null) {
+        _registerFolder(folderName);
+        _folderMemberships[id] = folderName;
+      } else {
+        _noteGroupHint(id, value);
+      }
+      return;
+    }
+    for (final entry in value.entries) {
+      final key = entry.key.toString().toLowerCase();
+      if (key.contains('recommend') ||
+          key.contains('delete') ||
+          key == 'booklist' ||
+          key == 'bookshelf_tab') {
+        continue;
+      }
+      final child = entry.value;
+      if (child is Map || child is List) {
+        _visitShelfValue(
+          child,
+          folderName: folderName,
+          folderItems: folderItems,
+        );
+      }
+    }
+  }
+
+  static String? _folderName(dynamic value) {
+    if (value is! String) return null;
+    final name = value.trim();
+    if (name.isEmpty || name.length > 30) return null;
+    return name;
+  }
+
+  String? _registerFolder(dynamic value, {bool listed = false}) {
+    final name = _folderName(value);
+    if (name == null) return null;
+    _folders.add(name);
+    if (listed) _listedFolders.add(name);
+    return name;
+  }
+
+  void _noteGroupHint(String id, Map raw) {
+    final name = _registerFolder(raw['group_name'] ?? raw['folder_name']);
+    if (name != null) _groupHints.putIfAbsent(id, () => name);
+    final groupId = _id(raw['group_id']) ?? _id(raw['folder_id']);
+    if (groupId != null) _groupIdHints.putIfAbsent(id, () => groupId);
+  }
+
+  String? _folderNameForRecord(Map raw) {
+    final id = _id(raw['folder_id_str']) ?? _id(raw['folder_id']);
+    final direct = _registerFolder(
+      raw['folder_name'] ?? raw['name'] ?? raw['group_name'],
+      listed: true,
+    );
+    if (id != null && direct != null) _folderNamesById[id] = direct;
+    return direct ?? (id == null ? null : _folderNamesById[id]);
+  }
+
+  void _collectFolderList(dynamic data) {
+    if (data is Map) {
+      final folders = data['folders'] ?? data['folder_list'] ?? data['groups'];
+      if (folders is! List) return;
+      for (final raw in folders) {
+        if (raw is Map) _collectFolderEntry(raw);
+      }
+    } else if (data is List) {
+      for (final raw in data) {
+        if (raw is Map) _collectFolderEntry(raw);
+      }
+    }
+  }
+
+  void _collectFolderEntry(Map raw) {
+    if (_isDeleted(raw)) return;
+    final name = _folderNameForRecord(raw);
+    for (final field in ['items', 'book_list', 'data_list']) {
+      final items = raw[field];
+      if (items is List) {
+        _visitShelfValue(items, folderName: name, folderItems: true);
+      }
+    }
+  }
+
+  void _collectFolderDetail(Map<String, dynamic> source, dynamic data) {
+    if (data is! Map) {
+      _visitShelfValue(data, folderItems: true);
+      return;
+    }
+    if (_isDeleted(data)) return;
+    final folderId =
+        _id(data['folder_id_str']) ??
+        _id(data['folder_id']) ??
+        _id(source['folderId']);
+    final folderName =
+        _registerFolder(
+          data['folder_name'] ?? data['name'] ?? data['group_name'],
+          listed: true,
+        ) ??
+        (folderId == null ? null : _folderNamesById[folderId]);
+    if (folderId != null && folderName != null) {
+      _folderNamesById[folderId] = folderName;
+    }
+    const itemFields = {
+      'items',
+      'book_list',
+      'book_shelf_info_all',
+      'book_shelf_info',
+      'data_list',
+    };
+    for (final entry in data.entries) {
+      final key = entry.key.toString();
+      final value = entry.value;
+      if (key == 'folders' || key == 'sub_folders') {
+        if (value is List) {
+          for (final child in value) {
+            _collectFolderDetail(source, child);
+          }
+        }
+      } else if (itemFields.contains(key) && value is List) {
+        _visitShelfValue(value, folderName: folderName, folderItems: true);
+      }
+    }
+  }
+
   bool _novel(Map raw) => raw['book_type']?.toString() == '0';
 
-  Map<String, dynamic>? _include(Map raw) {
-    final id = _id(raw['book_id_str']) ?? _id(raw['book_id']);
+  Map<String, dynamic>? _include(Map raw, {String? fallbackId}) {
+    final id = _id(raw['book_id_str']) ?? _id(raw['book_id']) ?? fallbackId;
     if (id == null) return null;
     final record = _books.putIfAbsent(
       id,
@@ -346,6 +549,16 @@ class FanqieLibraryImport {
       },
     );
     _fill(record, raw);
+    for (final key in const [
+      'book',
+      'book_detail',
+      'book_info',
+      'detail',
+      'item_detail',
+    ]) {
+      final nested = raw[key];
+      if (nested is Map) _fill(record, nested);
+    }
     return record;
   }
 
@@ -380,6 +593,27 @@ class FanqieLibraryImport {
   }
 
   Set<String> get shelfIds => Set<String>.unmodifiable(_shelfIds);
+
+  /// 番茄书架里有名字的分组（含空分组）。文件夹接口返回的顺序优先，
+  /// 仅出现在书架条目 group_name 的分组按首次出现追加。
+  List<String> get folderNames => List<String>.unmodifiable([
+    ..._listedFolders,
+    for (final name in _folders)
+      if (!_listedFolders.contains(name)) name,
+  ]);
+
+  /// 已导入书架的小说 → 所属番茄分组名称。
+  Map<String, String> get bookFolders {
+    final result = <String, String>{};
+    for (final id in _shelfIds) {
+      final name =
+          _folderMemberships[id] ??
+          _groupHints[id] ??
+          _folderNamesById[_groupIdHints[id]];
+      if (name != null && _folders.contains(name)) result[id] = name;
+    }
+    return result;
+  }
 
   bool get hasShelfSource => _hasShelfSource;
 

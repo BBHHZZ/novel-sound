@@ -49,6 +49,8 @@ Future<void> main(List<String> args) async {
   }
   final records = parser.records;
   final shelfIds = parser.shelfIds;
+  final folderNames = parser.folderNames;
+  final bookFolders = parser.bookFolders;
   final coverage = parser.observedCoverage;
   final shelfWritable =
       !parser.shelfSourceFailed && coverage?.incomplete != true;
@@ -69,6 +71,29 @@ Future<void> main(List<String> args) async {
       if (resolveFanqieChapter(record, chapters)) matched++;
     }
   }
+  final groupIds = <String, String>{
+    for (var i = 0; i < folderNames.length; i++)
+      folderNames[i]: 'g${i.toRadixString(36)}-imp',
+  };
+  final groups = <String, dynamic>{
+    'version': 1,
+    'groups': {
+      for (final entry in groupIds.entries)
+        entry.value: {
+          'name': entry.key,
+          'at': folderNames.indexOf(entry.key) + 1,
+          'deleted': false,
+        },
+    },
+    'assignments': {
+      for (final entry in bookFolders.entries)
+        if (shelfIds.contains(entry.key) && groupIds.containsKey(entry.value))
+          'book:${entry.key}': {
+            'group': groupIds[entry.value],
+            'at': folderNames.indexOf(entry.value) + 1,
+          },
+    },
+  };
   await File(args[1]).writeAsString(
     jsonEncode({
       'format': 'fqapp.library-backup',
@@ -82,6 +107,7 @@ Future<void> main(List<String> args) async {
       ],
       'history': records,
       'watched': [],
+      if (shelfWritable && folderNames.isNotEmpty) 'groups': groups,
     }),
   );
   stdout.writeln(
@@ -95,6 +121,8 @@ Future<void> main(List<String> args) async {
           .where((r) => (r['title'] as String).isNotEmpty)
           .length,
       'withChapterId': records.where((r) => r['chapterId'] != null).length,
+      'folders': folderNames.length,
+      'fileBooks': bookFolders.length,
       'skippedNonNovelOrDeleted': parser.skipped,
       'receivedResponses': parser.received,
       'failedResponses': parser.failed,
