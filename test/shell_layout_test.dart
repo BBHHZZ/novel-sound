@@ -1,3 +1,5 @@
+import 'package:fqapp/widgets/home/home_shelf.dart';
+import 'package:fqapp/widgets/shell_dock_spacing.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/services/app_theme.dart';
 import 'package:fqapp/services/app_theme_style.dart';
@@ -101,5 +103,44 @@ void main() {
     expect(rail.destinations, hasLength(2));
     await t.tap(find.text('我的'));
     expect(selected, 3);
+  });
+  testWidgets('root clearance delta', (t) async {
+    await t.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final samples = <double>[];
+    for (final gap in [0.0, 40.0]) {
+      double result = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.createTheme(
+            Brightness.light,
+            style: AppThemeStyle.classic,
+          ),
+          home: Scaffold(
+            extendBody: true,
+            bottomNavigationBar: ShellDock(
+              layout: ShellLayout(bottomInset: gap),
+              selectedIndex: 0,
+              onSelected: (_) {},
+              overVideo: false,
+              staticMaterial: true,
+            ),
+            body: ShellDockSpacing(
+              gap: gap,
+              child: Builder(
+                builder: (c) {
+                  result = homeBottomClearance(c);
+                  return const SizedBox.expand();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      samples.add(result);
+    }
+
+    expect(samples.last - samples.first, 40.0);
   });
 }

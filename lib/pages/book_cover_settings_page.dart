@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as paths;
+import '../services/app_theme_style.dart';
+import '../services/shelf_store.dart';
 
 import '../models/media_item.dart';
 import '../services/book_cover_preferences.dart';
@@ -38,8 +41,39 @@ class _BookCoverSettingsPageState extends State<BookCoverSettingsPage> {
     final unused = candidates.toSet()..removeAll(_store.value.paths);
     if (unused.isEmpty) return;
     try {
-      // This picker writes only under cover-presets, isolated from themes.
-      await _files.discardDraftBackgrounds(unused, retainedPackages: const []);
+      // A user may also paste a preset path (including a file URI) into
+      // the single-book editor. Never delete on an incomplete shelf snapshot.
+      final shelf = ShelfStore.instance;
+      final revision = shelf.listenable.value;
+      final ready = shelf.isReady;
+      final draftOnly = _created.toSet();
+      final referenced = <String>{};
+      if (ready) {
+        for (final entry in shelf.records()) {
+          final value = entry.item.cover.trim();
+          if (value.isEmpty ||
+              value.startsWith('http:') ||
+              value.startsWith('https:')) {
+            continue;
+          }
+          final local = value.toLowerCase().startsWith('file:')
+              ? Uri.parse(value).toFilePath()
+              : value;
+          // Preset names are unique. Comparing names also covers aliased
+          // directories and avoids filesystem I/O for every local book.
+          referenced.add(paths.basename(paths.normalize(local)).toLowerCase());
+        }
+      }
+      await _files.discardDraftBackgrounds(
+        unused,
+        retainedPackages: AppThemeStyleStore.instance.themes,
+        canDelete: (path) =>
+            (ready
+                ? shelf.isReady && shelf.listenable.value == revision
+                : draftOnly.contains(path)) &&
+            !referenced.contains(paths.basename(path).toLowerCase()) &&
+            !_store.value.paths.contains(path),
+      );
     } on Exception {
       // A cleanup failure must not undo a successfully saved preference.
     }
@@ -246,7 +280,11 @@ class _BookCoverSettingsPageState extends State<BookCoverSettingsPage> {
       children: [
         SettingsRow(
           title: '默认图片',
-          subtitle: spec.defaultCoverPath == null ? '未选择时使用文字封面' : '轻点更换图片',
+          subtitle: spec.defaultCoverPath != null
+              ? '轻点更换图片'
+              : spec.albumPaths.isEmpty
+              ? '未选择时使用文字封面'
+              : '未选择时使用图集封面',
           onTap: () => _pick(false),
           trailing: spec.defaultCoverPath == null
               ? null

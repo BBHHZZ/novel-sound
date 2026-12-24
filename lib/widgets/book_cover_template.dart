@@ -131,26 +131,44 @@ class BookCoverTemplate extends StatelessWidget {
                       children: [
                         if (design.title)
                           Flexible(
-                            flex: 4,
-                            child: Text(
-                              item.title.trim().isEmpty ? '无题' : item.title,
-                              textAlign: TextAlign.center,
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: width * .15,
-                                fontWeight: FontWeight.w700,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: SizedBox(
+                                width: width * .76,
+                                child: Text(
+                                  item.title.trim().isEmpty ? '无题' : item.title,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: width * .15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         if (design.author && item.author.trim().isNotEmpty) ...[
                           SizedBox(height: height * .04),
-                          Flexible(
-                            child: Text(
-                              item.author,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: width * .085),
+                          // Reserve a readable single line before fitting the
+                          // title in the remaining space, even on square covers.
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: height * .24,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: width * .76,
+                                ),
+                                child: Text(
+                                  item.author,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: width * .085),
+                                ),
+                              ),
                             ),
                           ),
                         ],

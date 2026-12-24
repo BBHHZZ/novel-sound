@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'dart:convert';
 import 'dart:io';
 
@@ -316,4 +317,133 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+  testWidgets('follow theme should preserve edited cover', (t) async {
+    final shelf = ShelfStore.instance;
+    await t.runAsync(() async {
+      Hive.init(dir.path);
+      await shelf.init();
+      await shelf.updateRecord(
+        ShelfRecord(
+          item: book(cover: png.path),
+          addedAt: DateTime.now(),
+          editedFields: const {'cover'},
+        ),
+      );
+    });
+    try {
+      await store.save(const BookCoverOptions(custom: true));
+      await t.pumpWidget(
+        host(StoryCover(item: book(cover: ''), cacheWidth: 120)),
+      );
+      await waitForDecodedFile(t);
+      await store.save(const BookCoverOptions());
+      await t.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+    } finally {
+      await t.runAsync(() => Hive.close());
+    }
+  });
+  testWidgets('local imported original under prefer-template', (t) async {
+    await store.save(
+      const BookCoverOptions(custom: true, preferTemplate: true),
+    );
+    await t.pumpWidget(
+      host(face(book(cover: png.path).copyWith(id: 'local_123_abc'))),
+    );
+    expect(find.byType(Image), findsNothing);
+    expect(find.byType(BookCoverTemplate), findsOneWidget);
+  });
+  testWidgets('unavailable manual remote can still show cached original', (
+    t,
+  ) async {
+    final shelf = ShelfStore.instance;
+    final keys = <String>[];
+    final offline = BookCoverPreferences(
+      observeWifi: (_) => () {},
+      lookupCached: (k) async {
+        keys.add(k);
+        return k == url ? png.path : null;
+      },
+    );
+    await t.runAsync(() async {
+      Hive.init(dir.path);
+      await shelf.init();
+      await shelf.updateRecord(
+        ShelfRecord(
+          item: book(cover: 'https://example.test/unavailable'),
+          addedAt: DateTime.now(),
+          editedFields: const {'cover'},
+        ),
+      );
+    });
+    try {
+      await offline.save(const BookCoverOptions(custom: true, wifiOnly: true));
+      await t.pumpWidget(
+        BookCoverScope(
+          notifier: offline,
+          child: MaterialApp(
+            home: Scaffold(body: Center(child: face(book()))),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(keys, ['https://example.test/unavailable', url]);
+      await waitForDecodedFile(t);
+      expect(requests, 0);
+    } finally {
+      await t.runAsync(() => Hive.close());
+    }
+  });
+  for (final height in [120.0, 180.0]) {
+    for (final author in ['林间', '']) {
+      testWidgets('2x text on 120 x $height author "$author"', (t) async {
+        t.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+        final item = MediaItem(
+          id: '1',
+          cover: '',
+          author: author,
+          title: '山海來信與漫長的旅程',
+          kind: 'book',
+          ep: '',
+          badge: '',
+        );
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 120,
+                  height: height,
+                  child: BookCoverTemplate(
+                    item: item,
+                    design: CoverDesign(
+                      ratio: height == 120
+                          ? CoverRatio.square
+                          : CoverRatio.portrait,
+                    ),
+                    brightness: Brightness.light,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(t.takeException(), isNull);
+        expect(find.text(item.title), findsOneWidget);
+        expect(find.text('林间'), author.isEmpty ? findsNothing : findsOneWidget);
+        if (author.isNotEmpty) {
+          final p = t.renderObject<RenderParagraph>(find.text(author));
+          expect(
+            p.size.height,
+            greaterThanOrEqualTo(p.getMaxIntrinsicHeight(p.size.width)),
+          );
+          expect(
+            t.getTopLeft(find.text(author)).dy,
+            greaterThanOrEqualTo(t.getBottomLeft(find.text(item.title)).dy),
+          );
+        }
+      });
+    }
+  }
 }

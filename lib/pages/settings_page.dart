@@ -1322,7 +1322,8 @@ class _SettingsPageState extends State<SettingsPage> {
           key: const ValueKey('settings-startup-default-page'),
           icon: CupertinoIcons.home,
           label: '启动默认页',
-          value: effective,
+          value: StartupPreferences.instance.defaultPage.value,
+          valueLabel: effective.label,
           options: {
             if (tabs.contains(0)) StartupPage.home: StartupPage.home.label,
             StartupPage.shelf: StartupPage.shelf.label,

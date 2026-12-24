@@ -610,16 +610,12 @@ extension _ShuqiDetailClassic on _ShuqiDetailPageState {
       ),
       child: Icon(LucideIcons.book_open, size: 26, color: palette.muted),
     );
-    if (book.coverUrl.isEmpty) return fallback;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: Image.network(
-        book.coverUrl,
-        width: width,
-        height: height,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => fallback,
-      ),
+    return ShelfCoverImage(
+      item: book.toMediaItem(),
+      width: width,
+      height: height,
+      radius: 10,
+      fallback: fallback,
     );
   }
 }

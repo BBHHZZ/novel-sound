@@ -17,6 +17,7 @@ class _Picker extends ThemePackageFiles {
   Future<void> discardDraftBackgrounds(
     Iterable<String?> paths, {
     required Iterable<ThemePackage> retainedPackages,
+    bool Function(String)? canDelete,
   }) async {
     removed.addAll(paths.whereType<String>());
   }

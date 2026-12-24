@@ -1490,7 +1490,10 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
     AudioFloatingRouteScope.configure(
       context,
       hidden: _index == 1,
-      bottomInset: tablet ? 0 : null,
+      bottomInset: tablet
+          ? 0
+          : (AudioFloatingRouteScope.read(context)?.defaultBottomInset ?? 72) +
+                (layout.bottomInset ?? ShellDockSpacing.of(context)),
     );
     final palette = HomePalette.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;

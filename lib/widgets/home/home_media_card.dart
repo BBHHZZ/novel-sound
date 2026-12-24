@@ -5,6 +5,7 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../models/media_item.dart';
 import '../../services/app_style_tokens.dart';
 import '../../services/poster_cache.dart';
+import '../../services/shelf_store.dart';
 import '../cover_tag_chip.dart';
 import '../media_card.dart' show mediaLengthLabel;
 import 'classic_home_cover_artwork.dart';
@@ -36,6 +37,12 @@ String homeScoreText(double score) => score == score.roundToDouble()
     ? '${score.toStringAsFixed(0)}分'
     : '${score.toStringAsFixed(1)}分';
 
+bool needsBookCoverPipeline(BuildContext context, MediaItem item) =>
+    usesBookCover(item) &&
+    (BookCoverScope.of(context).value.active ||
+        (item.id.trim().isNotEmpty &&
+            ShelfStore.instance.editedCoverOf(item) != null));
+
 class StoryCover extends StatelessWidget {
   final MediaItem item;
   final int cacheWidth;
@@ -62,7 +69,7 @@ class StoryCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = HomePalette.of(context);
-    if (usesBookCover(item) && BookCoverScope.of(context).value.active) {
+    if (needsBookCoverPipeline(context, item)) {
       return LayoutBuilder(
         builder: (context, bounds) {
           final width = bounds.hasBoundedWidth
@@ -101,6 +108,9 @@ class StoryCover extends StatelessWidget {
       art = CachedNetworkImage(
         cacheManager: PosterCache.instance,
         imageUrl: item.cover,
+        httpHeaders: usesBookCover(item)
+            ? PosterCacheFileService.coverHeaders
+            : null,
         fit: fit,
         alignment: alignment,
         memCacheWidth: cacheWidth.clamp(1, 1200),

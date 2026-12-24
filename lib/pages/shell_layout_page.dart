@@ -14,6 +14,7 @@ import '../widgets/settings/settings_widgets.dart';
 import '../widgets/shell_dock.dart';
 import '../widgets/tablet_layout.dart';
 import '../widgets/wenku/src/performance_preferences.dart';
+import '../widgets/wenku/wenku_glass.dart';
 
 class ShellLayoutPage extends StatefulWidget {
   const ShellLayoutPage({super.key});
@@ -50,18 +51,8 @@ class _ShellLayoutPageState extends State<ShellLayoutPage> {
   Future<void> _apply() async {
     if (_saving) return;
     setState(() => _saving = true);
-    final previous = _headers.value;
-    final header = _header;
     try {
-      if (header != null && header != previous) await _headers.setStyle(header);
-      try {
-        await _store.save(_draft);
-      } catch (_) {
-        if (header != null && _headers.value != previous) {
-          await _headers.setStyle(previous);
-        }
-        rethrow;
-      }
+      await _headers.saveLayout(_draft, header: _header);
       if (mounted) Navigator.of(context).pop();
     } catch (_) {
       if (mounted) {
@@ -241,7 +232,9 @@ class _ShellLayoutPageState extends State<ShellLayoutPage> {
     final opacity =
         _draft.opacity ??
         package?.opacity ??
-        (palette.isMinimal
+        (palette.isArchive && floating
+            ? GlassAppearance.of(context).opacity
+            : palette.isMinimal
             ? 1.0
             : palette.dark
             ? .72

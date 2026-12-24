@@ -407,6 +407,9 @@ class _HomeRankShelfState extends State<HomeRankShelf> {
       if (_streams.containsKey(key)) continue;
       final provider = CachedNetworkImageProvider(
         book.cover,
+        headers: usesBookCover(book)
+            ? PosterCacheFileService.coverHeaders
+            : null,
         cacheManager: PosterCache.instance,
         maxWidth: 360,
       );

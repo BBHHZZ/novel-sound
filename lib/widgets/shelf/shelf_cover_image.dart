@@ -101,6 +101,7 @@ ImageProvider<Object> shelfCoverImageProvider(
   double width,
   double devicePixelRatio, {
   int? decodeWidth,
+  bool bookCover = true,
   @visibleForTesting bool? useHeifBridge,
   @visibleForTesting HeifBytesLoader? heifLoader,
   @visibleForTesting HeifPngDecoder? heifDecoder,
@@ -114,7 +115,14 @@ ImageProvider<Object> shelfCoverImageProvider(
         value,
         maxWidth: resolvedWidth,
         maxHeight: shelfCoverHeifMaxHeight(resolvedWidth),
-        loader: heifLoader,
+        loader:
+            heifLoader ??
+            (bookCover
+                ? (url) => loadCachedIllustrationBytes(
+                    url,
+                    cache: const PosterCacheHeifCache.bookCover(),
+                  )
+                : null),
         decoder: heifDecoder,
       );
     }
@@ -124,7 +132,11 @@ ImageProvider<Object> shelfCoverImageProvider(
     return ResizeImage.resizeIfNeeded(
       resolvedWidth,
       null,
-      CachedNetworkImageProvider(value, cacheManager: PosterCache.instance),
+      CachedNetworkImageProvider(
+        value,
+        cacheManager: PosterCache.instance,
+        headers: bookCover ? PosterCacheFileService.coverHeaders : null,
+      ),
     );
   }
   if (value.isEmpty || _isSvgPath(value)) {
@@ -160,7 +172,12 @@ Future<void> precacheShelfCover(
   final ratio = devicePixelRatio ?? MediaQuery.devicePixelRatioOf(context);
   try {
     await precacheImage(
-      shelfCoverImageProvider(value, width, ratio),
+      shelfCoverImageProvider(
+        value,
+        width,
+        ratio,
+        bookCover: item == null || usesBookCover(item),
+      ),
       context,
       onError: (_, _) {},
     );
@@ -269,6 +286,7 @@ class ShelfCoverImage extends StatelessWidget {
     this.fallback,
     this.fit = BoxFit.cover,
     this.alignment = Alignment.center,
+    this.editingCover = false,
     this.radius = 0,
     this.decodeWidth,
     @visibleForTesting this.useHeifBridge,
@@ -280,6 +298,9 @@ class ShelfCoverImage extends StatelessWidget {
   final Widget? fallback;
   final BoxFit fit;
   final Alignment alignment;
+
+  /// The editor owns its draft, including a deliberate clear.
+  final bool editingCover;
   final double radius;
   final int? decodeWidth;
   @visibleForTesting
@@ -298,10 +319,13 @@ class ShelfCoverImage extends StatelessWidget {
     final brightness = Theme.of(context).brightness;
     final design = options.custom ? options.design(brightness) : null;
     final baseFallback = fallback ?? _fallback();
-    final overridePath = options.active && item.id.trim().isNotEmpty
+    final overridePath = editingCover
+        ? item.cover.trim()
+        : usesBookCover(item) && item.id.trim().isNotEmpty
         ? ShelfStore.instance.editedCoverOf(item)
         : null;
-    final value = overridePath ?? item.cover.trim();
+    final original = item.cover.trim();
+    final preferred = overridePath ?? (options.preferTemplate ? '' : original);
     final ratio = MediaQuery.devicePixelRatioOf(context);
     final decode = decodeWidth ?? shelfCoverDecodeWidth(width, ratio);
     final coverSpec =
@@ -331,85 +355,99 @@ class ShelfCoverImage extends StatelessWidget {
             errorBuilder: (_, _, _) => baseFallback,
           )
         : baseFallback;
-    final Widget art;
-    if (value.isEmpty ||
-        (options.preferTemplate &&
-            overridePath == null &&
-            isRemoteCover(value))) {
-      art = placeholder;
-    } else if (isRemoteCover(value) &&
-        options.wifiOnly &&
-        settings.offlineOnly) {
-      art = _OfflineCover(
-        key: ValueKey(value),
-        url: value,
-        lookup: settings.lookupCached,
-        bridge: useHeifBridge ?? shouldUseHeifBridge(value),
-        decode: decode,
-        fit: fit,
-        alignment: alignment,
-        placeholder: placeholder,
-      );
-    } else if (isRemoteCover(value)) {
-      if (useHeifBridge ?? shouldUseHeifBridge(value)) {
-        art = Image(
-          image: shelfCoverImageProvider(
-            value,
-            width,
-            ratio,
-            decodeWidth: decode,
-            useHeifBridge: true,
-            heifLoader: heifLoader,
-            heifDecoder: heifDecoder,
-          ),
-          fit: fit,
-          gaplessPlayback: true,
-          excludeFromSemantics: true,
-          frameBuilder: (_, child, frame, wasSynchronouslyLoaded) {
-            if (wasSynchronouslyLoaded || frame != null) return child;
-            return placeholder;
-          },
-          errorBuilder: (_, _, _) => placeholder,
-        );
-      } else {
-        art = CachedNetworkImage(
-          cacheManager: PosterCache.instance,
-          imageUrl: value,
+    // Build the next candidate only on failure. A loading placeholder must
+    // never start a speculative network request for the original image.
+    Widget source(String value, Widget Function() onMissing) {
+      final Widget art;
+      if (value.isEmpty) {
+        return placeholder;
+      } else if (isRemoteCover(value) &&
+          options.wifiOnly &&
+          settings.offlineOnly) {
+        art = _OfflineCover(
+          key: ValueKey(value),
+          url: value,
+          lookup: settings.lookupCached ?? _cachedCoverPath,
+          onMissing: onMissing,
+          bridge: useHeifBridge ?? shouldUseHeifBridge(value),
+          decode: decode,
           fit: fit,
           alignment: alignment,
-          memCacheWidth: decode,
-          // New grid cells enter the viewport continuously while scrolling.
-          // A fade on every cache miss reads as a flash and keeps compositing
-          // work on the scroll path; paint the cached result as soon as ready.
-          fadeInDuration: Duration.zero,
-          fadeOutDuration: Duration.zero,
-          placeholderFadeInDuration: Duration.zero,
-          useOldImageOnUrlChange: true,
-          placeholder: (_, _) => placeholder,
-          errorWidget: (_, _, _) => placeholder,
+          placeholder: placeholder,
         );
-      }
-    } else {
-      final file = _coverFile(value);
-      if (file == null) {
-        art = placeholder;
-      } else if (_isSvgPath(value)) {
-        art = SvgPicture.file(
-          file,
-          fit: fit,
-          placeholderBuilder: (_) => placeholder,
-          errorBuilder: (_, _, _) => placeholder,
-        );
+      } else if (isRemoteCover(value)) {
+        if (useHeifBridge ?? shouldUseHeifBridge(value)) {
+          art = Image(
+            image: shelfCoverImageProvider(
+              value,
+              width,
+              ratio,
+              decodeWidth: decode,
+              useHeifBridge: true,
+              bookCover: usesBookCover(item),
+              heifLoader: heifLoader,
+              heifDecoder: heifDecoder,
+            ),
+            fit: fit,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+            frameBuilder: (_, child, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded || frame != null) return child;
+              return placeholder;
+            },
+            errorBuilder: (_, _, _) => onMissing(),
+          );
+        } else {
+          art = CachedNetworkImage(
+            cacheManager: PosterCache.instance,
+            imageUrl: value,
+            httpHeaders: usesBookCover(item)
+                ? PosterCacheFileService.coverHeaders
+                : null,
+            fit: fit,
+            alignment: alignment,
+            memCacheWidth: decode,
+            // New grid cells enter the viewport continuously while scrolling.
+            // A fade on every cache miss reads as a flash and keeps compositing
+            // work on the scroll path; paint the cached result as soon as ready.
+            fadeInDuration: Duration.zero,
+            fadeOutDuration: Duration.zero,
+            placeholderFadeInDuration: Duration.zero,
+            useOldImageOnUrlChange: true,
+            placeholder: (_, _) => placeholder,
+            errorWidget: (_, _, _) => onMissing(),
+          );
+        }
       } else {
-        art = Image.file(
-          file,
-          fit: fit,
-          cacheWidth: decode,
-          gaplessPlayback: true,
-          errorBuilder: (_, _, _) => placeholder,
-        );
+        final file = _coverFile(value);
+        if (file == null) {
+          art = onMissing();
+        } else if (_isSvgPath(value)) {
+          art = SvgPicture.file(
+            file,
+            fit: fit,
+            placeholderBuilder: (_) => placeholder,
+            errorBuilder: (_, _, _) => onMissing(),
+          );
+        } else {
+          art = Image.file(
+            file,
+            fit: fit,
+            cacheWidth: decode,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => onMissing(),
+          );
+        }
       }
+      return art;
     }
+
+    final art = source(preferred, () {
+      if (options.preferTemplate || original.isEmpty || original == preferred) {
+        return placeholder;
+      }
+      return source(original, () => placeholder);
+    });
     Widget result = art;
     if (einkModeNotifier.value) {
       result = ColorFiltered(colorFilter: einkCoverFilter, child: result);
@@ -435,6 +473,9 @@ class ShelfCoverImage extends StatelessWidget {
   );
 }
 
+Future<String?> _cachedCoverPath(String url) async =>
+    (await PosterCache.instance.getFileFromCache(url))?.file.path;
+
 /// CacheManager.getFileFromCache never refreshes a stale file over the network.
 /// Cache the lookup per URL, including while rebuilding a scrolling shelf.
 class _OfflineCover extends StatefulWidget {
@@ -442,6 +483,7 @@ class _OfflineCover extends StatefulWidget {
     super.key,
     required this.url,
     required this.lookup,
+    required this.onMissing,
     required this.bridge,
     required this.decode,
     required this.fit,
@@ -450,6 +492,7 @@ class _OfflineCover extends StatefulWidget {
   });
   final String url;
   final bool bridge;
+  final Widget Function() onMissing;
   final Future<String?> Function(String) lookup;
   final int decode;
   final BoxFit fit;
@@ -466,7 +509,10 @@ class _OfflineCoverState extends State<_OfflineCover> {
     future: cached,
     builder: (context, snapshot) {
       final path = snapshot.data;
-      if (path == null) return widget.placeholder;
+      if (snapshot.connectionState != ConnectionState.done) {
+        return widget.placeholder;
+      }
+      if (path == null) return widget.onMissing();
       if (widget.bridge) {
         // Use a local key and loader: never revalidate a stale URL on mobile.
         final file = File(path);
@@ -480,7 +526,7 @@ class _OfflineCoverState extends State<_OfflineCover> {
           fit: widget.fit,
           alignment: widget.alignment,
           excludeFromSemantics: true,
-          errorBuilder: (_, _, _) => widget.placeholder,
+          errorBuilder: (_, _, _) => widget.onMissing(),
         );
       }
       return Image.file(
@@ -489,7 +535,7 @@ class _OfflineCoverState extends State<_OfflineCover> {
         alignment: widget.alignment,
         cacheWidth: widget.decode,
         excludeFromSemantics: true,
-        errorBuilder: (_, _, _) => widget.placeholder,
+        errorBuilder: (_, _, _) => widget.onMissing(),
       );
     },
   );

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_localizations.dart';
 import '../services/shell_layout.dart';
 import '../services/theme_package.dart';
 
@@ -43,11 +44,12 @@ class ThemePackageDock extends StatelessWidget {
         Icons.person_outline,
       ),
     };
+    final l10n = AppLocalizations.of(context);
     final all = [
-      ('home', icons.$1, '首页'),
-      ('drama', icons.$2, '短剧'),
-      ('shelf', icons.$3, '书架'),
-      ('profile', icons.$4, '我的'),
+      ('home', icons.$1, l10n.navHome),
+      ('drama', icons.$2, l10n.navDrama),
+      ('shelf', icons.$3, l10n.navBookshelf),
+      ('profile', icons.$4, l10n.navMine),
     ];
     final ids = layout.visibleIds(showDrama);
     final items = [for (final id in ids) all[id]];

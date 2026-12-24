@@ -103,8 +103,7 @@ class ShellDock extends StatelessWidget {
     // the requested appearance. A custom package owns its nav icons.
     if (!einkModeNotifier.value &&
         (presentation != null ||
-            (layout.customDock &&
-                (tokens.isArchive || floating == tokens.isMinimal)))) {
+            (layout.customDock && floating == tokens.isMinimal))) {
       return ThemePackageDock(
         layout: layout,
         spec: ThemeDockSpec(
@@ -151,6 +150,7 @@ class ShellDock extends StatelessWidget {
         showDrama: showDrama,
       );
     }
+    final glass = GlassAppearance.of(context);
     Widget dock = WenkuScope(
       entrance: false,
       performance: usesSoftwareGpuRendering
@@ -160,7 +160,11 @@ class ShellDock extends StatelessWidget {
           : const PerformancePreferences(),
       child: KeyedSubtree(
         key: ValueKey(layout.order.map((t) => t.name).join()),
-        child: Builder(builder: _buildDock),
+        child: GlassAppearance(
+          blur: glass.blur,
+          opacity: opaque ? 1 : layout.opacity ?? glass.opacity,
+          child: Builder(builder: _buildDock),
+        ),
       ),
     );
     if (overVideo && Theme.of(context).brightness != Brightness.dark) {
@@ -176,6 +180,7 @@ class ShellDock extends StatelessWidget {
     final items = _localizedItems(context);
     final padding = MediaQuery.paddingOf(context);
     final eink = WenkuTheme.isEinkOf(context);
+    final gap = eink ? 0.0 : layout.bottomInset ?? 0.0;
     final underlay =
         !staticMaterial &&
         !eink &&
@@ -183,7 +188,7 @@ class ShellDock extends StatelessWidget {
         PerformanceScope.of(context).edgeBlur;
     final blur = GlassAppearance.of(context).blur;
     return SizedBox(
-      height: DockLayout.underlayExtentOf(context),
+      height: DockLayout.underlayExtentOf(context) + gap,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -193,10 +198,9 @@ class ShellDock extends StatelessWidget {
                 key: const ValueKey('dock-underlay'),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    final plateau = DockLayout.bottomPaddingOf(
-                      context,
-                      viewPadding: true,
-                    );
+                    final plateau =
+                        DockLayout.bottomPaddingOf(context, viewPadding: true) +
+                        gap;
                     return Stack(
                       fit: StackFit.expand,
                       children: [
@@ -244,7 +248,7 @@ class ShellDock extends StatelessWidget {
                 22 + padding.left,
                 0,
                 22 + padding.right,
-                DockLayout.bottomPaddingOf(context),
+                DockLayout.bottomPaddingOf(context) + gap,
               ),
               child: GlassDock(
                 key: const ValueKey('liquid-dock'),

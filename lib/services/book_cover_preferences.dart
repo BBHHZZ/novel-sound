@@ -6,7 +6,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'connectivity_status.dart';
-import 'poster_cache.dart';
 import 'theme_package.dart';
 import 'theme_package_files.dart';
 
@@ -140,13 +139,8 @@ class BookCoverOptions {
 }
 
 class BookCoverPreferences extends ChangeNotifier {
-  BookCoverPreferences({
-    this.observeWifi = watchWifiOnly,
-    this.lookupCached = _cachePath,
-  });
-  static Future<String?> _cachePath(String url) async =>
-      (await PosterCache.instance.getFileFromCache(url))?.file.path;
-  final Future<String?> Function(String) lookupCached;
+  BookCoverPreferences({this.observeWifi = watchWifiOnly, this.lookupCached});
+  final Future<String?> Function(String)? lookupCached;
   static final instance = BookCoverPreferences();
   static const key = 'book_cover_local_v1';
   final VoidCallback Function(ValueChanged<bool>) observeWifi;

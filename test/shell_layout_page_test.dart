@@ -63,6 +63,46 @@ void main() {
   }
 
   Finder key(String id) => find.byKey(ValueKey(id));
+  for (final rejectHeader in [true, false]) {
+    testWidgets(
+      'discard and restart after rejected ${rejectHeader ? "header" : "rollback"}',
+      (t) async {
+        final backend = _RejectHeaderWrite(rejectHeader);
+        SharedPreferencesStorePlatform.instance = backend;
+        await open(t);
+        await tap(t, key('layout-visibility-home'));
+        await tap(t, find.text('两行极简'));
+        await tap(t, find.text('胶囊直达').last);
+        await tap(t, key('layout-apply'));
+        expect(find.textContaining('未能保存布局'), findsOneWidget);
+        expect(store.value.hidden, isEmpty);
+        expect(
+          ClassicShelfHeaderPreferences.instance.value,
+          ClassicShelfHeaderStyle.minimal,
+        );
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
+        await tap(t, find.text('打开布局'));
+        expect(
+          ClassicShelfHeaderPreferences.instance.value,
+          ClassicShelfHeaderStyle.minimal,
+        );
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.reload();
+        expect(prefs.get(ShellLayoutStore.key), isNull);
+        final cold = ClassicShelfHeaderPreferences();
+        await cold.load();
+        expect(cold.value, ClassicShelfHeaderStyle.minimal);
+        backend.allowWrites = true;
+        await cold.saveLayout(const ShellLayout(hidden: {ShellTab.home}));
+        await prefs.reload();
+        await cold.load();
+        expect(cold.value, ClassicShelfHeaderStyle.minimal);
+        expect(store.value.hidden, {ShellTab.home});
+      },
+    );
+  }
+
   testWidgets(
     'failed save rolls back the shelf style and retry commits the draft',
     (t) async {
@@ -192,6 +232,22 @@ class _RejectFirstLayout extends InMemorySharedPreferencesStore {
   Future<bool> setValue(String valueType, String key, Object value) async {
     if (!failed && key.endsWith(ShellLayoutStore.key)) {
       failed = true;
+      return false;
+    }
+    return super.setValue(valueType, key, value);
+  }
+}
+
+class _RejectHeaderWrite extends InMemorySharedPreferencesStore {
+  _RejectHeaderWrite(this.rejectInitial) : super.withData({});
+  final bool rejectInitial;
+  bool allowWrites = false;
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (!allowWrites &&
+        (key.endsWith(ShellLayoutStore.key) ||
+            key.endsWith(ClassicShelfHeaderPreferences.preferenceKey) &&
+                (rejectInitial || value == 'minimal'))) {
       return false;
     }
     return super.setValue(valueType, key, value);
