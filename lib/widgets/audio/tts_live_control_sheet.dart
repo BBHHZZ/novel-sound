@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_lucide/flutter_lucide.dart';
 import '../../services/audio_playback_choice.dart';
 import '../../services/system_tts.dart';
 import '../../services/narration_roles.dart';
+import '../../services/narration_delivery.dart';
 import '../../services/reader_ai_features.dart';
 import '../../services/ai_reading/ai_client.dart' show AiNetworkException;
 import '../wenku/wenku_overlay.dart' show confirmArchiveAction;
@@ -17,8 +19,10 @@ import '../settings/settings_presentation.dart';
 import '../settings/settings_widgets.dart';
 import 'audio_quick_rows.dart';
 import 'audio_sleep_timer.dart';
+import 'tts_mix_sheet.dart';
 
 part 'tts_roles_sheet.dart';
+part 'tts_delivery_sheet.dart';
 
 Future<T?> _showTtsSheet<T>(BuildContext context, WidgetBuilder builder) {
   final palette = HomePalette.of(context);
@@ -181,7 +185,7 @@ class _TtsLiveControlSheetState extends State<_TtsLiveControlSheet> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadVoices());
+    if (!widget.tts.isHttpTts) unawaited(_loadVoices());
   }
 
   Future<void> _loadVoices() async {
@@ -226,7 +230,7 @@ class _TtsLiveControlSheetState extends State<_TtsLiveControlSheet> {
           remaining: tts.sleepRemaining,
         );
         return HomeSheetFrame(
-          title: '系统朗读控制',
+          title: tts.isHttpTts ? 'HTTP 朗读控制' : '系统朗读控制',
           maxHeightFactor: .86,
           scrollKey: const ValueKey('tts-live-control-sheet'),
           headerAction: isMediaDesktop
@@ -277,38 +281,40 @@ class _TtsLiveControlSheetState extends State<_TtsLiveControlSheet> {
                   ),
               ],
             ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    '朗读音调',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+            if (!tts.isHttpTts) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      '朗读音调',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
                   ),
-                ),
-                Text(
-                  '${pitch.toStringAsFixed(1)}×',
-                  key: const ValueKey('tts-live-pitch-value'),
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: HomePalette.accentOf(context),
+                  Text(
+                    '${pitch.toStringAsFixed(1)}×',
+                    key: const ValueKey('tts-live-pitch-value'),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: HomePalette.accentOf(context),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            Slider(
-              key: const ValueKey('tts-live-pitch-slider'),
-              value: pitch.clamp(0.5, 2.0),
-              min: 0.5,
-              max: 2.0,
-              divisions: 15,
-              label: '${pitch.toStringAsFixed(1)}×',
-              onChanged: (v) => setState(() => _draggingPitch = v),
-              onChangeEnd: (v) {
-                setState(() => _draggingPitch = null);
-                unawaited(tts.setLivePitch(v));
-              },
-            ),
+                ],
+              ),
+              Slider(
+                key: const ValueKey('tts-live-pitch-slider'),
+                value: pitch.clamp(0.5, 2.0),
+                min: 0.5,
+                max: 2.0,
+                divisions: 15,
+                label: '${pitch.toStringAsFixed(1)}×',
+                onChanged: (v) => setState(() => _draggingPitch = v),
+                onChangeEnd: (v) {
+                  setState(() => _draggingPitch = null);
+                  unawaited(tts.setLivePitch(v));
+                },
+              ),
+            ],
             const SizedBox(height: 10),
             Row(
               children: [
@@ -369,55 +375,70 @@ class _TtsLiveControlSheetState extends State<_TtsLiveControlSheet> {
               ],
             ),
             const SizedBox(height: 12),
-            SettingsPresentation(
-              child: AudioSettingsCard(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SettingsRow(
-                      key: const ValueKey('tts-live-voice-row'),
-                      icon: LucideIcons.audio_lines,
-                      title: '朗读音色',
-                      subtitle: _loadingVoices
-                          ? '正在读取引擎音色…'
-                          : _voiceLabel(tts.voice),
-                      onTap: _pickVoice,
-                    ),
-                    if (!tts.isHttpTts && tts.roles != null) ...[
-                      Divider(
-                        height: 1,
-                        indent: 48,
-                        endIndent: 16,
-                        color: palette.line,
-                      ),
-                      SettingsRow(
-                        key: const ValueKey('tts-live-roles'),
-                        icon: LucideIcons.users,
-                        title: '多角色朗读',
-                        subtitle: tts.roles!.enabled
-                            ? '已开启 · 本章 ${tts.roles!.lines.length} 句对话'
-                            : '给人物分配音色，逐句修改说话人',
-                        enabled: !_loadingVoices,
-                        onTap: _loadingVoices
-                            ? null
-                            : () {
-                                final draft = tts.roles?.draft();
-                                if (draft == null) return;
-                                _showTtsSheet<void>(
-                                  context,
-                                  (_) => _RolesSheet(
-                                    tts: tts,
-                                    voices: _voices,
-                                    draft: draft,
-                                  ),
-                                );
-                              },
-                      ),
-                    ],
-                  ],
+            if (tts.supportsMix) ...[
+              SettingsPresentation(
+                child: AudioSettingsCard(
+                  child: SettingsRow(
+                    key: const ValueKey('tts-live-mix'),
+                    icon: Icons.music_note_outlined,
+                    title: '背景音乐与音效',
+                    subtitle: tts.mix.enabled ? '已开启' : '已关闭',
+                    onTap: () => showTtsMixSheet(context, tts),
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(height: 10),
+            ],
+            if (!tts.isHttpTts)
+              SettingsPresentation(
+                child: AudioSettingsCard(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SettingsRow(
+                        key: const ValueKey('tts-live-voice-row'),
+                        icon: LucideIcons.audio_lines,
+                        title: '朗读音色',
+                        subtitle: _loadingVoices
+                            ? '正在读取引擎音色…'
+                            : _voiceLabel(tts.voice),
+                        onTap: _pickVoice,
+                      ),
+                      if (!tts.isHttpTts && tts.roles != null) ...[
+                        Divider(
+                          height: 1,
+                          indent: 48,
+                          endIndent: 16,
+                          color: palette.line,
+                        ),
+                        SettingsRow(
+                          key: const ValueKey('tts-live-roles'),
+                          icon: LucideIcons.users,
+                          title: '多角色朗读',
+                          subtitle: tts.roles!.enabled
+                              ? '已开启 · 本章 ${tts.roles!.lines.length} 句对话'
+                              : '给人物分配音色，逐句修改说话人',
+                          enabled: !_loadingVoices,
+                          onTap: _loadingVoices
+                              ? null
+                              : () {
+                                  final draft = tts.roles?.draft();
+                                  if (draft == null) return;
+                                  _showTtsSheet<void>(
+                                    context,
+                                    (_) => _RolesSheet(
+                                      tts: tts,
+                                      voices: _voices,
+                                      draft: draft,
+                                    ),
+                                  );
+                                },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
           ],
         );
       },

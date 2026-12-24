@@ -25,6 +25,83 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('撤销片尾只回滚本次停止记录和新增的听完标记', () async {
+    await store.init();
+    final audio = scopedHistoryStore(store, 'audio');
+    Future<void> write(Map<String, dynamic> extra) => audio.addHistory({
+      'id': 'undo',
+      'chapterId': 'c',
+      'toneId': 'voice',
+      'position': 50.0,
+      ...extra,
+    });
+    await write({'completed': true, 'sleepStop': '听完本章', 'outroEvent': 1});
+    await write({'completed': true});
+    await write({'completed': false, 'undoOutroEvent': 1});
+    final undone = await audio.historyEntry('undo');
+    expect(undone!['heardChapterIds'], isEmpty);
+    expect(undone['sleepStops'], isEmpty);
+    await write({'completed': true, 'sleepStop': '听完本章'});
+    await write({'completed': true, 'sleepStop': '听完本章', 'outroEvent': 2});
+    await write({'completed': false, 'undoOutroEvent': 2});
+    final replayed = await audio.historyEntry('undo');
+    expect(replayed!['heardChapterIds'], ['c']);
+    expect(replayed['sleepStops'], hasLength(1));
+  });
+
+  test('听点按跳转前快照计算，定期保存不推断跳转', () async {
+    await store.init();
+    final audio = scopedHistoryStore(store, 'audio');
+    Future<void> write(int position, {double? from}) => audio.addHistory({
+      'id': 'seek',
+      'chapterId': 'c',
+      'chapterTitle': '章节',
+      'toneId': 'voice',
+      'position': position,
+      'seekFrom': ?from,
+      'time': position * 1000,
+    });
+    await write(3);
+    await write(30);
+    expect((await audio.historyEntry('seek'))!['listeningPoints'], isNull);
+    await write(12, from: 34);
+    final saved = (await audio.historyEntry('seek'))!;
+    expect(saved.containsKey('seekFrom'), isFalse);
+    expect((saved['listeningPoints'] as List).single['position'], 34);
+    await write(90, from: 44);
+    expect(
+      ((await audio.historyEntry('seek'))!['listeningPoints'] as List)
+          .first['position'],
+      44,
+    );
+  });
+
+  test('听点随听书历史落盘并只保留最近十个暂停位置', () async {
+    await store.init();
+    final audio = scopedHistoryStore(store, 'audio');
+    for (var i = 1; i <= 12; i++) {
+      await audio.addHistory({
+        'id': 'story',
+        'chapterId': 'c',
+        'chapterTitle': '章节',
+        'toneId': 'voice',
+        'position': i * 10.0,
+        'pausedHere': true,
+        if (i == 1) 'sleepStartTime': 1234,
+        'time': i * 1000,
+      });
+    }
+    await Hive.close();
+    await store.init();
+    final raw = await audio.historyEntry('story');
+    final points = raw!['listeningPoints'] as List;
+    expect(raw['lastSleepStart']['time'], 1234);
+    expect(raw['lastSleepStart']['position'], 10);
+    expect(points.length, 10);
+    expect(points.first['position'], 120);
+    expect(points.last['position'], 30);
+  });
+
   test('听书统计按天隔离，章末去重，定时停止随历史落盘', () async {
     await store.init();
     final day = DateTime(2026, 9, 8);

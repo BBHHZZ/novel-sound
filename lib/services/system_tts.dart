@@ -26,6 +26,7 @@ import 'chapter_text_formatter.dart';
 import 'listening_session.dart';
 import 'narration_sentence.dart';
 import 'narration_roles.dart';
+import 'narration_mix.dart';
 import 'native_player.dart';
 import 'ios_audio_session.dart';
 import 'reader_style_store.dart';
@@ -163,8 +164,17 @@ class SystemTts {
   /// Speaks [text] as utterance [id]. [queue] appends it behind the utterance
   /// already playing instead of cutting it off, which is what lets one sentence
   /// follow the previous one without a gap.
-  static Future<void> speak(String text, String id, {bool queue = false}) =>
-      _call<void>('speak', {'text': text, 'id': id, 'queue': queue});
+  static Future<void> speak(
+    String text,
+    String id, {
+    bool queue = false,
+    Map<String, Object>? delivery,
+  }) => _call<void>('speak', {
+    'text': text,
+    'id': id,
+    'queue': queue,
+    ...?delivery,
+  });
   static Future<void> setVolume(double value) =>
       _call<void>('setVolume', {'volume': value});
   static Future<void> stop() => _call<void>('stop');
@@ -512,6 +522,23 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   String? _appliedVoice;
   NarrationRoles? _roles;
   NarrationRoles? get roles => _roles;
+  int _expression = 0;
+  bool get supportsDelivery => _expression > 0;
+  bool get supportsBalance => _expression > 1;
+
+  Map<String, Object>? _delivery(String text, int? line) {
+    final script = _roles;
+    if (!supportsDelivery || script == null || !script.enabled) return null;
+    final name = script.roleFor(line);
+    final delivery = script.deliveryFor(name);
+    final balance = supportsBalance && script.balance;
+    if (delivery == null && !balance) return null;
+    return {
+      ...?delivery?.parameters(text, rate: _rate, basePitch: _pitch),
+      if (balance) 'balance': true,
+    };
+  }
+
   String? _sampleId;
 
   // 试听不进正文队列。暂停和换章都会撤销尚未开始的试听。
@@ -638,6 +665,46 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  bool get supportsMix => isAndroidPlatform || isIOSPlatform;
+  NarrationMix _mix = const NarrationMix();
+  NarrationMix get mix => _mix;
+  bool _mixPlaying = false;
+  (NarrationMix, double)? _appliedMix;
+  String? mixError;
+
+  Future<void> setMix(NarrationMix value) async {
+    if (closed || !supportsMix) return;
+    _mix = value;
+    mixError = null;
+    _syncMix();
+    notifyListeners();
+    if (!await value.save(book.bookId)) throw StateError('未能保存配乐');
+  }
+
+  void _syncMix({bool? playing}) {
+    _mixPlaying = playing ?? _mixPlaying;
+    if (!supportsMix) return;
+    final remaining = sleepRemaining;
+    final gain = remaining == null
+        ? 1.0
+        : (remaining.inMilliseconds / 30000).clamp(0.0, 1.0);
+    final active = _mixPlaying && wantPlay && !closed && _mix.enabled;
+    final next = active ? (_mix, gain) : null;
+    if (next == _appliedMix) return;
+    _appliedMix = next;
+    unawaited(
+      SystemTts._call<void>('narrationMix', {
+        ..._mix.levels(active ? gain : 0),
+        'http': isHttpTts,
+      }).catchError((Object _) {
+        if (!closed && next != null && _appliedMix == next) {
+          mixError = '背景声音暂不可用，正文继续朗读';
+          notifyListeners();
+        }
+      }),
+    );
+  }
+
   Duration? get sleepRemaining {
     final deadline = _sleepDeadline;
     if (deadline == null) return null;
@@ -659,6 +726,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       _sleepDeadline = DateTime.now().add(duration);
       void expire() {
         if (closed) return;
+        _syncMix(playing: false);
         cancelSleepTimer();
         unawaited(pause());
       }
@@ -668,10 +736,12 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         if (sleepRemaining == Duration.zero) {
           expire();
         } else {
+          _syncMix();
           notifyListeners();
         }
       });
     }
+    _syncMix();
     notifyListeners();
   }
 
@@ -881,6 +951,28 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   TextReplacementCancellation? _replacementCancellation;
 
   Chapter get chapter => _chapters[index];
+  int get spokenOffset => _offset;
+  bool get canSeekSentence =>
+      !closed &&
+      (!loading || (isHttpTts && _httpRequest != null)) &&
+      error == null &&
+      _text.isNotEmpty;
+  String get spokenText => _text;
+  int get speechLimit => _maxLength;
+
+  /// 展示和实际入队使用相同的正文、标题前缀、引擎长度上限和角色边界。
+  ({int start, int end, int? line, String? voice})? nextCue(int cursor) {
+    final sentence = nextSentenceRange(_text, cursor, maxLength: _maxLength);
+    if (sentence == null) return null;
+    final segment = _roles?.segment(sentence.start, sentence.end);
+    return (
+      start: sentence.start,
+      end: segment?.end ?? sentence.end,
+      line: segment?.line,
+      voice: segment?.voice ?? _voice,
+    );
+  }
+
   double get progress =>
       _text.isEmpty ? 0 : (_offset / _text.length).clamp(0, 1);
   bool get _allowed =>
@@ -987,6 +1079,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _startOrdered() async {
     try {
+      if (supportsMix) _mix = await NarrationMix.load(book.bookId);
       await ReaderChapterOrder.instance.load();
       if (closed) return;
       final chapterId = chapter.itemId;
@@ -1034,6 +1127,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     IosAudioSession.cancelInterruption(_mediaOwner);
     if (closed || next < 0 || next >= _chapters.length) return;
     final target = _chapters[next];
+    _syncMix(playing: false);
     unawaited(_persistProgress());
     final token = ++_generation;
     _estimatedDurationMs = 0;
@@ -1148,6 +1242,15 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         _maxLength = (await SystemTts.initialize(prefs)).clamp(2, 300);
         if (!_current(token)) return;
+        _expression = 0;
+        if (isAndroidPlatform || isIOSPlatform) {
+          try {
+            _expression = await SystemTts._call<int>('deliverySupport') ?? 0;
+          } catch (_) {
+            // Older native bridges can still speak with their default parameters.
+          }
+        }
+        if (!_current(token)) return;
         _appliedVoice = _voice;
       }
       _ready = true;
@@ -1186,16 +1289,33 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         !NativePlayer.ownsRemoteChapter(_mediaOwner, chapter.itemId)) {
       return;
     }
+    _seekOffset((milliseconds / _estimatedDurationMs * _text.length).round());
+  }
+
+  /// 页面直接提供句首的 UTF-16 偏移，不经由通知栏的估算时长换算。
+  void seekToSentence(String chapterId, int offset) {
+    if (!canSeekSentence ||
+        !_allowed ||
+        chapter.itemId != chapterId ||
+        _sampleId != null) {
+      return;
+    }
+    _seekOffset(offset);
+  }
+
+  void _seekOffset(int target) {
     // Leave a playable character at the end. A whitespace-only suffix never
     // produces an utterance, so there would be no completion callback.
     final last = _text.trimRight().length - 1;
-    final target = (milliseconds / _estimatedDurationMs * _text.length).round();
+    if (last < 0) return;
     _offset = _safeOffset(target.clamp(0, last));
     _resetQueue(_offset);
     _rangeSeen = false;
     _pieceStart = _pieceEnd = _offset;
     completed = false;
-    if (wantPlay && !loading) {
+    if (isHttpTts && wantPlay) {
+      unawaited(_jumpHttp(++_generation));
+    } else if (wantPlay && !loading) {
       // The first utterance flushes both the playing and queued sentences.
       _schedulePump(++_generation);
     } else {
@@ -1238,11 +1358,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     // 部分引擎在真正播出时才读取音色。分角色时不预排另一种音色。
     final queueDepth = isMacOSDesktop || _roles?.enabled == true ? 1 : 2;
     while (_current(token) && _queued.length < queueDepth) {
-      final sentence = nextSentenceRange(_text, _cursor, maxLength: _maxLength);
-      if (sentence == null) return;
-      final segment = _roles?.segment(sentence.start, sentence.end);
-      final range = (start: sentence.start, end: segment?.end ?? sentence.end);
-      final voice = segment?.voice ?? _voice;
+      final cue = nextCue(_cursor);
+      if (cue == null) return;
+      final range = (start: cue.start, end: cue.end);
+      final voice = cue.voice;
       _cursor = range.end;
       final id = '${identityHashCode(this)}-${++_serial}';
       _queued[id] = range;
@@ -1265,7 +1384,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           // Keep the assignment intact and cache only the accepted voice.
           final candidates = <String?>{
             voice,
-            if (segment?.voice != null &&
+            if (cue.line != null &&
+                voice != _voice &&
                 _roles?.voices[NarrationRoles.fallback] != null)
               _roles!.voices[NarrationRoles.fallback],
             _voice,
@@ -1286,11 +1406,14 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           }
           if (!_current(token)) return;
         }
+        final text = _text.substring(range.start, range.end);
         await SystemTts.speak(
-          _text.substring(range.start, range.end),
+          text,
           id,
           queue: !flush,
+          delivery: _delivery(text, cue.line),
         );
+        if (_current(token)) _syncMix(playing: true);
       });
       if (!_current(token)) return;
     }
@@ -1373,6 +1496,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       loading = false;
+      _syncMix(playing: true);
       _publish();
     } catch (error) {
       if (!_current(token) || request.isCancelled) return;
@@ -1425,14 +1549,28 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     _schedulePump(token);
   }
 
+  /// HTTP has one independent decoder per sentence. A chapter-relative text
+  /// offset cannot be used as a timestamp inside the old sentence's audio.
+  Future<void> _jumpHttp(int token) async {
+    _httpRequest?.cancel();
+    _httpRequest = null;
+    _syncMix(playing: false);
+    loading = true;
+    _publish(seeked: true);
+    await _disposeHttpPlayer();
+    if (_current(token)) _schedulePump(token);
+  }
+
   Future<void> _httpSeek(int milliseconds) async {
     final player = _httpPlayer;
     if (player == null || milliseconds < 0) return;
     try {
       await player.seek(Duration(milliseconds: milliseconds));
-      _httpPositionChanged(player.position, player.duration);
+      if (identical(player, _httpPlayer)) {
+        _httpPositionChanged(player.position, player.duration);
+      }
     } catch (error) {
-      await _fail(_httpDecodeError(error));
+      if (identical(player, _httpPlayer)) await _fail(_httpDecodeError(error));
     }
   }
 
@@ -1440,12 +1578,17 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     ++_httpPlayerGeneration;
     final player = _httpPlayer;
     _httpPlayer = null;
-    await _httpCompleteSubscription?.cancel();
-    await _httpPositionSubscription?.cancel();
-    await _httpErrorSubscription?.cancel();
+    final completedSub = _httpCompleteSubscription;
+    final positionSub = _httpPositionSubscription;
+    final errorSub = _httpErrorSubscription;
+    final file = _httpFile;
+    _httpFile = null;
     _httpCompleteSubscription = null;
     _httpPositionSubscription = null;
     _httpErrorSubscription = null;
+    await completedSub?.cancel();
+    await positionSub?.cancel();
+    await errorSub?.cancel();
     if (player != null) {
       try {
         await player.dispose();
@@ -1453,8 +1596,6 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         // Teardown errors must not replace the user's playback error.
       }
     }
-    final file = _httpFile;
-    _httpFile = null;
     if (file != null) {
       try {
         if (await file.exists()) await file.delete();
@@ -1710,6 +1851,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   /// 说完后就不会再发 GAIN，自动续播永远等不到。只有「被打断」这一种暂停
   /// 需要它；用户手动暂停与出错停下都交还焦点。
   Future<void> _halt({required bool keepFocus}) async {
+    _syncMix(playing: false);
     ++_generation;
     _loadRequest?.cancel();
     if (isHttpTts) {
@@ -2103,6 +2245,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> close() => _closeFuture ??= _close();
 
   Future<void> _close() async {
+    _syncMix(playing: false);
     final saved = _persistProgress();
     _unsubscribeOrder?.call();
     _unsubscribeOrder = null;

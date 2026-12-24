@@ -123,6 +123,7 @@ flutter:
     - assets/shaders/reader_cloud_dissolve.frag
 
   assets:
+    - assets/narration/
     - assets/reader/backgrounds/
     - assets/reader/chinese/
     - assets/licenses/sync_storage.txt

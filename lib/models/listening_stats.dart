@@ -5,7 +5,94 @@ void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
   final old = previous is Map && previous['kind'] == 'audio'
       ? previous
       : const {};
-  final completed = old['heardChapterIds'];
+  final event = entry.remove('outroEvent');
+  final undo = entry.remove('undoOutroEvent');
+  final previousEvent = old['lastOutro'];
+  var completed = old['heardChapterIds'];
+  var stops = old['sleepStops'];
+  // Undo only this skip, even when later playback writes have intervened.
+  // A chapter that was already complete before this listen stays complete.
+  if (undo is int && previousEvent is Map && previousEvent['id'] == undo) {
+    if (completed is List && previousEvent['added'] is String) {
+      completed = completed
+          .where((id) => id != previousEvent['added'])
+          .toList();
+    }
+    if (stops is List &&
+        stops.any((s) => s is Map && s['outroEvent'] == undo)) {
+      stops = [
+        ...stops.whereType<Map>().where((s) => s['outroEvent'] != undo),
+        if (previousEvent['displaced'] is Map) previousEvent['displaced'],
+      ].take(10).toList();
+    }
+  } else if (previousEvent is Map) {
+    entry['lastOutro'] = previousEvent;
+  }
+  if (event is int) {
+    entry['lastOutro'] = {
+      'id': event,
+      if (completed is! List || !completed.contains(entry['chapterId']))
+        'added': entry['chapterId'],
+      if (entry['sleepStop'] is String && stops is List && stops.length >= 10)
+        'displaced': stops[9],
+    };
+  }
+  final started = entry.remove('sleepStartTime');
+  if (started is int) {
+    entry['lastSleepStart'] = {
+      for (final k in ['chapterId', 'chapterTitle', 'toneId', 'position'])
+        k: entry[k],
+      'time': started,
+    };
+  } else if (old['lastSleepStart'] is Map) {
+    entry['lastSleepStart'] = old['lastSleepStart'];
+  }
+  final prior = old['listeningPoints'];
+  final points = prior is List ? prior.whereType<Map>().toList() : <Map>[];
+  final before = entry.remove('seekFrom'), after = entry['position'];
+  final changed =
+      old['chapterId'] != entry['chapterId'] ||
+      old['toneId'] != entry['toneId'];
+  final paused = entry.remove('pausedHere') == true;
+  if (paused ||
+      changed ||
+      (before is num && after is num && (before - after).abs() >= 20)) {
+    final source = paused
+        ? entry
+        : changed
+        ? old
+        : {...entry, 'position': before};
+    final pos = source['position'];
+    if (pos is num &&
+        pos.isFinite &&
+        pos > 0 &&
+        source['chapterId'] is String &&
+        source['toneId'] is String) {
+      points.removeWhere(
+        (p) =>
+            p['chapterId'] == source['chapterId'] &&
+            p['toneId'] == source['toneId'] &&
+            p['position'] is num &&
+            (p['position'] - pos).abs() < 5,
+      );
+      points.insert(0, {
+        for (final k in [
+          'chapterId',
+          'chapterTitle',
+          'toneId',
+          'position',
+          'time',
+        ])
+          k: source[k],
+        'label': paused
+            ? '暂停'
+            : changed
+            ? '离开章节'
+            : '跳转前',
+      });
+    }
+  }
+  if (points.isNotEmpty) entry['listeningPoints'] = points.take(10).toList();
   final chapter = entry['chapterId'];
   if (entry['completed'] == true && chapter is String && chapter.isNotEmpty) {
     entry['heardChapterIds'] = <String>{
@@ -17,10 +104,10 @@ void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
   }
   final timer = entry.remove('sleepStop');
   final stopTime = entry.remove('sleepStopTime');
-  final stops = old['sleepStops'];
   if (timer is String) {
     entry['sleepStops'] = <Map>[
       {
+        if (event is int) 'outroEvent': event,
         // Position history can keep an older time when its position is unchanged.
         'time': stopTime is int ? stopTime : entry['time'],
         'label': timer,

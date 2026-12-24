@@ -11,6 +11,7 @@ import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/audio_page.dart';
 import 'package:fqapp/services/audio_download_store.dart';
 import 'package:fqapp/services/audio_preferences.dart';
+import 'package:fqapp/services/listening_options.dart';
 import 'package:fqapp/services/audio_source_preferences.dart';
 import 'package:fqapp/models/audio_time_track.dart';
 
@@ -248,6 +249,38 @@ void main() {
     },
   );
 
+  testWidgets('预选音色冷启动应用本书回退并定位同步字幕句首', (tester) async {
+    final options = ListeningOptions()..rewind = 10;
+    await options.save(_audioBook);
+    await AudioSourcePreferences.instance.remember(
+      const AudioSourceChoice(
+        workId: _novelBook,
+        kind: AudioSourceKind.intelligent,
+        bookId: _novelBook,
+        toneId: '96',
+      ),
+      aliases: [_audioBook],
+    );
+    final session = _Session(
+      subtitles: (_, _) async =>
+          const SubtitleTrack([SubtitleCue(startMs: 23000, text: '句首')]),
+    );
+    session.store.entries['audio:$_novelBook'] = {
+      'id': 'audio:$_novelBook',
+      'kind': 'audio',
+      'chapterId': _novelChapter,
+      'toneId': '96',
+      'time': 1,
+      'position': 35.0,
+    };
+    await _mount(tester, session);
+    await _flush(tester);
+    expect(
+      session.players.single.calls,
+      containsAllInOrder(['seek:25000ms', 'seek:23000ms']),
+    );
+  });
+
   testWidgets(
     'failed saved startup restores the original work and rejects stale voices',
     (tester) async {
@@ -460,6 +493,7 @@ Future<void> _mount(WidgetTester tester, _Session session) async {
 
 class _Session {
   _Session({
+    this.subtitles,
     this.directory,
     this.tracks,
     this.advanceCandidates = true,
@@ -471,6 +505,7 @@ class _Session {
   });
 
   final TimePointLoader? tracks;
+  final SubtitleLoader? subtitles;
   final bool advanceCandidates;
   final bool failFirstCandidate;
   final bool failInitialCreation;
@@ -495,6 +530,7 @@ class _Session {
       downloadStore: downloadStore,
       resumeSession: resumeSession,
       timePointLoader: tracks,
+      subtitleLoader: subtitles,
       voicesLoader: () async => const [],
       extrasLoader:
           extras ??

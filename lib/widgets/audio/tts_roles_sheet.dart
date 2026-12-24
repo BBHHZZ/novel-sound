@@ -1,11 +1,42 @@
 part of 'tts_live_control_sheet.dart';
 
+Future<void> showTtsRolesSheet(
+  BuildContext context,
+  SystemTtsPlayback tts, {
+  int? correctLine,
+  String? pickVoice,
+}) async {
+  final roles = tts.roles;
+  if (roles == null || tts.closed) return;
+  final voices = await SystemTts.voices(engine: tts.engine);
+  if (!context.mounted ||
+      tts.closed ||
+      tts.roles != roles ||
+      ModalRoute.isCurrentOf(context) == false) {
+    return;
+  }
+  await _showTtsSheet<void>(
+    context,
+    (_) => _RolesSheet(
+      tts: tts,
+      voices: voices,
+      draft: roles.draft(),
+      correctLine: correctLine,
+      pickVoice: pickVoice,
+    ),
+  );
+}
+
 class _RolesSheet extends StatefulWidget {
   const _RolesSheet({
     required this.tts,
     required this.voices,
     required this.draft,
+    this.correctLine,
+    this.pickVoice,
   });
+  final int? correctLine;
+  final String? pickVoice;
   final SystemTtsPlayback tts;
   final List<SystemTtsVoice> voices;
   final NarrationRoles draft;
@@ -21,10 +52,202 @@ class _RolesSheetState extends State<_RolesSheet> {
   String? _message;
 
   @override
+  void initState() {
+    super.initState();
+    final line = widget.correctLine;
+    final voice = widget.pickVoice;
+    if (line == null && voice == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (line != null) {
+        _correct(line);
+      } else if (voice != null && widget.voices.isNotEmpty) {
+        _pick(voice);
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _request?.cancel();
     unawaited(widget.tts.stopRoleSample());
     super.dispose();
+  }
+
+  Future<void> _manageCast() async {
+    final names = script.cast
+        .where((n) => n != NarrationRoles.fallback)
+        .toList();
+    final selected = <String>{};
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => HomeSheetFrame(
+          title: '管理角色',
+          headerAction: TextButton(
+            onPressed: selected.isEmpty
+                ? null
+                : () => Navigator.pop(ctx, 'batch'),
+            child: Text('批量配音 (${selected.length})'),
+          ),
+          body: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 22),
+            children: [
+              AudioSettingsCard(
+                child: Column(
+                  children: [
+                    SettingsRow(
+                      icon: LucideIcons.audio_lines,
+                      title: '自动分配音色',
+                      subtitle: '按年龄、性别标签匹配中文音色，保留已分配的角色',
+                      onTap: () => Navigator.pop(ctx, 'auto'),
+                    ),
+                    SettingsRow(
+                      icon: LucideIcons.copy,
+                      title: '复制配置',
+                      subtitle: '包含人名、别名及音色，不包含正文',
+                      onTap: () => Navigator.pop(ctx, 'export'),
+                    ),
+                    SettingsRow(
+                      icon: LucideIcons.clipboard,
+                      title: '从剪贴板导入',
+                      subtitle: '替换草稿，仅保留当前引擎可用音色',
+                      onTap: () => Navigator.pop(ctx, 'import'),
+                    ),
+                  ],
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('点击名字编辑别名与标签，勾选角色批量配音'),
+              ),
+              for (final name in names)
+                SettingsRow(
+                  title: name,
+                  subtitle: [
+                    script.profiles[name] ?? '未设标签',
+                    ...script.aliases.keys.where(
+                      (a) => script.aliases[a] == name,
+                    ),
+                  ].join(' · '),
+                  onTap: () => Navigator.pop(ctx, 'edit:$name'),
+                  trailing: Checkbox(
+                    value: selected.contains(name),
+                    onChanged: (value) => update(() {
+                      if (value == true) {
+                        selected.add(name);
+                      } else {
+                        selected.remove(name);
+                      }
+                    }),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    try {
+      if (action == 'auto') {
+        final changed = script.autoAssign({
+          for (final voice in widget.voices)
+            if (voice.isChinese) voice.name: voice.displayLabel,
+        });
+        _message = changed > 0
+            ? '已为 $changed 个角色配音，请检查后应用'
+            : '没有匹配的音色，请设置角色标签或手动选择';
+      } else if (action == 'export') {
+        await Clipboard.setData(ClipboardData(text: script.exportCast()));
+        _message = '已复制本书角色配置';
+      } else if (action == 'import') {
+        final text = (await Clipboard.getData('text/plain'))?.text;
+        if (!mounted) return;
+        script.importCast(text ?? '', widget.voices.map((v) => v.name).toSet());
+        _message = '已导入草稿，请检查后应用';
+      } else if (action == 'batch') {
+        final voice = await showSystemTtsVoiceSheet(
+          context,
+          voices: widget.voices,
+          selectedVoice: null,
+          inheritLabel: '跟随默认对话',
+          onSample: (v) async {
+            try {
+              await widget.tts.sampleRole(v);
+            } catch (_) {
+              if (mounted) setState(() => _message = '试听失败，请检查语音引擎');
+            }
+          },
+        );
+        await widget.tts.stopRoleSample();
+        if (!mounted || voice == null) return;
+        for (final name in selected) {
+          if (voice.isEmpty) {
+            script.voices.remove(name);
+          } else {
+            script.voices[name] = voice;
+          }
+        }
+        _message = '已修改 ${selected.length} 个角色，请检查后应用';
+      } else {
+        final name = action.substring(5);
+        var aliases = script.aliases.keys
+            .where((a) => script.aliases[a] == name)
+            .join('，');
+        var tag = script.profiles[name] ?? '';
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(name),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    initialValue: aliases,
+                    maxLength: 160,
+                    decoration: const InputDecoration(
+                      labelText: '别名（逗号分隔）',
+                      helperText: '别名将全书合并到此角色',
+                    ),
+                    onChanged: (v) => aliases = v,
+                  ),
+                  TextFormField(
+                    initialValue: tag,
+                    maxLength: 24,
+                    decoration: const InputDecoration(
+                      labelText: '音色标签',
+                      hintText: '如青年女声、老年男声、童声',
+                    ),
+                    onChanged: (v) => tag = v,
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('确定'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || ok != true) return;
+        script.setIdentity(name, aliases, tag.trim());
+        _message = '角色资料已更新，请检查后应用';
+      }
+    } catch (_) {
+      _message = '操作失败，请检查配置格式或别名冲突';
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _pick(String name) async {
@@ -71,7 +294,7 @@ class _RolesSheetState extends State<_RolesSheet> {
             TextFormField(
               initialValue: name,
               autofocus: true,
-              maxLength: 20,
+              maxLength: NarrationRoles.nameLimit,
               decoration: const InputDecoration(
                 labelText: '角色名',
                 helperText: '填“旁白”使用原来的朗读音色',
@@ -129,7 +352,7 @@ class _RolesSheetState extends State<_RolesSheet> {
       context,
       title: '用 AI 识别说话人？',
       message:
-          '将本章 ${contexts.length} 句对话及附近短句发送到“人物卡提取”已配置的服务商，可能产生费用。手动修改的句子会保留。',
+          '将本章 ${contexts.length} 句对话、附近短句和本书角色名及别名发送到“人物卡提取”已配置的服务商，可能产生费用。手动修改的句子会保留。',
       destructive: false,
       confirmLabel: '发送并识别',
     );
@@ -144,6 +367,7 @@ class _RolesSheetState extends State<_RolesSheet> {
         bookId: script.bookId,
         chapterId: script.chapterId,
         contexts: contexts,
+        knownNames: script.speakerHints,
         cancellation: request,
       );
       if (!mounted || request.isCancelled) return;
@@ -196,6 +420,24 @@ class _RolesSheetState extends State<_RolesSheet> {
               ),
             ),
             if (script.enabled) ...[
+              SettingsRow(
+                icon: LucideIcons.users,
+                title: '管理角色',
+                subtitle: '别名、自动配音、批量修改与配置迁移',
+                onTap: busy ? null : _manageCast,
+              ),
+              if (widget.tts.supportsDelivery)
+                SettingsRow(
+                  icon: LucideIcons.sliders_horizontal,
+                  title: '角色语气与音量',
+                  subtitle: '按人物调整语速、音调和音量',
+                  onTap: busy
+                      ? null
+                      : () => _showTtsSheet<void>(
+                          context,
+                          (_) => _DeliverySheet(script, widget.tts),
+                        ),
+                ),
               if (widget.voices.isEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),

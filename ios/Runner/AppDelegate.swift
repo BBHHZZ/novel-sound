@@ -448,6 +448,28 @@ final class IosFilesBridge {
 
 final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizerDelegate {
   private static var instance: SystemTtsBridge?
+  private var layers: [String: AVAudioPlayer] = [:]
+
+  private func setLayer(_ key: String?, _ allowed: [String], _ level: Float) throws {
+    for previous in allowed where previous != key || level <= 0 {
+      layers.removeValue(forKey: previous)?.stop()
+    }
+    guard let key, allowed.contains(key), level > 0 else { return }
+    let path = FlutterDartProject.lookupKey(forAsset: "assets/narration/\(key).m4a")
+    guard let url = Bundle.main.url(forResource: path, withExtension: nil) else {
+      throw CocoaError(.fileNoSuchFile)
+    }
+    let player: AVAudioPlayer
+    if let active = layers[key] {
+      player = active
+    } else {
+      player = try AVAudioPlayer(contentsOf: url)
+      player.numberOfLoops = -1
+      layers[key] = player
+    }
+    player.volume = min(0.6, level)
+    if !player.isPlaying { player.play() }
+  }
   private lazy var synthesizer: AVSpeechSynthesizer = {
     let synthesizer = AVSpeechSynthesizer()
     synthesizer.delegate = self
@@ -564,6 +586,17 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
       utterance.volume = volume
       synthesizer.speak(utterance)
       result(nil)
+    case "narrationMix":
+      do {
+        try setLayer(args["score"] as? String, ["dawn","night","mist"], (args["musicVolume"] as? NSNumber)?.floatValue ?? 0)
+        try setLayer(args["effect"] as? String, ["rain","surf","grove"], (args["effectVolume"] as? NSNumber)?.floatValue ?? 0)
+        result(nil)
+      } catch {
+        layers.removeAll()
+        result(FlutterError(code: "audio_mix", message: "无法打开配乐", details: nil))
+      }
+    case "deliverySupport":
+      result(1)
     case "speak":
       guard let text = args["text"] as? String, let id = args["id"] as? String,
             !text.isEmpty, !id.isEmpty, let voice else {
@@ -573,9 +606,10 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
       if args["queue"] as? Bool != true { stop() }
       let utterance = AVSpeechUtterance(string: text)
       utterance.voice = voice
-      utterance.rate = rate
-      utterance.pitchMultiplier = pitch
-      utterance.volume = volume
+      let roleRate = (args["roleRate"] as? NSNumber)?.floatValue
+      utterance.rate = roleRate.map { min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, $0 * 0.5)) } ?? rate
+      utterance.pitchMultiplier = (args["rolePitch"] as? NSNumber)?.floatValue ?? pitch
+      utterance.volume = volume * ((args["roleVolume"] as? NSNumber)?.floatValue ?? 1)
       utterances[ObjectIdentifier(utterance)] = id
       synthesizer.speak(utterance)
       result(nil)
@@ -583,6 +617,7 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
       volume = min(1, max(0, (args["volume"] as? NSNumber)?.floatValue ?? 1))
       result(nil)
     case "pause", "stop", "shutdown":
+      layers.removeAll()
       stop()
       result(nil)
     case "settings":

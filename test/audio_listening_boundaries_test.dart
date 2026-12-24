@@ -1,3 +1,4 @@
+import 'package:fqapp/services/narration_roles.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -13,6 +14,9 @@ import 'package:fqapp/models/audio_extra.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/audio_page.dart';
 import 'package:fqapp/services/audio_bookmark_store.dart';
+import 'package:fqapp/services/api_client.dart' show ApiException;
+import 'package:fqapp/services/listening_options.dart';
+import 'package:fqapp/services/audio_frame_match.dart';
 import 'package:fqapp/services/audio_preferences.dart';
 import 'package:fqapp/services/desktop_platform.dart';
 import 'package:fqapp/services/ios_audio_session.dart';
@@ -24,6 +28,153 @@ import 'package:fqapp/widgets/audio/audio_control_rows.dart';
 import 'support/controlled_player.dart';
 
 void main() {
+  testWidgets('倍速拖动按实际起点记录听点', (tester) async {
+    final history = ControlledReaderStore();
+    final player = ControlledNativePlayer();
+    await _mount(tester, player: player, history: history, initialRate: 2);
+    player.emitPosition(const Duration(seconds: 34));
+    await _flush(tester);
+    final row = tester.widget<AudioTimeSeekRow>(find.byType(AudioTimeSeekRow));
+    row.onChanged!(12000);
+    row.onChangeEnd!(12000);
+    await _flush(tester);
+    expect(
+      history.writes.where((e) => e['seekFrom'] == 34).single['position'],
+      12,
+    );
+  });
+  testWidgets('撤销片尾跳过不能唤醒已暂停的播放', (tester) async {
+    final first = _NativeEndingPlayer();
+    await AudioPreferences.instance.setSkipOutroSeconds('boundary-book', 12);
+    await _mount(tester, player: first);
+    await tester.tap(find.byTooltip('暂停'));
+    await _flush(tester);
+    expect(first.isPlaying, isFalse);
+    await first.seek(const Duration(seconds: 109));
+    await _flush(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('撤销'));
+    await _flush(tester);
+    expect(
+      first.isPlaying,
+      isFalse,
+      reason: 'paused user must not hear audio on undo',
+    );
+  });
+  testWidgets('冷启动回退到零时不再跳过固定片头', (tester) async {
+    final first = _NativeEndingPlayer();
+    await AudioPreferences.instance.setSkipIntroSeconds('boundary-book', 30);
+    final options = ListeningOptions()..rewind = 15;
+    await options.save('boundary-book');
+    await _mount(
+      tester,
+      player: first,
+      history: ControlledReaderStore(
+        entry: {
+          'id': 'boundary-book',
+          'kind': 'audio',
+          'chapterId': '1',
+          'position': 10.0,
+          'duration': 120.0,
+          'time': DateTime.now()
+              .subtract(const Duration(minutes: 6))
+              .millisecondsSinceEpoch,
+        },
+      ),
+    );
+    await _flush(tester);
+    expect(
+      first.position,
+      Duration.zero,
+      reason: 'rewind must not move forward',
+    );
+  });
+  test('扩展汉字不影响跨章别名和角色导入', () async {
+    SharedPreferences.setMockInitialValues({});
+    final roles = NarrationRoles('abc', 'one', '“你好”', null);
+    roles.setIdentity('小马', '马哥', '男声');
+    roles.manual[0] = '𠮷' * 13;
+    roles.voices['𠮷' * 13] = 'voice';
+    await roles.save();
+    final next = NarrationRoles('abc', 'two', '“你好”', null);
+    await next.load();
+    expect(next.aliases['马哥'], '小马');
+    expect(next.remembered, contains('𠮷' * 13));
+    next.importCast(roles.exportCast(), {'voice'});
+    expect(next.voices['𠮷' * 13], 'voice');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'tts_profiles_v1_abc',
+      '{"names":["小马",12],"aliases":{"马哥":"小马","坏行":42},"profiles":{}}',
+    );
+    final recovered = NarrationRoles('abc', 'three', '', null);
+    await recovered.load();
+    expect(recovered.aliases, {'马哥': '小马'});
+  });
+  testWidgets('显示字幕提前不能扩大 AI 已听范围', (tester) async {
+    await AudioPreferences.instance.saveBookPlayback(
+      'boundary-book',
+      subtitleDelay: -10000,
+    );
+    final player = ControlledNativePlayer();
+    await _mount(
+      tester,
+      player: player,
+      subtitleLoader: (_, _) async => const SubtitleTrack([
+        SubtitleCue(startMs: 12000, text: '第一句'),
+        SubtitleCue(startMs: 14000, text: '第二句'),
+        SubtitleCue(startMs: 16000, text: '第三句'),
+      ]),
+    );
+    for (final n in [1, 2, 3, 4]) {
+      player.emitPosition(Duration(seconds: n));
+      await _flush(tester);
+    }
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('AI 听书回顾'));
+    await tester.tap(find.text('AI 听书回顾'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('本章摘要'));
+    await tester.pumpAndSettle();
+    expect(find.text('发送并生成'), findsNothing, reason: 'no line heard yet');
+  });
+
+  test('无字幕章节只匹配两端连续相同的音频帧', () async {
+    final folder = await Directory.systemTemp.createTemp('repeat-test-');
+    addTearDown(() => folder.delete(recursive: true));
+    Future<String> make(int offset) async {
+      final f = File('${folder.path}/$offset.mp3');
+      final out = f.openWrite();
+      for (var i = 0; i < 2400; i++) {
+        final v = i < 160 || i >= 2240 ? i : i + offset;
+        out.add([255, 251, 144, 0, ...List.filled(413, v % 251)]);
+      }
+      await out.close();
+      return f.path;
+    }
+
+    final a = await make(1), b = await make(2);
+    final points = await matchLocalAudio(a, b, const Duration(seconds: 63));
+    expect(points.introSeconds, 4);
+    expect(points.outroSeconds, 4);
+    expect(
+      (await matchLocalAudio(a, a, const Duration(seconds: 63))).isActive,
+      isFalse,
+    );
+  });
+  const fixture = String.fromEnvironment('REPEAT_FIXTURE');
+  if (fixture.isNotEmpty) {
+    test('检测真实 MP3 文件中的片头片尾', () async {
+      final result = await matchLocalAudio(
+        '$fixture/chap730.mp3',
+        '$fixture/chap810.mp3',
+        const Duration(seconds: 72),
+      );
+      expect(result.introSeconds, 6);
+      expect(result.outroSeconds, 6);
+    });
+  }
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     AudioPreferences.instance.resetForTest();
@@ -31,6 +182,89 @@ void main() {
       AppLifecycleState.resumed,
     );
     ListeningSession.instance.clear();
+  });
+
+  testWidgets('锁屏回拖后确认 AI 回顾不会送出旧字幕', (tester) async {
+    const channel = MethodChannel('fqapp/native_player');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final updates = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'startListenForeground') {
+        updates.add(call.arguments as Map);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final player = ControlledNativePlayer();
+    await _mount(
+      tester,
+      player: player,
+      subtitleLoader: (_, _) async => const SubtitleTrack([
+        SubtitleCue(startMs: 0, text: '第一句'),
+        SubtitleCue(startMs: 1000, text: '第二句'),
+        SubtitleCue(startMs: 2000, text: '第三句'),
+      ]),
+    );
+    final active = updates.last;
+    player.emitPosition(Duration.zero);
+    player.emitPosition(const Duration(seconds: 2));
+    await _flush(tester);
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('AI 听书回顾'));
+    await tester.tap(find.text('AI 听书回顾'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('本章摘要'));
+    await tester.pumpAndSettle();
+    expect(find.text('发送并生成'), findsOneWidget);
+    await PlatformChannels.notify(channel.name, 'onNotificationAction', {
+      'action': 'seekTo',
+      'owner': active['owner'],
+      'chapterId': active['chapterId'],
+      'positionMs': 0,
+    });
+    await _flush(tester);
+    await tester.tap(find.text('发送并生成'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('未发送字幕'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('连播备用音色跳过失败和缺失项，依序找到可用音色', (tester) async {
+    final options = ListeningOptions()..backupTone = true;
+    await options.save('boundary-book');
+    final first = _NativeEndingPlayer();
+    final failed = ControlledNativePlayer();
+    final attempted = <String>[];
+    await _mount(
+      tester,
+      player: first,
+      secondPlayer: failed,
+      voices: const [
+        AudioVoice(id: '11', label: '甲'),
+        AudioVoice(id: '22', label: '乙'),
+        AudioVoice(id: '33', label: '丙'),
+      ],
+      loader: (itemId, {toneId}) async {
+        if (itemId == '1') return _source(itemId);
+        attempted.add(toneId!);
+        if (toneId == '0' || toneId == '22') {
+          throw const ApiException('NO_THIS_TONE');
+        }
+        return AudioSource(
+          itemId: itemId,
+          url: 'https://cdn.example/$toneId.mp3',
+          toneId: toneId,
+        );
+      },
+    );
+    first.endPlayback();
+    await _flush(tester);
+    expect(attempted, ['0', '11']);
+    failed.errors.add(StateError('decoder failed'));
+    await _flush(tester);
+    await _flush(tester);
+    expect(attempted, ['0', '11', '22', '33']);
+    expect(ListeningSession.instance.playing, isTrue);
   });
 
   testWidgets(
@@ -331,6 +565,29 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
+  testWidgets('自动切章开始播放后仍可撤销片尾跳过', (tester) async {
+    final first = _NativeEndingPlayer();
+    final second = _NativeEndingPlayer();
+    final requests = <String>[];
+    await AudioPreferences.instance.setSkipOutroSeconds('boundary-book', 12);
+    await _mount(
+      tester,
+      player: first,
+      secondPlayer: second,
+      sourceRequests: requests,
+    );
+    first.emitPosition(const Duration(seconds: 109));
+    await _flush(tester);
+    await _flush(tester);
+    second.emitPosition(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(requests.last, '2');
+    await tester.tap(find.text('撤销'));
+    await _flush(tester);
+    await _flush(tester);
+    expect(requests.last, '1');
+  });
+
   for (final smart in [true, false]) {
     testWidgets('同音色连续两章只在启用时跳过重复首尾 smart=$smart', (tester) async {
       final first = _NativeEndingPlayer();
@@ -358,6 +615,12 @@ void main() {
       next.emitPosition(const Duration(milliseconds: 500));
       await _flush(tester);
       expect(next.calls.contains('seek:10000ms'), smart);
+      if (smart) {
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('撤销'));
+        await _flush(tester);
+        expect(next.calls, contains('seek:500ms'));
+      }
       next.emitPosition(const Duration(seconds: 109));
       await _flush(tester);
       expect(next.isPlaying, !smart);
@@ -929,6 +1192,98 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('连播重试成功后仍可撤销并恢复剩余章节', (tester) async {
+    final first = _NativeEndingPlayer();
+    final requests = <String>[];
+    await AudioPreferences.instance.setSkipOutroSeconds('boundary-book', 12);
+    await _mount(
+      tester,
+      player: first,
+      includeThird: true,
+      loader: (itemId, {toneId}) async {
+        requests.add(itemId);
+        if (itemId == '2' && requests.length == 2) {
+          throw StateError('fail once');
+        }
+        return _source(itemId);
+      },
+    );
+    await pickTimer(tester, '听完 2 章');
+    first.emitPosition(const Duration(seconds: 109));
+    for (var i = 0; i < 4; i++) {
+      await _flush(tester);
+    }
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(requests, ['1', '2', '2']);
+    await tester.tap(find.text('撤销'));
+    await _flush(tester);
+    await _flush(tester);
+    expect(requests.last, '1', reason: 'undo after retry');
+    expect(find.text('剩2章'), findsOneWidget);
+  });
+  testWidgets('初次缓冲时选择定时仅在起播后补写一次睡前起点', (tester) async {
+    final gate = Completer<void>();
+    final player = ControlledNativePlayer(playGate: gate);
+    final history = ControlledReaderStore();
+    await _mount(tester, player: player, history: history);
+    await pickTimer(tester, '15 分钟后');
+    expect(
+      history.writes.where((e) => e.containsKey('sleepStartTime')),
+      isEmpty,
+    );
+    gate.complete();
+    await _flush(tester);
+    await tester.pump(const Duration(seconds: 6));
+    await _flush(tester);
+    expect(
+      history.writes.where((e) => e.containsKey('sleepStartTime')),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('撤销片尾跳过后，听完本章仍在真实章末停止', (tester) async {
+    final first = _NativeEndingPlayer();
+    final requests = <String>[];
+    await AudioPreferences.instance.setSkipOutroSeconds('boundary-book', 12);
+    await _mount(tester, player: first, sourceRequests: requests);
+    await pickTimer(tester, '听完本章');
+    first.emitPosition(const Duration(seconds: 109));
+    await _flush(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('撤销'));
+    await _flush(tester);
+    expect(first.isPlaying, isTrue);
+    expect(find.text('剩余本章'), findsOneWidget);
+    first.endPlayback();
+    await _flush(tester);
+    expect(requests, ['1']);
+    expect(first.isPlaying, isFalse);
+  });
+
+  testWidgets('连续跳过片尾片头时，撤销优先回原章并还原剩余章数', (tester) async {
+    final first = _NativeEndingPlayer();
+    final requests = <String>[];
+    await AudioPreferences.instance.setSkipIntroSeconds('boundary-book', 10);
+    await AudioPreferences.instance.setSkipOutroSeconds('boundary-book', 12);
+    await _mount(
+      tester,
+      player: first,
+      sourceRequests: requests,
+      includeThird: true,
+    );
+    await pickTimer(tester, '听完 2 章');
+    first.emitPosition(const Duration(seconds: 109));
+    await _flush(tester);
+    await _flush(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(requests.last, '2');
+    await tester.tap(find.text('撤销'));
+    await _flush(tester);
+    await _flush(tester);
+    expect(requests.last, '1');
+    expect(find.text('剩2章'), findsOneWidget);
+  });
+
   testWidgets(
     'two chapters includes the current one and stops before the third',
     (tester) async {
@@ -1096,6 +1451,9 @@ Future<void> _mount(
   double? savedRate,
   double? initialRate,
   Future<AudioSource>? nextSource,
+  Future<AudioSource> Function(String itemId, {String? toneId})? loader,
+  List<AudioVoice>? voices,
+  ControlledReaderStore? history,
   SubtitleLoader? subtitleLoader,
   List<String>? sourceRequests,
   Size surfaceSize = const Size(430, 932),
@@ -1119,24 +1477,32 @@ Future<void> _mount(
         startIndex: startIndex,
         initialRate: initialRate,
         subtitleLoader: subtitleLoader,
-        historyStore: ControlledReaderStore(
-          entry: {
-            'id': 'boundary-book',
-            'kind': 'audio',
-            'chapterId': '${startIndex + 1}',
-            'autoAdvance': autoAdvance,
-            'rate': ?savedRate,
-          },
-        ),
-        playerFactory: () =>
-            created++ == 0 ? player : secondPlayer ?? ControlledNativePlayer(),
-        voicesLoader: () async => const [AudioVoice(id: '0', label: '默认音色')],
-        sourceLoader: (itemId, {toneId}) {
-          sourceRequests?.add(itemId);
-          return itemId == '2' && nextSource != null
-              ? nextSource
-              : Future.value(_source(itemId));
-        },
+        historyStore:
+            history ??
+            ControlledReaderStore(
+              entry: {
+                'id': 'boundary-book',
+                'kind': 'audio',
+                'chapterId': '${startIndex + 1}',
+                'autoAdvance': autoAdvance,
+                'rate': ?savedRate,
+              },
+            ),
+        playerFactory: () => created++ == 0
+            ? player
+            : created == 2 && secondPlayer != null
+            ? secondPlayer
+            : ControlledNativePlayer(),
+        voicesLoader: () async =>
+            voices ?? const [AudioVoice(id: '0', label: '默认音色')],
+        sourceLoader:
+            loader ??
+            (itemId, {toneId}) {
+              sourceRequests?.add(itemId);
+              return itemId == '2' && nextSource != null
+                  ? nextSource
+                  : Future.value(_source(itemId));
+            },
       ),
     ),
   );

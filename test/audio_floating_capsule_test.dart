@@ -385,6 +385,11 @@ void main() {
       ),
     );
     await _flush(tester);
+    await tester.tap(find.byKey(open));
+    await _flush(tester);
+    expect(find.byTooltip('收起朗读'), findsOneWidget);
+    await tester.tap(find.byTooltip('收起朗读'));
+    await _flush(tester);
     // Officially TTS is an ordinary session: no separate bottom bar.
     expect(find.byKey(toggle), findsOneWidget);
     expect(find.text('Local book'), findsNothing);

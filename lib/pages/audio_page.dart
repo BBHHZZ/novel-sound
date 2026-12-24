@@ -8,6 +8,7 @@ import '../widgets/desktop_chapter_sidebar.dart';
 
 import 'dart:async';
 import 'dart:io';
+import '../services/connectivity_status.dart' show watchWifiOnly;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -36,6 +37,7 @@ import '../services/audio_subtitle_synth.dart';
 import '../services/audio_time_point_lookup.dart';
 import '../services/audio_preferences.dart';
 import '../services/audio_repeat_detector.dart';
+import '../services/audio_frame_match.dart';
 import '../services/audio_source_preferences.dart';
 import '../services/platform_capabilities.dart';
 import '../services/backend_transport.dart';
@@ -47,6 +49,11 @@ import '../services/chapter_text_formatter.dart';
 import '../services/fair_memory.dart';
 import '../services/library_store.dart';
 import '../services/listening_session.dart';
+import '../services/listening_options.dart';
+import '../services/listening_review.dart';
+import '../services/reader_ai_features.dart';
+import '../services/ai_reading/ai_client.dart' show AiNetworkException;
+import '../services/platform_channel.dart' show AppEventChannel;
 import '../services/media_history_store.dart';
 import '../services/native_player.dart';
 import '../services/playback_format.dart';
@@ -65,6 +72,7 @@ import '../widgets/audio/audio_quick_rows.dart';
 import '../widgets/audio/audio_sleep_timer.dart';
 import '../widgets/audio/audio_speed_controls.dart';
 import '../widgets/audio/tts_live_control_sheet.dart';
+import 'tts_player_page.dart';
 import '../widgets/audio/audio_real_expanded.dart';
 import '../widgets/audio/audio_real_sections.dart';
 import '../widgets/audio/audio_skip_points_rows.dart';
@@ -87,8 +95,11 @@ import 'system_tts_settings_page.dart';
 
 part 'audio_listening_layout.dart';
 part '../widgets/audio/audio_bookmarks.dart';
+part '../widgets/audio/listening_tools.dart';
+part '../widgets/audio/listening_review_sheet.dart';
 part '../widgets/audio/offline_transcript_sheet.dart';
 part '../services/audio_playback_guard.dart';
+part '../services/audio_skip_actions.dart';
 part '../services/audio_playback_controller.dart';
 part '../services/audio_source_selection.dart';
 part '../widgets/audio/audio_playback_scope.dart';
@@ -425,6 +436,7 @@ class _AudioPageState extends State<AudioPage> {
     _themeSource = '';
     _coverDominant = null;
     session.addListener(_changed);
+    session._onSkip = _displaySkip;
     session._readAlong.addListener(_onReadAlongChanged);
     if (owner == null) session.start();
     owner?.registerView(this);
@@ -538,6 +550,9 @@ class _AudioPageState extends State<AudioPage> {
   void dispose() {
     final session = _session;
     session?.removeListener(_changed);
+    if (session != null && session._onSkip == _displaySkip) {
+      session._onSkip = null;
+    }
     session?._readAlong.removeListener(_onReadAlongChanged);
     if (session != null && !session._closed) {
       unawaited(session._persistProgress());
@@ -1512,6 +1527,7 @@ class _AudioPageState extends State<AudioPage> {
             autoAdvance: snapshot.autoAdvance,
           ),
         ),
+        _bedtimeOptions(session),
       ],
     );
     if (!mounted ||
@@ -1528,7 +1544,13 @@ class _AudioPageState extends State<AudioPage> {
         : picked.chapters != null
         ? '听完 ${picked.chapters} 章后停止播放'
         : '将在 ${picked.minutes} 分钟后停止播放';
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    // Do not queue the confirmation behind an earlier intro notice. A pending
+    // outro undo, however, must stay actionable across a timer edit.
+    if (session._outroNotice?.isActive != true) {
+      messenger.removeCurrentSnackBar();
+    }
+    messenger.showSnackBar(
       SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
     );
   }
@@ -1584,6 +1606,11 @@ class _AudioPageState extends State<AudioPage> {
                         children: [
                           // 按书保存的跳过片头 / 片尾（官方 du / dq），默认关闭。
                           AudioSkipPointsRows(
+                            readAnchor: () => (
+                              position: c._position.value,
+                              duration: c._duration,
+                              generation: c._generation,
+                            ),
                             points: snapshot.skipPoints,
                             onChanged: (points) =>
                                 unawaited(c.setSkipPoints(points)),
@@ -1601,7 +1628,7 @@ class _AudioPageState extends State<AudioPage> {
                               return SettingsRow(
                                 icon: LucideIcons.sparkles,
                                 title: '智能跳过重复片段',
-                                subtitle: '比对本书相邻章节的同音色字幕，优先使用手动跳点',
+                                subtitle: '匹配相邻章节字幕或已下载的同音色 MP3。手动跳点优先，可撤销',
                                 trailing: SettingsSwitch(
                                   value: c._smartSkip,
                                   onChanged: toggle,
@@ -1686,6 +1713,30 @@ class _AudioPageState extends State<AudioPage> {
                             onTap: () {
                               Navigator.pop(context);
                               unawaited(_showBookmarks());
+                            },
+                          ),
+                          SettingsRow(
+                            icon: LucideIcons.rewind,
+                            title: '续听与回溯',
+                            onTap: () {
+                              Navigator.pop(context);
+                              unawaited(_showListeningTools());
+                            },
+                          ),
+                          SettingsRow(
+                            icon: LucideIcons.sparkles,
+                            title: 'AI 听书回顾',
+                            onTap: () {
+                              Navigator.pop(context);
+                              unawaited(_showReview());
+                            },
+                          ),
+                          SettingsRow(
+                            icon: LucideIcons.wifi,
+                            title: '预加载与备用音色',
+                            onTap: () {
+                              Navigator.pop(context);
+                              unawaited(_showNetworkOptions());
                             },
                           ),
                           SettingsRow(
