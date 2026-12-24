@@ -140,6 +140,7 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
   bool _batchPin = false;
   bool _batchIncludeIllustrations = false;
   bool _batchRetryMissing = false;
+  int _batchJob = 0;
   int _batchCompleted = 0;
   int _batchUnrefreshedImages = 0;
   Map<String, Chapter> _batchMissing = const {};
@@ -268,6 +269,7 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
       return;
     }
     final job = ++_job;
+    _batchJob = job;
     final offset = startOffset.clamp(0, chapters.length);
     _batchChapters = chapters;
     _batchPin = pin;
@@ -410,7 +412,25 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
               entries: entries,
               isActive: () => _alive(job),
             );
-            if (!_alive(job)) return;
+            if (!_alive(job)) {
+              // A catalogue listener may pause/cancel after commit but
+              // before this future resumes. Never publish into a new batch.
+              if (saved &&
+                  !_disposed &&
+                  _batchJob == job &&
+                  (value.paused ||
+                      value.status == ChapterDownloadStatus.cancelled)) {
+                completed += entries.length;
+                _batchCompleted = completed;
+                value = snapshot(
+                  status: value.status,
+                  message: value.paused
+                      ? '已暂停下载，已保存 $completed/${chapters.length} 章'
+                      : value.message,
+                );
+              }
+              return;
+            }
             if (saved) {
               prefetched.removeRange(0, entries.length);
               for (var i = 0; i < entries.length; i++) {

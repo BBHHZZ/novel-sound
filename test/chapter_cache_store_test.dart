@@ -780,6 +780,54 @@ void main() {
     expect(d.value.completed, 5);
     expect(peak, lessThanOrEqualTo(3));
   });
+  for (final pause in [true, false]) {
+    test(
+      'a committed batch is counted when its listener stops it (pause=$pause)',
+      () async {
+        final store = ChapterCacheStore();
+        final first = Completer<void>();
+        final download = ChapterDownload(
+          cache: store,
+          book: _downloadBook(10),
+          loader: (c) async {
+            if (c.itemId == '9' && !first.isCompleted) first.complete();
+            if (c.itemId == '0') await first.future;
+            return _body(c);
+          },
+        );
+        addTearDown(download.dispose);
+        void stop() {
+          if (pause) {
+            download.pause();
+          } else {
+            download.cancel();
+          }
+        }
+
+        store.changes.addListener(stop);
+        try {
+          await download.start(startIndex: 0, count: 10, pin: true);
+        } finally {
+          store.changes.removeListener(stop);
+        }
+        final stored = await store.cachedChapterIds('a');
+        expect(stored.length, greaterThan(1));
+        expect(download.value.completed, stored.length);
+        expect(
+          download.value.status,
+          pause
+              ? ChapterDownloadStatus.paused
+              : ChapterDownloadStatus.cancelled,
+        );
+        if (pause) {
+          await download.resume();
+          expect(download.value.completed, 10);
+          expect(await store.cachedChapterIds('a'), hasLength(10));
+        }
+      },
+    );
+  }
+
   test(
     'pausing a batch write keeps catalogue and progress consistent',
     () async {
