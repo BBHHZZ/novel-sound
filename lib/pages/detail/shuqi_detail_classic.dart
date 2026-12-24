@@ -85,7 +85,9 @@ extension _ShuqiDetailClassic on _ShuqiDetailPageState {
                 child: ValueListenableBuilder<int>(
                   valueListenable: ShelfStore.instance.listenable,
                   builder: (context, _, _) {
-                    final item = _book!.toMediaItem();
+                    final item = _book!.toMediaItem(
+                      catalogueSize: _chapters.length,
+                    );
                     return DetailShelfPill(
                       inShelf: inShelf(item),
                       enabled: true,
