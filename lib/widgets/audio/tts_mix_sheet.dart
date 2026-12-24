@@ -49,7 +49,7 @@ class _MixPanelState extends State<_MixPanel> {
 
   Future<void> _suggest() async {
     if (request != null || tts.closed) return;
-    final chapter = tts.chapter.itemId;
+    final chapter = tts.speechId;
     final text = tts.spokenText;
     final end = tts.spokenOffset;
     final excerpt = NarrationMix.excerpt(text, end);
@@ -60,7 +60,7 @@ class _MixPanelState extends State<_MixPanel> {
     bool valid() =>
         mounted &&
         !tts.closed &&
-        tts.chapter.itemId == chapter &&
+        tts.speechId == chapter &&
         tts.spokenText == text &&
         tts.spokenOffset >= end;
     final ok = await confirmArchiveAction(

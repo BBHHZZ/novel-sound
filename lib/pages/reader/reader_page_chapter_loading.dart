@@ -26,7 +26,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
   );
 
   String get _displayChapterTitle =>
-      _replacement?.displayTitle ?? _chapter.title;
+      _currentEpubEntry?.label ?? _replacement?.displayTitle ?? _chapter.title;
 
   /// 阅读器当前生效的自定义替换快照：受本书「使用替换规则」开关控制。
   TextReplacementSnapshot get _effectiveReplacementSnapshot {
@@ -594,6 +594,9 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
     _aiPreviewSourceStart = null;
     _aiPreviewSourceEnd = null;
     final generation = ++_loadGeneration;
+    ++_epubSeekRevision;
+    _epubTarget = null;
+    _epubScrubEntry = null;
     _replacementCancellation?.cancel();
     ++_replacementGeneration;
     final chapter = _chapter;

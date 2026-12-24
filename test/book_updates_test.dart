@@ -161,6 +161,54 @@ void main() {
       });
     }
 
+    testWidgets('EPUB 未读角标按原书目录统计且不改写文件锚点', (tester) async {
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      setSingleChapterPrefs({
+        'shelfLayout': 'grid',
+        'shelfShowUnreadCount': true,
+      });
+      final book = MediaItem(
+        id: 'local_1234567890123456_1234abcd',
+        title: '目录测试',
+        cover: '',
+        author: '',
+        badge: '本地',
+        ep: '61',
+        kind: 'book',
+      );
+      await tester.runAsync(() async {
+        await ShelfStore.instance.add(book);
+        await LibraryStore.instance.addHistory({
+          'id': book.id,
+          'kind': 'book',
+          'title': book.title,
+          'episode': 5,
+          'chapterCount': 8,
+          'chapterId': '${book.id}:chapter:5',
+          'textOffset': 11424,
+          'epubEpisode': 9,
+          'epubChapterCount': 61,
+          'progress': 9 / 61,
+        });
+      });
+      await pumpReaderWidget(
+        tester,
+        MaterialApp(
+          home: LibraryPage(
+            cacheStore: MemoryChapterCache(),
+            connectivity: () async => (online: false, metered: false),
+          ),
+        ),
+      );
+      await pumpReaderAndSettle(tester);
+      expect(find.text('51'), findsOneWidget);
+      final saved = await tester.runAsync(
+        () => LibraryStore.instance.historyEntry(book.id),
+      );
+      expect(saved?['episode'], 5);
+      expect(saved?['textOffset'], 11424);
+    });
+
     testWidgets('未读角标按新目录计算，读到最新章后消失', (tester) async {
       addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
       setSingleChapterPrefs({

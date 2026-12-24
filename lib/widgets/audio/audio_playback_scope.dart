@@ -438,9 +438,7 @@ class _AudioPlaybackScopeState extends State<AudioPlaybackScope> {
       if (replacing != null && (replacing.closed || replacing != _tts)) {
         return false;
       }
-      final resumeAt = replacing == null
-          ? null
-          : (index: replacing.canonicalIndex, offset: replacing.spokenOffset);
+      final resumeAt = replacing?.enginePosition;
       await _closeCurrent();
       await _closeTts();
       if (!mounted) return false;
@@ -458,7 +456,12 @@ class _AudioPlaybackScopeState extends State<AudioPlaybackScope> {
       _tts = session;
       _recent = null;
       session.addListener(_changed);
-      session.start(resumeAt: resumeAt);
+      session.start(
+        resumeAt: resumeAt == null
+            ? null
+            : (index: resumeAt.index, offset: resumeAt.offset),
+        resumeSourceOffset: resumeAt?.sourceOffset,
+      );
       _changed();
       return true;
     });

@@ -686,8 +686,8 @@ extension _ReaderPageBuild on _ReaderPageState {
         showProgress: !_controlsVisible,
         status: _deviceStatus,
         progress: progress ?? _chapterProgress(),
-        chapterIndex: chapterIndex ?? _index,
-        chapterCount: chapterCount ?? _chapters.length,
+        chapterIndex: chapterIndex ?? _logicalIndex,
+        chapterCount: chapterCount ?? _logicalCount,
         paged: _paged,
         pageIndex: pageIndex,
         pageCount: pageCount,
@@ -704,8 +704,8 @@ extension _ReaderPageBuild on _ReaderPageState {
     final clamped = pages.isEmpty ? 0 : pageIndex.clamp(0, pages.length - 1);
     return ReaderPageChromeSnapshot(
       chapterTitle: _displayChapterTitle,
-      chapterIndex: _index,
-      chapterCount: _chapters.length,
+      chapterIndex: _logicalIndex,
+      chapterCount: _logicalCount,
       pageIndex: pages.isEmpty ? null : clamped,
       pageCount: pages.length,
       progress: _pagedProgressFor(layout, clamped),
@@ -875,8 +875,8 @@ extension _ReaderPageBuild on _ReaderPageState {
               pendingTurn.chrome ??
               ReaderPageChromeSnapshot(
                 chapterTitle: _displayChapterTitle,
-                chapterIndex: _index,
-                chapterCount: _chapters.length,
+                chapterIndex: _logicalIndex,
+                chapterCount: _logicalCount,
                 pageIndex: _pageIndex,
                 pageCount: _readerPageCount,
                 progress: _chapterProgress(),
@@ -1004,8 +1004,8 @@ extension _ReaderPageBuild on _ReaderPageState {
                 turn.chrome ??
                 ReaderPageChromeSnapshot(
                   chapterTitle: _displayChapterTitle,
-                  chapterIndex: _index,
-                  chapterCount: _chapters.length,
+                  chapterIndex: _logicalIndex,
+                  chapterCount: _logicalCount,
                   pageIndex: null,
                   pageCount: null,
                   progress: _chapterProgress(),
@@ -1789,15 +1789,18 @@ extension _ReaderPageBuild on _ReaderPageState {
                           ? _readerPageProgressControl(preset)
                           : null,
                       preset: preset,
-                      chapterIndex: _index,
-                      chapterCount: _chapters.length,
-                      chapterTitleAt: (index) =>
-                          _chapters[index.clamp(0, _chapters.length - 1)].title,
-                      onPrevious: _index > 0 && !_loading ? _prev : null,
-                      onNext: _index < _chapters.length - 1 && !_loading
-                          ? _next
-                          : null,
-                      onSeekEnd: (index) => unawaited(_jumpToChapter(index)),
+                      chapterIndex: _logicalIndex,
+                      chapterCount: _logicalCount,
+                      chapterTitleAt: (index) => _currentEpubEntry != null
+                          ? _epubOutline!
+                                .readable[index.clamp(0, _logicalCount - 1)]
+                                .label
+                          : _chapters[index.clamp(0, _chapters.length - 1)]
+                                .title,
+                      onPrevious: _canPrevChapter ? _prev : null,
+                      onNext: _canNextChapter ? _next : null,
+                      onSeekEnd: (index) =>
+                          unawaited(_selectLogicalChapter(index)),
                       onDirectory: _showDirectory,
                       onAppearance: _showAppearanceSettings,
                       onSettings: () =>
@@ -1833,7 +1836,7 @@ extension _ReaderPageBuild on _ReaderPageState {
             : ReaderControls(
                 key: const ValueKey('reader-controls'),
                 preferences: _displayPreferences,
-                chapterIndex: _index,
+                chapterIndex: _logicalIndex,
                 chapterTitle: _displayChapterTitle,
                 fraction: _chapterLocalFraction,
                 fractionListenable: _scrollController,
@@ -1843,10 +1846,8 @@ extension _ReaderPageBuild on _ReaderPageState {
                     ? const AlwaysStoppedAnimation(0)
                     : _chrome,
                 previewing: _progressPreviewActive,
-                onPrevious: _index > 0 && !_loading ? _prev : null,
-                onNext: _index < _chapters.length - 1 && !_loading
-                    ? _next
-                    : null,
+                onPrevious: _canPrevChapter ? _prev : null,
+                onNext: _canNextChapter ? _next : null,
                 onPreview: _previewChapterFraction,
                 onCommitted: _commitChapterFraction,
                 onPreviewChanged: _setChapterPreview,
