@@ -7,7 +7,7 @@ import '../widgets/desktop_chapter_sidebar.dart';
 
 import 'dart:async';
 import 'dart:io';
-import 'package:connectivity_plus/connectivity_plus.dart';
+import '../services/connectivity_status.dart' show watchWifiOnly;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -1540,7 +1540,13 @@ class _AudioPageState extends State<AudioPage> {
         : picked.chapters != null
         ? '听完 ${picked.chapters} 章后停止播放'
         : '将在 ${picked.minutes} 分钟后停止播放';
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    // Do not queue the confirmation behind an earlier intro notice. A pending
+    // outro undo, however, must stay actionable across a timer edit.
+    if (session._outroNotice?.isActive != true) {
+      messenger.removeCurrentSnackBar();
+    }
+    messenger.showSnackBar(
       SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
     );
   }
@@ -1596,8 +1602,11 @@ class _AudioPageState extends State<AudioPage> {
                         children: [
                           // 按书保存的跳过片头 / 片尾（官方 du / dq），默认关闭。
                           AudioSkipPointsRows(
-                            position: c._position.value,
-                            duration: c._duration,
+                            readAnchor: () => (
+                              position: c._position.value,
+                              duration: c._duration,
+                              generation: c._generation,
+                            ),
                             points: snapshot.skipPoints,
                             onChanged: (points) =>
                                 unawaited(c.setSkipPoints(points)),

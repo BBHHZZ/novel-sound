@@ -404,6 +404,7 @@ class ReaderAiFeaturesStore extends ChangeNotifier {
     required ReviewKind kind,
     required List<String> lines,
     required String people,
+    required bool Function() canSend,
     required ReaderAiRequestCancellation cancellation,
   }) {
     final source = jsonEncode({
@@ -418,6 +419,7 @@ class ReaderAiFeaturesStore extends ChangeNotifier {
       kind: AiRunKind.readerCharacters,
       confirmedOverBudget: false,
       cancellation: cancellation,
+      canSend: canSend,
       operation: (profile, key, model, timeout, abort, report) async {
         final response = await _chatClient.complete(
           profile: profile,
@@ -874,6 +876,7 @@ class ReaderAiFeaturesStore extends ChangeNotifier {
     required bool confirmedOverBudget,
     ReaderAiRequestCancellation? cancellation,
     String? endpointPath,
+    bool Function()? canSend,
     required Future<T> Function(
       AiProviderProfile,
       String,
@@ -963,6 +966,8 @@ class ReaderAiFeaturesStore extends ChangeNotifier {
       await store.putRun(run);
       final gate = aborted || (cancellation?.isCancelled ?? false)
           ? const AiNetworkException('REQUEST_ABORTED', '请求已停止，未自动重试')
+          : canSend != null && !canSend()
+          ? const AiNetworkException('STALE_POSITION', '播放位置已变化，未发送字幕，请重新生成。')
           : settings.device.deviceDisabled
           ? const AiNetworkException('DEVICE_DISABLED', '本机已停用 AI 请求')
           : !settings.device.hasCloudConsent

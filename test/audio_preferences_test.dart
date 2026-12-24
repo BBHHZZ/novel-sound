@@ -8,6 +8,26 @@ import 'package:fqapp/services/audio_source_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('按章渐弱以实际跳过片尾的时间和倍速为准', () {
+    final o = ListeningOptions()..fade = true;
+    const duration = Duration(seconds: 120);
+    expect(
+      o.fadeFactor(
+        o.chapterRemaining(duration, const Duration(seconds: 60), 45, 1),
+      ),
+      .5,
+    );
+    expect(
+      o.fadeFactor(
+        o.chapterRemaining(duration, const Duration(seconds: 90), 0, 2),
+      ),
+      .5,
+    );
+    expect(
+      o.chapterRemaining(duration, const Duration(seconds: 80), 45, 1),
+      Duration.zero,
+    );
+  });
   test('回顾隔离跳过、未来、不同书与未听完的句子，拒绝无效引用', () {
     final review = ListeningReview();
     const track = SubtitleTrack([
@@ -81,14 +101,25 @@ void main() {
     loaded.preload = false;
     expect(loaded.preloadLeadSeconds(2), 0);
     const voices = ['0', 'a', 'b'];
-    expect(loaded.alternative(voices, 'a', automatic: true, fixed: false), 'b');
+    expect(loaded.alternatives(voices, {'a'}, automatic: true, fixed: false), {
+      'b',
+    });
     expect(
-      loaded.alternative(voices, 'a', automatic: false, fixed: false),
-      isNull,
+      loaded.alternatives(
+        [...voices, 'c', 'd'],
+        {'a', 'b'},
+        automatic: true,
+        fixed: false,
+      ),
+      {'c', 'd'},
     );
     expect(
-      loaded.alternative(voices, 'a', automatic: true, fixed: true),
-      isNull,
+      loaded.alternatives(voices, {'a'}, automatic: false, fixed: false),
+      isEmpty,
+    );
+    expect(
+      loaded.alternatives(voices, {'a'}, automatic: true, fixed: true),
+      isEmpty,
     );
   });
   test('睡前预设按书保存，取消定时立即取消渐弱', () async {

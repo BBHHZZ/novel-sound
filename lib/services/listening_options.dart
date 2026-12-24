@@ -18,16 +18,29 @@ class ListeningOptions {
       ? 240
       : 120;
 
-  String? alternative(
+  Set<String> alternatives(
     Iterable<String> voices,
-    String failed, {
+    Set<String> failed, {
     required bool automatic,
     required bool fixed,
   }) {
-    if (!backupTone || !automatic || fixed) return null;
+    if (!backupTone || !automatic || fixed) return {};
     return voices
-        .where((id) => id.isNotEmpty && id != '0' && id != failed)
-        .firstOrNull;
+        .where((id) => id.isNotEmpty && id != '0' && !failed.contains(id))
+        .toSet();
+  }
+
+  Duration chapterRemaining(
+    Duration duration,
+    Duration position,
+    int outroSeconds,
+    double rate,
+  ) {
+    final remaining = duration - Duration(seconds: outroSeconds) - position;
+    final speed = rate.isFinite && rate > 0 ? rate : 1.0;
+    return remaining.isNegative
+        ? Duration.zero
+        : Duration(microseconds: (remaining.inMicroseconds / speed).round());
   }
 
   double fadeFactor(Duration? remaining) => !fade || remaining == null
@@ -83,6 +96,11 @@ class ListeningOptions {
       position.inMilliseconds,
     );
     final target = Duration(milliseconds: ms);
+    return sentenceStart(target, track);
+  }
+
+  Duration sentenceStart(Duration target, SubtitleTrack track) {
+    final ms = target.inMilliseconds;
     final cue = snap ? track.cueAt(target) : null;
     if (cue == null ||
         cue.startMs < 0 ||

@@ -133,6 +133,27 @@ void main() {
     expect(loaded.relatedLines(0), [0]);
   });
 
+  test('跨引擎别名归并保留主名音色，音色标签可用旁白和对话', () async {
+    const text = '小玉说：“台词乙”';
+    final old = NarrationRoles('shared', 'a', text, 'b')..enabled = true;
+    old.voices.addAll({'小玉': 'v1', '阿林': 'v2', '林生': 'v3'});
+    await old.save();
+    final edit = NarrationRoles('shared', 'b', text, 'a')..enabled = true;
+    edit.setIdentity('玉儿', '小玉', '旁白');
+    edit.setIdentity('林生', '阿林', '对话');
+    await edit.save();
+    final restored = NarrationRoles('shared', 'c', text, 'b');
+    await restored.load();
+    expect(restored.enabled, isTrue);
+    expect(restored.voices, {'玉儿': 'v1', '林生': 'v3'});
+    expect(restored.cast, isNot(contains('小玉')));
+    expect(restored.segment(4, 9).voice, 'v1');
+    final copy = NarrationRoles('copy', 'd', text, 'b')
+      ..importCast(restored.exportCast(), {'v1', 'v2', 'v3'});
+    expect(copy.voices, restored.voices);
+    expect(copy.profiles, {'玉儿': '旁白', '林生': '对话'});
+  });
+
   test('别名与角色画像跨章生效，配置迁移不包含正文', () async {
     final roles = NarrationRoles('novel', 'a', '小玉问：“台词甲”', 'e')
       ..enabled = true;

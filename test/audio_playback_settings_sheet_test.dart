@@ -210,6 +210,19 @@ void main() {
     },
   );
 
+  testWidgets('记住当前位置使用点开跳点时的最新进度', (tester) async {
+    final session = _Session();
+    await _mount(tester, session);
+    session.player.emitPosition(const Duration(seconds: 10));
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    session.player.emitPosition(const Duration(seconds: 32));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('audio_skip_intro')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('本书32秒'), findsOneWidget);
+  });
+
   testWidgets(
     'skip intro picker uses HomeSheetFrame and updates the open settings sheet live',
     (tester) async {
@@ -283,6 +296,7 @@ Future<void> _mount(
 }
 
 class _Session {
+  late ControlledNativePlayer player;
   Widget app({ThemeData? theme}) => MaterialApp(
     theme: theme ?? AppTheme.createTheme(Brightness.light),
     home: AudioPage(
@@ -308,7 +322,7 @@ class _Session {
           ttsTones: [AudioTone(id: '0', title: '升级版')],
         ),
       ),
-      playerFactory: ControlledNativePlayer.new,
+      playerFactory: () => player = ControlledNativePlayer(),
     ),
   );
 }

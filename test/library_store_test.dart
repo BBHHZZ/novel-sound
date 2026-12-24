@@ -25,6 +25,30 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('撤销片尾只回滚本次停止记录和新增的听完标记', () async {
+    await store.init();
+    final audio = scopedHistoryStore(store, 'audio');
+    Future<void> write(Map<String, dynamic> extra) => audio.addHistory({
+      'id': 'undo',
+      'chapterId': 'c',
+      'toneId': 'voice',
+      'position': 50.0,
+      ...extra,
+    });
+    await write({'completed': true, 'sleepStop': '听完本章', 'outroEvent': 1});
+    await write({'completed': true});
+    await write({'completed': false, 'undoOutroEvent': 1});
+    final undone = await audio.historyEntry('undo');
+    expect(undone!['heardChapterIds'], isEmpty);
+    expect(undone['sleepStops'], isEmpty);
+    await write({'completed': true, 'sleepStop': '听完本章'});
+    await write({'completed': true, 'sleepStop': '听完本章', 'outroEvent': 2});
+    await write({'completed': false, 'undoOutroEvent': 2});
+    final replayed = await audio.historyEntry('undo');
+    expect(replayed!['heardChapterIds'], ['c']);
+    expect(replayed['sleepStops'], hasLength(1));
+  });
+
   test('听点随听书历史落盘并只保留最近十个暂停位置', () async {
     await store.init();
     final audio = scopedHistoryStore(store, 'audio');

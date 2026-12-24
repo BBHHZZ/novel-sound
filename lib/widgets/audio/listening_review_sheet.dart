@@ -42,6 +42,18 @@ class _ReviewPanelState extends State<_ReviewPanel> {
       return;
     }
     final position = c._position.value;
+    final generation = c._generation;
+    final seek = c._seekGeneration;
+    bool stillCurrent() =>
+        mounted &&
+        !c._closed &&
+        c._generation == generation &&
+        c._seekGeneration == seek &&
+        c._bookId == book &&
+        c._index == index &&
+        index < c._chapters.length &&
+        c._chapters[index].itemId == order[index] &&
+        c._position.value >= position;
     final lines = c._review.excerpt(book, order, index, position, kind);
     final people = names.text.trim();
     if (kind == ReviewKind.people && people.isEmpty) {
@@ -60,11 +72,9 @@ class _ReviewPanelState extends State<_ReviewPanel> {
       destructive: false,
       confirmLabel: '发送并生成',
     );
-    if (!mounted ||
-        !ok ||
-        c._closed ||
-        c._bookId != book ||
-        c._index != index) {
+    if (!mounted || !ok) return;
+    if (!stillCurrent()) {
+      setState(() => message = '播放位置已变化，未发送字幕，请重新生成。');
       return;
     }
     final token = ReaderAiRequestCancellation();
@@ -79,14 +89,11 @@ class _ReviewPanelState extends State<_ReviewPanel> {
         kind: kind,
         lines: lines,
         people: people,
+        canSend: stillCurrent,
         cancellation: token,
       );
       if (!mounted || token.isCancelled) return;
-      message =
-          c._closed ||
-              c._bookId != book ||
-              c._index != index ||
-              c._position.value < position
+      message = !stillCurrent()
           ? '播放位置已变化，请重新生成。'
           : '${kind.label} · 截至 ${formatAudioTime(position)}\n\n$result';
     } on AiNetworkException catch (e) {

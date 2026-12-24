@@ -5,7 +5,38 @@ void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
   final old = previous is Map && previous['kind'] == 'audio'
       ? previous
       : const {};
-  final completed = old['heardChapterIds'];
+  final event = entry.remove('outroEvent');
+  final undo = entry.remove('undoOutroEvent');
+  final previousEvent = old['lastOutro'];
+  var completed = old['heardChapterIds'];
+  var stops = old['sleepStops'];
+  // Undo only this skip, even when later playback writes have intervened.
+  // A chapter that was already complete before this listen stays complete.
+  if (undo is int && previousEvent is Map && previousEvent['id'] == undo) {
+    if (completed is List && previousEvent['added'] is String) {
+      completed = completed
+          .where((id) => id != previousEvent['added'])
+          .toList();
+    }
+    if (stops is List &&
+        stops.any((s) => s is Map && s['outroEvent'] == undo)) {
+      stops = [
+        ...stops.whereType<Map>().where((s) => s['outroEvent'] != undo),
+        if (previousEvent['displaced'] is Map) previousEvent['displaced'],
+      ].take(10).toList();
+    }
+  } else if (previousEvent is Map) {
+    entry['lastOutro'] = previousEvent;
+  }
+  if (event is int) {
+    entry['lastOutro'] = {
+      'id': event,
+      if (completed is! List || !completed.contains(entry['chapterId']))
+        'added': entry['chapterId'],
+      if (entry['sleepStop'] is String && stops is List && stops.length >= 10)
+        'displaced': stops[9],
+    };
+  }
   final started = entry.remove('sleepStartTime');
   if (started is int) {
     entry['lastSleepStart'] = {
@@ -69,10 +100,10 @@ void mergeListeningHistory(Map<String, dynamic> entry, Object? previous) {
   }
   final timer = entry.remove('sleepStop');
   final stopTime = entry.remove('sleepStopTime');
-  final stops = old['sleepStops'];
   if (timer is String) {
     entry['sleepStops'] = <Map>[
       {
+        if (event is int) 'outroEvent': event,
         // Position history can keep an older time when its position is unchanged.
         'time': stopTime is int ? stopTime : entry['time'],
         'label': timer,

@@ -5,6 +5,7 @@ void _applySleepTimerChoice(
   _AudioPlaybackController c,
   SleepTimerChoice next, {
   Duration? extended,
+  bool automatic = false,
 }) {
   if (c._closed) return;
   c._sleepTimer?.cancel();
@@ -25,17 +26,22 @@ void _applySleepTimerChoice(
         ? null
         : extended ?? Duration(minutes: minutes);
   });
-  if (!next.isOff && extended == null) {
-    unawaited(c._persistProgress(sleepStart: true));
+  if (!automatic && extended == null) {
+    ++c._sleepRevision;
+    c._pendingSleepBook = next.isOff ? null : c._bookId;
+    if (!next.isOff) unawaited(c._persistProgress());
   }
+  if (next.isOff) c._pendingSleepBook = null;
   _syncShake(c);
-  _syncFade(c);
+  // At chapter end restore the volume only after native pause completes.
+  if (!automatic || !next.isOff) _syncFade(c);
   c._publishMoreState();
   if (minutes == null) return;
   c._sleepTimer = Timer(c._sleepRemaining!, () {
     c._sleepTimer = null;
     c._sleepTimerTick?.cancel();
     if (c._closed) return;
+    c._pendingSleepBook = null;
     // 到期也要撤销锁屏、挂起和音频中断留下的自动恢复意图。
     if (c._wantPlay && !c._completed) {
       unawaited(c._persistProgress(sleepStop: '$minutes 分钟'));
@@ -67,9 +73,18 @@ void _startSleepTicker(_AudioPlaybackController c) {
 
 void _syncFade(_AudioPlaybackController c) {
   if (c._closed || isMediaDesktop) return;
-  final left = c._sleepChoice.endOfChapter && c._duration > Duration.zero
-      ? c._duration - c._position.value
-      : c._sleepRemaining;
+  var left = c._sleepRemaining;
+  if (c._sleepChoice.endOfChapter && c._duration > Duration.zero) {
+    final outro = c._effectiveOutro(
+      c._smartSkip && c._detectedGeneration == c._generation,
+    );
+    left = c._options.chapterRemaining(
+      c._duration,
+      c._position.value,
+      outro.outroSeconds,
+      c._rate,
+    );
+  }
   final factor = c._options.fadeFactor(left);
   if (c._fadeFactor == factor) return;
   c._fadeFactor = factor;
@@ -269,8 +284,8 @@ void _onChapterFinished(
     if (next.isOff) {
       c._visibilityResumeGeneration = null;
       IosAudioSession.cancelInterruption(c._mediaOwner);
-      _applySleepTimerChoice(c, next);
-      unawaited(c._pause(player, generation));
+      _applySleepTimerChoice(c, next, automatic: true);
+      unawaited(c._pause(player, generation).whenComplete(() => _syncFade(c)));
       return;
     }
     // 从两章减到一章时，已预取的下一章仍需播放。
@@ -297,8 +312,9 @@ void _onChapterFinished(
 void _handleChapterCompleted(
   _AudioPlaybackController c,
   NativePlayer player,
-  int generation,
-) {
+  int generation, {
+  int? outroEvent,
+}) {
   if (c._closed || c._completed) return;
   final pending = c._stagedSelection;
   if (pending != null && !pending.installed) {
@@ -335,7 +351,10 @@ void _handleChapterCompleted(
   c._listenTime.stop();
   c._syncForeground();
   unawaited(
-    c._persistProgress(sleepStop: c._sleepChoice.endOfChapter ? '听完本章' : null),
+    c._persistProgress(
+      sleepStop: c._sleepChoice.endOfChapter ? '听完本章' : null,
+      outroEvent: outroEvent,
+    ),
   );
   // _openChapter resets completion before its source is ready.
   // The next player's playing event will publish the actual start.

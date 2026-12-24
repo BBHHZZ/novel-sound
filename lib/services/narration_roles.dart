@@ -57,6 +57,10 @@ class NarrationRoles {
       canonical(manual[i] ?? inferred[i] ?? lines[i].suggested);
 
   void setIdentity(String name, String aliasText, String profile) {
+    profile = profile.trim();
+    if (profile.isNotEmpty && !_validProfile(profile)) {
+      throw const FormatException('音色标签过长');
+    }
     final list = aliasText
         .split(RegExp(r'[,，、\s]+'))
         .where((s) => s.isNotEmpty)
@@ -156,12 +160,12 @@ class NarrationRoles {
           (e.key as String).trim().isEmpty ||
           e.key.length > 24 ||
           e.value is! String ||
-          e.key == narrator ||
-          candidate.aliases.containsKey(e.key)) {
+          e.key == narrator) {
         throw const FormatException();
       }
       if (available.contains(e.value)) candidate.voices[e.key] = e.value;
     }
+    candidate._normalizeVoices();
     aliases
       ..clear()
       ..addAll(candidate.aliases);
@@ -176,7 +180,19 @@ class NarrationRoles {
       ..addAll(candidate.voices);
   }
 
-  void _readIdentity(dynamic data) {
+  // Aliases are shared by all engines. A direct assignment takes precedence
+  // over an old assignment saved under an alias by another engine.
+  void _normalizeVoices() {
+    for (final entry in aliases.entries) {
+      final voice = voices.remove(entry.key);
+      if (voice != null) voices.putIfAbsent(entry.value, () => voice);
+    }
+  }
+
+  static bool _validProfile(Object? value) =>
+      value is String && value.trim().isNotEmpty && value.runes.length <= 24;
+
+  void _readIdentity(dynamic data, {bool strict = true}) {
     bool valid(dynamic v) =>
         v is String &&
         v.trim().isNotEmpty &&
@@ -202,8 +218,9 @@ class NarrationRoles {
       aliases[entry.key] = entry.value;
     }
     for (final entry in (data['profiles'] as Map).entries) {
-      if (!valid(entry.key) || !valid(entry.value)) {
-        throw const FormatException();
+      if (!valid(entry.key) || !_validProfile(entry.value)) {
+        if (strict) throw const FormatException();
+        continue;
       }
       profiles[entry.key] = entry.value;
     }
@@ -263,7 +280,17 @@ class NarrationRoles {
       final cast = jsonDecode(prefs.getString(_voiceKey) ?? '{}');
       if (cast is Map) voices.addAll(cast.cast<String, String>());
       final savedIdentity = prefs.getString(_profileKey);
-      if (savedIdentity != null) _readIdentity(jsonDecode(savedIdentity));
+      if (savedIdentity != null) {
+        try {
+          _readIdentity(jsonDecode(savedIdentity), strict: false);
+          _normalizeVoices();
+        } on FormatException {
+          // A malformed profile must not disable per-line corrections.
+          aliases.clear();
+          profiles.clear();
+          remembered.clear();
+        }
+      }
       final saved = jsonDecode(prefs.getString(_lineKey) ?? '{}');
       if (saved is! Map) return;
       for (final key in ['manual', 'inferred']) {

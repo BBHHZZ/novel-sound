@@ -410,9 +410,9 @@ extension _AudioSourceSelection on _AudioPlaybackController {
       final sameChapter = resumeAudioChapterIndex(saved, directory) == index;
       final sameTone =
           (saved?['requestedToneId'] ?? saved?['toneId']) == source.toneId;
-      position = sameChapter && sameTone
-          ? _AudioPlaybackController._savedDuration(saved?['position'])
-          : Duration.zero;
+      // Null lets _openChapter restore the same history with the book's
+      // rewind preference. A different source cannot reuse those seconds.
+      position = sameChapter && sameTone ? null : Duration.zero;
     }
     _startupPreferenceFallback = changed;
     _workId = choice.workId;
@@ -919,6 +919,7 @@ extension _AudioSourceSelection on _AudioPlaybackController {
     _bindChapterOrder();
     _publishReadAlong();
     _publishMoreState();
+    _scheduleDownloadMatch();
     _publishListeningSession(playing: _player!.playing && _wantPlay);
     _syncForeground();
     _syncListenClock();
