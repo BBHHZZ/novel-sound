@@ -1,6 +1,7 @@
 import 'dart:io' show Platform, stderr;
 
 import 'services/tablet_preferences.dart';
+import 'pages/drama_calendar_page.dart';
 import 'widgets/tablet_layout.dart';
 import 'widgets/liquid_theme_reveal.dart';
 import 'widgets/system_insets_scope.dart';
@@ -1177,9 +1178,11 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
 
   String? _backendError;
 
+  late final DramaReminder _dramaReminder;
   @override
   void initState() {
     super.initState();
+    _dramaReminder = DramaReminder(context);
     // 短剧频道在推荐（视频流）与浅色页之间切换时，悬浮 dock 和系统导航栏
     // 要跟着换肤，所以停在壳层的 build 里监听。
     dramaLightPageNotifier.addListener(_onDramaChromeChanged);
@@ -1370,6 +1373,7 @@ class _RootShellState extends State<RootShell> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _dramaReminder.dispose();
     dramaLightPageNotifier.removeListener(_onDramaChromeChanged);
     PluginManager.instance.removeListener(_onDramaChromeChanged);
     LegadoSourceStore.instance.removeListener(_onDramaChromeChanged);
