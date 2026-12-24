@@ -190,8 +190,26 @@ class _MixPanelState extends State<_MixPanel> {
           '按书保存，随朗读暂停。按分钟定时结束前 30 秒渐弱。',
           style: TextStyle(color: p.muted, fontSize: 13),
         ),
-        if (message != null || tts.mixError != null)
-          Text(message ?? tts.mixError!, style: TextStyle(color: p.accentText)),
+        if (message != null)
+          Text(message!, style: TextStyle(color: p.accentText)),
+        ListenableBuilder(
+          listenable: tts,
+          builder: (context, _) {
+            final error = tts.mixError;
+            if (error == null || tts.closed) return const SizedBox.shrink();
+            return Row(
+              children: [
+                Expanded(
+                  child: Text(error, style: TextStyle(color: p.accentText)),
+                ),
+                TextButton(
+                  onPressed: request == null ? () => _apply(value) : null,
+                  child: const Text('重试'),
+                ),
+              ],
+            );
+          },
+        ),
         TextButton(
           onPressed: request == null
               ? _suggest

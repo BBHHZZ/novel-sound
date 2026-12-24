@@ -669,7 +669,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   NarrationMix _mix = const NarrationMix();
   NarrationMix get mix => _mix;
   bool _mixPlaying = false;
-  (NarrationMix, double)? _appliedMix;
+  bool _mixHeld = false;
+  ({NarrationMix mix, double gain, bool held})? _appliedMix;
+  int _mixRevision = 0;
+  String get _mixRequest => '$_mediaOwner-$_mixRevision';
   String? mixError;
 
   Future<void> setMix(NarrationMix value) async {
@@ -681,27 +684,49 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     if (!await value.save(book.bookId)) throw StateError('未能保存配乐');
   }
 
-  void _syncMix({bool? playing}) {
-    _mixPlaying = playing ?? _mixPlaying;
+  void _mixFailed(String request) {
+    if (closed || request != _mixRequest || _appliedMix == null) return;
+    _appliedMix = null;
+    mixError = '背景声音暂不可用，正文继续朗读';
+    notifyListeners();
+  }
+
+  // HTTP synthesis may take seconds between cues. Pause the existing loops
+  // during the gap or temporary focus loss, preserving their playheads.
+  void _syncMix({bool? playing, bool hold = false}) {
+    if (playing != null) {
+      _mixHeld = hold && !playing && (_mixPlaying || _mixHeld);
+      _mixPlaying = playing;
+    }
     if (!supportsMix) return;
     final remaining = sleepRemaining;
     final gain = remaining == null
         ? 1.0
         : (remaining.inMilliseconds / 30000).clamp(0.0, 1.0);
-    final active = _mixPlaying && wantPlay && !closed && _mix.enabled;
-    final next = active ? (_mix, gain) : null;
+    final active = wantPlay && !closed && _mix.enabled;
+    final next = active && (_mixPlaying || _mixHeld)
+        ? (mix: _mix, gain: _mixHeld ? 0.0 : gain, held: _mixHeld)
+        : null;
     if (next == _appliedMix) return;
     _appliedMix = next;
+    ++_mixRevision;
+    final request = _mixRequest;
     unawaited(
       SystemTts._call<void>('narrationMix', {
-        ..._mix.levels(active ? gain : 0),
+        ..._mix.levels(next?.gain ?? 0),
         'http': isHttpTts,
-      }).catchError((Object _) {
-        if (!closed && next != null && _appliedMix == next) {
-          mixError = '背景声音暂不可用，正文继续朗读';
+        'hold': next?.held ?? false,
+        'request': request,
+      }).then<void>((_) {
+        if (!closed &&
+            request == _mixRequest &&
+            _appliedMix != null &&
+            !_mixHeld &&
+            mixError != null) {
+          mixError = null;
           notifyListeners();
         }
-      }),
+      }, onError: (Object _) => _mixFailed(request)),
     );
   }
 
@@ -824,6 +849,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     if (!_ready) return;
 
     if (engineChanged) {
+      // Initializing another engine releases both native audio layers.
+      _syncMix(playing: false);
       _roles = null;
       _ready = false;
       if (wantPlay && !loading) {
@@ -935,6 +962,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
   NativePlayer? _httpPlayer;
   File? _httpFile;
   StreamSubscription<bool>? _httpCompleteSubscription;
+  StreamSubscription<bool>? _httpPlayingSubscription;
   StreamSubscription<Duration>? _httpPositionSubscription;
   StreamSubscription<Object>? _httpErrorSubscription;
   BackendRequest? _httpRequest;
@@ -981,8 +1009,11 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   final String _mediaOwner = NativePlayer.allocateRemoteOwner();
 
-  void start() {
+  /// Engine switches use the live position in the book's canonical order.
+  /// Keep book.startIndex tied to initialContent for the original chapter.
+  void start({({int index, int offset})? resumeAt}) {
     if (_started || closed) return;
+    if (resumeAt != null) index = resumeAt.index;
     _started = true;
     // Rule updates can occur while this book waits for history or ownership,
     // before this session has subscribed to future changes.
@@ -1002,11 +1033,11 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     AudioPreferences.instance.backgroundPlayback.addListener(
       _preferencesChanged,
     );
-    if (!isHttpTts) {
+    if (!isHttpTts || isAndroidPlatform) {
       _subscription = SystemTts.events.listen(
         _event,
         onError: (Object e) {
-          if (!closed) unawaited(_fail(e));
+          if (!closed && !isHttpTts) unawaited(_fail(e));
         },
       );
     }
@@ -1074,10 +1105,10 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           ? _seekSpeech
           : null,
     );
-    unawaited(_startOrdered());
+    unawaited(_startOrdered(resumeAt?.offset ?? book.startOffset));
   }
 
-  Future<void> _startOrdered() async {
+  Future<void> _startOrdered(int startOffset) async {
     try {
       if (supportsMix) _mix = await NarrationMix.load(book.bookId);
       await ReaderChapterOrder.instance.load();
@@ -1099,7 +1130,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       _historyTimer = Timer.periodic(const Duration(seconds: 5), (_) {
         if (wantPlay && !loading) unawaited(_persistProgress());
       });
-      await openChapter(index, offset: book.startOffset);
+      await openChapter(index, offset: startOffset);
     } catch (e) {
       if (!closed) await _fail(e);
     }
@@ -1385,9 +1416,13 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           final candidates = <String?>{
             voice,
             if (cue.line != null &&
+                _roles!.speaker(cue.line!) != NarrationRoles.narrator &&
                 voice != _voice &&
-                _roles?.voices[NarrationRoles.fallback] != null)
+                _roles!.voices[NarrationRoles.fallback] != null)
               _roles!.voices[NarrationRoles.fallback],
+            if (_roles?.enabled == true &&
+                _roles!.voices[NarrationRoles.narrator] != null)
+              _roles!.voices[NarrationRoles.narrator],
             _voice,
             null,
           };
@@ -1463,6 +1498,13 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
           unawaited(_stopForFocusLoss());
         }
       };
+      _httpPlayingSubscription = player.playingStream.listen((playing) {
+        if (_current(token) &&
+            generation == _httpPlayerGeneration &&
+            identical(_httpPlayer, player)) {
+          _syncMix(playing: playing, hold: !playing);
+        }
+      });
       _httpCompleteSubscription = player.completedStream.listen((completed) {
         if (completed) {
           unawaited(_httpUtteranceDone(token, generation, id, player));
@@ -1496,7 +1538,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       loading = false;
-      _syncMix(playing: true);
+      // playWhenReady may stay true while Media3 suppresses playback.
+      _syncMix(playing: player.playing, hold: !player.playing);
       _publish();
     } catch (error) {
       if (!_current(token) || request.isCancelled) return;
@@ -1533,6 +1576,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     }
     final range = _queued.remove(id);
     if (range == null) return;
+    _syncMix(playing: false, hold: true);
     await _disposeHttpPlayer();
     if (!_current(token)) return;
     _speakingId = null;
@@ -1578,6 +1622,8 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     ++_httpPlayerGeneration;
     final player = _httpPlayer;
     _httpPlayer = null;
+    final playingSub = _httpPlayingSubscription;
+    _httpPlayingSubscription = null;
     final completedSub = _httpCompleteSubscription;
     final positionSub = _httpPositionSubscription;
     final errorSub = _httpErrorSubscription;
@@ -1586,6 +1632,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     _httpCompleteSubscription = null;
     _httpPositionSubscription = null;
     _httpErrorSubscription = null;
+    await playingSub?.cancel();
     await completedSub?.cancel();
     await positionSub?.cancel();
     await errorSub?.cancel();
@@ -1702,6 +1749,13 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
 
   void _event(dynamic value) {
     if (closed || value is! Map) return;
+    if (value['type'] == 'mixError') {
+      if (value['request'] == _mixRequest) _mixFailed(_mixRequest);
+      return;
+    }
+    // HTTP uses NativePlayer for focus and speech; only the loop errors use
+    // the system engine's channel.
+    if (isHttpTts) return;
     if (value['type'] == 'interrupted') {
       // 旧事件没有 keepFocus 字段，按临时打断处理以兼容既有调用方。
       if (value['keepFocus'] == false) {
@@ -2275,6 +2329,11 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     // are already ignored because `closed` is set above.
     unawaited(_subscription?.cancel());
     _subscription = null;
+    if (isHttpTts) {
+      _httpRequest?.cancel();
+      _httpRequest = null;
+      await _disposeHttpPlayer();
+    }
     try {
       await _engineCall<void>(() => SystemTts.shutdown());
     } catch (_) {}

@@ -261,7 +261,8 @@ class _PlayerPanel extends StatelessWidget {
                     name,
                     () => openRoles(name),
                     icon: LucideIcons.user,
-                    note: roles.voices[name] ?? '跟随默认',
+                    note:
+                        roles.voices[name] ?? NarrationRoles.inheritLabel(name),
                   );
                 }),
                 action('完整角色页', () => openRoles(null), icon: LucideIcons.users),
