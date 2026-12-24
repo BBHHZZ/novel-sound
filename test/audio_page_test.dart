@@ -1,3 +1,4 @@
+import 'package:fqapp/services/audio_source_preferences.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:fqapp/services/desktop_listening_volume.dart';
@@ -532,6 +533,25 @@ void main() {
     // 假片长 2 分钟，读到一半 ⇒ 1 分钟。
     expect(session.players.single.position, const Duration(minutes: 1));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('saved voice preserves reading fraction', (tester) async {
+    await AudioSourcePreferences.instance.remember(
+      const AudioSourceChoice(
+        workId: 'book',
+        kind: AudioSourceKind.intelligent,
+        bookId: 'book',
+        toneId: '96',
+      ),
+    );
+    final session = _Session(
+      startFraction: 0.5,
+      timePoints: const AudioTimeTrack([]),
+    );
+    await _mount(tester, session);
+    await _flush(tester);
+    expect(session.requests, contains('1:96'));
+    expect(session.players.single.position, const Duration(seconds: 60));
   });
 
   // 时间轴命中时比例不得抢先：精确锚点永远优先于折算。
