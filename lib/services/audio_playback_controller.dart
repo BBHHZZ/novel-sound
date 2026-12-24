@@ -1863,6 +1863,7 @@ class _AudioPlaybackController extends ChangeNotifier
     final seconds =
         _listenTime.elapsedMicroseconds / Duration.microsecondsPerSecond;
     _listenTime.reset();
+    final spoken = _paraRangeAt(position);
     return _history.save({
       'id': _bookId,
       'bookId': _bookId,
@@ -1876,6 +1877,10 @@ class _AudioPlaybackController extends ChangeNotifier
       'chapterCount': _chapters.length,
       'position': position.inMilliseconds / 1000,
       'duration': duration.inMilliseconds / 1000,
+      if (spoken != null) ...{
+        'listeningParagraph': spoken.startPara,
+        'listeningOffset': spoken.startOff,
+      },
       'maxScroll': duration.inMilliseconds / 1000,
       'progress': duration > Duration.zero
           ? position.inMilliseconds / duration.inMilliseconds
