@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,6 +8,7 @@ import 'package:hive_ce/hive.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/services/chapter_cache_store.dart';
 import 'package:fqapp/services/chapter_download.dart';
+import 'package:fqapp/services/chapter_text_formatter.dart';
 
 void main() {
   late Directory directory;
@@ -613,6 +615,288 @@ void main() {
     expect((await store.stats()).byteCount, 6);
   });
 
+  test('evicted hits share the three network slots with prefetch', () async {
+    final store = _EvictedStore();
+    final book = _downloadBook(5);
+    var peak = 0, active = 0;
+    final hold = Completer<void>();
+    final starting = Completer<void>();
+    final d = ChapterDownload(
+      cache: store,
+      book: book,
+      loader: (c) async {
+        active++;
+        if (active > peak) peak = active;
+        if (c.itemId == '3') starting.complete();
+        if (c.itemId == '0') await starting.future;
+        if (c.itemId == '1') hold.complete();
+        if (int.parse(c.itemId) > 1) {
+          await hold.future.timeout(
+            const Duration(milliseconds: 200),
+            onTimeout: () {},
+          );
+        }
+        active--;
+        return _body(c);
+      },
+    );
+    addTearDown(d.dispose);
+    await d.start(startIndex: 0, count: 5, pin: true);
+    expect(d.value.completed, 5);
+    expect(peak, lessThanOrEqualTo(3));
+  });
+  for (final pause in [true, false]) {
+    test(
+      'a committed batch is counted when its listener stops it (pause=$pause)',
+      () async {
+        final store = ChapterCacheStore();
+        final first = Completer<void>();
+        final download = ChapterDownload(
+          cache: store,
+          book: _downloadBook(10),
+          loader: (c) async {
+            if (c.itemId == '9' && !first.isCompleted) first.complete();
+            if (c.itemId == '0') await first.future;
+            return _body(c);
+          },
+        );
+        addTearDown(download.dispose);
+        void stop() {
+          if (pause) {
+            download.pause();
+          } else {
+            download.cancel();
+          }
+        }
+
+        store.changes.addListener(stop);
+        try {
+          await download.start(startIndex: 0, count: 10, pin: true);
+        } finally {
+          store.changes.removeListener(stop);
+        }
+        final stored = await store.cachedChapterIds('a');
+        expect(stored.length, greaterThan(1));
+        expect(download.value.completed, stored.length);
+        expect(
+          download.value.status,
+          pause
+              ? ChapterDownloadStatus.paused
+              : ChapterDownloadStatus.cancelled,
+        );
+        if (pause) {
+          await download.resume();
+          expect(download.value.completed, 10);
+          expect(await store.cachedChapterIds('a'), hasLength(10));
+        }
+      },
+    );
+  }
+
+  test(
+    'pausing a batch write keeps catalogue and progress consistent',
+    () async {
+      final store = ChapterCacheStore();
+      final book = _downloadBook(10);
+      final first = Completer<void>();
+      final d = ChapterDownload(
+        cache: store,
+        book: book,
+        loader: (c) async {
+          if (c.itemId == '9') first.complete();
+          if (c.itemId == '0') await first.future;
+          return _body(c);
+        },
+      );
+      addTearDown(d.dispose);
+      await store.read(bookId: 'a', chapterId: '0');
+      final watch = Hive.lazyBox('chapter_cache_v1').watch().listen((e) {
+        if (d.value.running) d.pause();
+      });
+      await d.start(startIndex: 0, count: 10, pin: true);
+      await watch.cancel();
+      expect(d.value.paused, isTrue);
+      expect((await store.cachedChapterIds('a')).length, d.value.completed);
+    },
+  );
+
+  test(
+    'pinned text download refills behind a slow chapter and commits in order',
+    () async {
+      final store = ChapterCacheStore(maxEntries: 1);
+      final book = _downloadBook(24);
+      final first = Completer<void>();
+      final full = Completer<void>();
+      final requested = <String>[];
+      var active = 0;
+      var peak = 0;
+      final download = ChapterDownload(
+        cache: store,
+        book: book,
+        loader: (chapter) async {
+          requested.add(chapter.itemId);
+          active++;
+          if (active > peak) peak = active;
+          if (requested.length == 12) full.complete();
+          if (chapter.itemId == '0') await first.future;
+          await Future<void>.delayed(Duration.zero);
+          active--;
+          return _body(chapter);
+        },
+      );
+      addTearDown(download.dispose);
+      await store.savedCatalogue('a');
+      final catalog = Hive.box('chapter_cache_catalog_v1');
+      final counts = <int>[];
+      final watch = catalog.watch(key: 'book:a').listen((event) {
+        counts.add(event.value['cachedChapterCount'] as int? ?? 0);
+      });
+      var paused = false;
+      download.addListener(() {
+        if (!paused && download.value.completed > 0) {
+          paused = true;
+          download.pause();
+        }
+      });
+      final running = download.start(startIndex: 0, count: 24, pin: true);
+      try {
+        await full.future.timeout(const Duration(seconds: 5));
+        await Future<void>.delayed(Duration.zero);
+        expect(requested, hasLength(12));
+        expect(await store.cachedChapterIds('a'), isEmpty);
+        expect(download.value.completed, 0);
+      } finally {
+        first.complete();
+        await running;
+      }
+      expect(download.value.paused, isTrue);
+      final saved = download.value.completed;
+      expect(saved, greaterThan(1));
+      final ids = book.chapters.map((c) => c.itemId);
+      expect(await store.cachedChapterIds('a'), orderedEquals(ids.take(saved)));
+      await download.resume();
+      await watch.cancel();
+      expect(download.value.isCompleted, isTrue);
+      expect(download.value.completed, 24);
+      expect(peak, lessThanOrEqualTo(3));
+      expect(counts, hasLength(lessThan(24)));
+      expect(counts.last, 24);
+      await Hive.close();
+
+      final reopened = ChapterCacheStore(maxEntries: 1);
+      expect(await reopened.cachedChapterIds('a'), orderedEquals(ids));
+      expect((await reopened.books()).single.pinned, isTrue);
+      var bytes = 0;
+      for (final chapter in book.chapters) {
+        expect(
+          await reopened.read(bookId: 'a', chapterId: chapter.itemId),
+          _body(chapter),
+        );
+        bytes += utf8.encode(_body(chapter)).length;
+      }
+      expect((await reopened.stats()).byteCount, bytes);
+    },
+  );
+
+  test(
+    'a failed chapter stops ordered commits and retries from the gap',
+    () async {
+      final store = ChapterCacheStore();
+      final book = _downloadBook(16);
+      var fail = true;
+      final requested = <String>[];
+      final download = ChapterDownload(
+        cache: store,
+        book: book,
+        loader: (chapter) async {
+          requested.add(chapter.itemId);
+          if (fail && chapter.itemId == '4') throw StateError('模拟断网');
+          return _body(chapter);
+        },
+      );
+      addTearDown(download.dispose);
+      await download.start(startIndex: 0, count: 16, pin: true);
+      expect(download.value.failed, isTrue);
+      expect(download.value.completed, 4);
+      expect(await store.cachedChapterIds('a'), {'0', '1', '2', '3'});
+      fail = false;
+      requested.clear();
+      await download.retry();
+      expect(download.value.isCompleted, isTrue);
+      expect(requested, book.chapters.skip(4).map((c) => c.itemId).toList());
+      expect(await store.cachedChapterIds('a'), hasLength(16));
+    },
+  );
+
+  for (final clear in [true, false]) {
+    test(
+      'buffered chapters stay discarded after ${clear ? 'clear' : 'cancel'}',
+      () async {
+        final store = ChapterCacheStore();
+        final first = Completer<void>();
+        final buffered = Completer<void>();
+        final download = ChapterDownload(
+          cache: store,
+          book: _downloadBook(12),
+          loader: (chapter) async {
+            if (chapter.itemId == '0') await first.future;
+            if (chapter.itemId == '5') buffered.complete();
+            return _body(chapter);
+          },
+        );
+        addTearDown(download.dispose);
+        final running = download.start(startIndex: 0, count: 12, pin: true);
+        try {
+          await buffered.future.timeout(const Duration(seconds: 5));
+          if (clear) {
+            await store.clear(bookId: 'a');
+          } else {
+            download.cancel();
+          }
+        } finally {
+          first.complete();
+          await running;
+        }
+        expect(download.value.completed, 0);
+        expect(
+          download.value.status,
+          clear
+              ? ChapterDownloadStatus.failed
+              : ChapterDownloadStatus.cancelled,
+        );
+        expect(await store.cachedChapterIds('a'), isEmpty);
+        if (clear) expect(await store.savedCatalogue('a'), isNull);
+      },
+    );
+  }
+
+  test(
+    'fresh batches protect intervening writes and roll back on catalogue failure',
+    () async {
+      final initial = ChapterCacheStore();
+      final book = _downloadBook(3);
+      await initial.saveBook(book);
+      await _write(initial, 'a', '2', '已有正文', pinned: true);
+      await Hive.close();
+      final store = ChapterCacheStore(hive: _FailingCatalogueHive());
+      final token = store.writeToken('a');
+      Future<bool> save(int count) => store.tryWriteNewDownloads(
+        token: token,
+        entries: [
+          for (final chapter in book.chapters.take(count))
+            (chapter: chapter, text: _body(chapter)),
+        ],
+        isActive: () => true,
+      );
+      expect(await save(3), isFalse);
+      await expectLater(save(2), throwsStateError);
+      expect(await store.cachedChapterIds('a'), {'2'});
+      expect(await store.read(bookId: 'a', chapterId: '0'), isNull);
+      expect(await store.read(bookId: 'a', chapterId: '1'), isNull);
+      expect(await store.read(bookId: 'a', chapterId: '2'), '已有正文');
+    },
+  );
+
   test('a pinned download runs past the cap intact', () async {
     final store = ChapterCacheStore(maxEntries: 3);
     for (var index = 1; index <= 6; index++) {
@@ -766,6 +1050,20 @@ class _FailingCatalogueBox extends Fake implements Box<dynamic> {
   }
 }
 
+CachedBook _downloadBook(int count) => CachedBook(
+  id: 'a',
+  title: '模拟下载',
+  chapters: [
+    for (var i = 0; i < count; i++)
+      Chapter(itemId: '$i', title: '第${i + 1}章', volumeName: '正文'),
+  ],
+);
+
+String _body(Chapter chapter) => ChapterContent.fromPlainText(
+  '模拟正文 ${chapter.itemId}',
+  illustrationsChecked: true,
+).toCacheText();
+
 CachedBook _book(String id) => CachedBook(
   id: id,
   title: '书籍$id',
@@ -785,3 +1083,18 @@ Future<void> _write(
   text: text,
   pinned: pinned,
 );
+
+class _EvictedStore extends ChapterCacheStore {
+  var seen = false;
+  @override
+  Future<String?> read({
+    required String bookId,
+    required String chapterId,
+  }) async {
+    if (chapterId == '1' && !seen) {
+      seen = true;
+      return _body(_downloadBook(2).chapters[1]);
+    }
+    return super.read(bookId: bookId, chapterId: chapterId);
+  }
+}
