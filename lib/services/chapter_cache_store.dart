@@ -548,6 +548,12 @@ class ChapterCacheStore
       };
     }
     await box.putAll(bodies);
+    // A pause invalidates the job without changing the cache clear token.
+    // The queue still gives us exclusive ownership of these new keys.
+    if (!isActive()) {
+      await box.deleteAll(bodies.keys);
+      return false;
+    }
     try {
       if (!_isWriteTokenCurrent(token)) throw StateError('缓存已清理，下载已停止');
       record['cachedChapterIds'] = ids.toList();

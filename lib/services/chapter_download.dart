@@ -349,6 +349,7 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
       var nextPrefetch = offset;
       var fetching = 0;
       var pendingErrors = 0;
+      Completer<void>? pendingRefresh;
       void fillWindow() {
         while (pendingErrors == 0 &&
             _alive(job) &&
@@ -366,6 +367,14 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
           prefetched.add(
             request.then((result) {
               fetching--;
+              final waiter = pendingRefresh;
+              if (waiter != null) {
+                // Transfer the released slot to the ordered cache refresh
+                // before refilling the speculative window.
+                pendingRefresh = null;
+                fetching++;
+                waiter.complete();
+              }
               if (batchStore != null && _alive(job)) {
                 if (result.error != null) pendingErrors++;
                 if (result.content case final content?) ready[slot] = content;
@@ -460,7 +469,19 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
         } else if (refresh) {
           // A prefetched cache hit no longer covers this chapter. Fetch again
           // instead of restoring the stale snapshot that was evicted.
-          final fetched = await _fetch(chapter);
+          if (fetching >= _maxPrefetchedChapters) {
+            final slot = pendingRefresh = Completer<void>();
+            await slot.future;
+            if (!_alive(job)) return;
+          } else {
+            fetching++;
+          }
+          final ChapterContent fetched;
+          try {
+            fetched = await _fetch(chapter);
+          } finally {
+            fetching--;
+          }
           if (!_alive(job)) return;
           // A reader refresh may have completed while this fallback fetched.
           final latest = await cache.read(

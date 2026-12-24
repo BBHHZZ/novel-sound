@@ -615,6 +615,63 @@ void main() {
     expect((await store.stats()).byteCount, 6);
   });
 
+  test('evicted hits share the three network slots with prefetch', () async {
+    final store = _EvictedStore();
+    final book = _downloadBook(5);
+    var peak = 0, active = 0;
+    final hold = Completer<void>();
+    final starting = Completer<void>();
+    final d = ChapterDownload(
+      cache: store,
+      book: book,
+      loader: (c) async {
+        active++;
+        if (active > peak) peak = active;
+        if (c.itemId == '3') starting.complete();
+        if (c.itemId == '0') await starting.future;
+        if (c.itemId == '1') hold.complete();
+        if (int.parse(c.itemId) > 1) {
+          await hold.future.timeout(
+            const Duration(milliseconds: 200),
+            onTimeout: () {},
+          );
+        }
+        active--;
+        return _body(c);
+      },
+    );
+    addTearDown(d.dispose);
+    await d.start(startIndex: 0, count: 5, pin: true);
+    expect(d.value.completed, 5);
+    expect(peak, lessThanOrEqualTo(3));
+  });
+  test(
+    'pausing a batch write keeps catalogue and progress consistent',
+    () async {
+      final store = ChapterCacheStore();
+      final book = _downloadBook(10);
+      final first = Completer<void>();
+      final d = ChapterDownload(
+        cache: store,
+        book: book,
+        loader: (c) async {
+          if (c.itemId == '9') first.complete();
+          if (c.itemId == '0') await first.future;
+          return _body(c);
+        },
+      );
+      addTearDown(d.dispose);
+      await store.read(bookId: 'a', chapterId: '0');
+      final watch = Hive.lazyBox('chapter_cache_v1').watch().listen((e) {
+        if (d.value.running) d.pause();
+      });
+      await d.start(startIndex: 0, count: 10, pin: true);
+      await watch.cancel();
+      expect(d.value.paused, isTrue);
+      expect((await store.cachedChapterIds('a')).length, d.value.completed);
+    },
+  );
+
   test(
     'pinned text download refills behind a slow chapter and commits in order',
     () async {
@@ -978,3 +1035,18 @@ Future<void> _write(
   text: text,
   pinned: pinned,
 );
+
+class _EvictedStore extends ChapterCacheStore {
+  var seen = false;
+  @override
+  Future<String?> read({
+    required String bookId,
+    required String chapterId,
+  }) async {
+    if (chapterId == '1' && !seen) {
+      seen = true;
+      return _body(_downloadBook(2).chapters[1]);
+    }
+    return super.read(bookId: bookId, chapterId: chapterId);
+  }
+}
