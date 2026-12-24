@@ -45,6 +45,7 @@ import 'services/logging/application_exit_info.dart';
 import 'services/frame_stats.dart';
 import 'services/shell_visibility.dart';
 import 'services/app_theme.dart';
+import 'services/appearance_preferences.dart';
 import 'services/app_theme_style.dart';
 import 'services/appearance_prewarm.dart';
 import 'services/renderer_capabilities.dart';
@@ -429,6 +430,7 @@ Future<void> _loadLocalData() async {
     // entry fallback resolves cleanly on the very first shell frame.
     StartupPreferences.instance.load(sp);
     AppLocaleService.instance.loadFrom(sp);
+    AppearancePreferences.instance.load(sp);
     // Note: Optional preference schemas cannot block local data startup; see
     // .agents/notes/implemented/bug-fix/2026-09-17-persistent-data-and-web-cancellation.md.
     final savedTheme = sp.get(themeModeKey);
@@ -571,6 +573,7 @@ class _FqAppState extends State<FqApp> {
                 return ListenableBuilder(
                   listenable: Listenable.merge([
                     _styleStore,
+                    AppearancePreferences.instance,
                     themeTransitionEnabledNotifier,
                     softwareGpuRenderingNotifier,
                     effectsMode,
@@ -655,10 +658,16 @@ class _FqAppState extends State<FqApp> {
                           ),
                         );
                         app = EffectMediaQuery(
+                          textScaler: AppearancePreferences.instance.textScaler(
+                            MediaQuery.textScalerOf(context),
+                          ),
                           disableAnimations:
                               lite || MediaQuery.disableAnimationsOf(context),
                           child: PerformanceScope(
-                            preferences: PerformancePreferences(enabled: lite),
+                            preferences: appearanceEffects(
+                              lite,
+                              AppearancePreferences.instance.material,
+                            ),
                             explicitReduceMotion:
                                 lite || MediaQuery.disableAnimationsOf(context),
                             child: app,
@@ -718,12 +727,14 @@ class _FqAppState extends State<FqApp> {
     bool eink = false,
     bool oled = false,
     AppThemeStyle style = AppThemeStyle.archive,
-  }) => AppTheme.createTheme(
-    brightness,
-    einkMode: eink,
-    oledMode: oled,
-    style: style,
-    package: _styleStore.selectedPackage,
+  }) => AppearancePreferences.instance.applyFont(
+    AppTheme.createTheme(
+      brightness,
+      einkMode: eink,
+      oledMode: oled,
+      style: style,
+      package: _styleStore.selectedPackage,
+    ),
   );
 }
 
