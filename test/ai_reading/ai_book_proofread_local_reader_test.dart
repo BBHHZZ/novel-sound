@@ -7,9 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fqapp/pages/ai_reading/settings/ai_book_proofread_page.dart';
 import 'package:fqapp/pages/reader_page.dart';
 import 'package:fqapp/services/ai_reading/ai_book_proofread.dart';
+import 'package:fqapp/services/chapter_text_formatter.dart';
 import 'package:fqapp/services/imported_book_store.dart';
 import 'package:fqapp/services/library_store.dart';
 import 'package:fqapp/services/reader_chapter_order.dart';
+import 'package:fqapp/services/reader_style_store.dart';
 import 'package:fqapp/services/shelf_store.dart';
 
 import '../support/fakes.dart';
@@ -97,11 +99,63 @@ void main() {
     await tester.tap(edit);
     await pumpReaderAndSettle(tester);
     expect(find.text('编辑正文段落'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '编辑后的本地校对阅读正文。');
+    const editedParagraph = '编辑后的本地校对阅读正文。';
+    await tester.enterText(find.byType(TextField), editedParagraph);
     priorIds = <String>{};
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    // The dialog exit animation can finish before the save-handler's real I/O
+    // (history write, then queued style write, then runner reset and reload).
+    // No new frame is required during those writes, so frame settling alone
+    // cannot establish that this user action completed.
+    final saving = Stopwatch()..start();
+    final editedText = find.descendant(
+      of: find.byType(ReaderPage),
+      matching: find.textContaining(editedParagraph),
+    );
+    String? storedEdit;
+    var showsEditedText = false;
+    var dialogClosed = false;
+    final notices = <String>{};
+    do {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 25));
+      final stored = ReaderStyleStore.instance.chapterContentEdit(
+        book.id,
+        first.itemId,
+      );
+      storedEdit = stored == null
+          ? null
+          : ChapterContent.fromCacheText(stored).legacyText;
+      showsEditedText = editedText.evaluate().isNotEmpty;
+      dialogClosed = find.text('编辑正文段落').evaluate().isEmpty;
+      for (final notice in ['正文保存失败', '正文已更新', '请长按需要编辑的正文段落']) {
+        for (final element
+            in find.textContaining(notice, findRichText: true).evaluate()) {
+          final widget = element.widget;
+          notices.add(switch (widget) {
+            Text() => widget.data ?? widget.textSpan?.toPlainText() ?? notice,
+            RichText() => widget.text.toPlainText(),
+            _ => notice,
+          });
+        }
+      }
+    } while (saving.elapsed < const Duration(seconds: 15) &&
+        !(retired.isRetired &&
+            storedEdit?.contains(editedParagraph) == true &&
+            showsEditedText &&
+            dialogClosed));
+    final saveState =
+        'storedEdit=$storedEdit, retired=${retired.isRetired}, '
+        'showsEditedText=$showsEditedText, dialogClosed=$dialogClosed, '
+        'notices=$notices';
+    expect(storedEdit, contains(editedParagraph), reason: saveState);
+    expect(retired.isRetired, isTrue, reason: saveState);
+    expect(showsEditedText, isTrue, reason: saveState);
+    expect(dialogClosed, isTrue, reason: saveState);
+    expect(notices, isEmpty, reason: saveState);
     await pumpReaderAndSettle(tester);
-    expect(retired.isRetired, isTrue);
     await tester.runAsync(() => retired.start());
     expect(retired.phase, AiProofreadPhase.idle);
 
