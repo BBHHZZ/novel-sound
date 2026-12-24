@@ -606,7 +606,9 @@ class ChapterCacheStore
     final catalog = await _catalogBox();
     if (!isActive() || bookId.isEmpty || entries.isEmpty) return false;
     if (!_isWriteTokenCurrent(token)) throw StateError('缓存已清理，下载已停止');
-    final raw = catalog.get('book:$bookId');
+    final raw = await catalog.read('book:$bookId');
+    if (!isActive()) return false;
+    if (!_isWriteTokenCurrent(token)) throw StateError('缓存已清理，下载已停止');
     if (raw is! Map) return false;
     final chapters = raw['chapters'];
     if (chapters is! List || chapters.isEmpty) return false;
@@ -813,7 +815,13 @@ class ChapterCacheStore
     record.putIfAbsent('cachedChapterCount', () => 0);
     record.putIfAbsent('cachedByteCount', () => 0);
     await box.put('book:${book.id}', record);
-    await _sweepCatalogues(box, keepBook: book.id);
+    // Refreshing an attached directory cannot add a detached entry.
+    // A cold sweep here would decode every other book ahead of the first
+    // queued chapter read. New/detached catalogues and eviction still sweep.
+    final count = record['cachedChapterCount'];
+    if (count is! num || count <= 0) {
+      await _sweepCatalogues(box, keepBook: book.id);
+    }
   }
 
   /// Batches concurrent word-count backfills per book into one catalogue write

@@ -43,6 +43,48 @@ void main() {
     },
   );
 
+  test(
+    'saving the active catalogue before a cold read skips unrelated books',
+    () async {
+      var reads = 0;
+      Hive.registerAdapter(_BodyMarkerAdapter(() => reads++), override: true);
+      final seed = await Hive.openBox<dynamic>('chapter_cache_catalog_v1');
+      for (final id in ['current', 'other']) {
+        await seed.put('book:$id', {
+          ..._book(id).toMap(),
+          'cachedChapterIds': ['same'],
+          'cachedChapterCount': 1,
+          'cachedByteCount': 10,
+          if (id == 'other') 'marker': _BodyMarker(),
+        });
+      }
+      await Hive.close();
+      reads = 0;
+
+      final store = ChapterCacheStore();
+      expect((await store.cachedBook('current'))!.id, 'current');
+      expect(await store.cachedChapterIds('current'), {'same'});
+      expect(reads, 0);
+      final saving = store.saveBookIfCurrent(
+        _book('current'),
+        token: store.writeToken('current'),
+      );
+      await store.read(bookId: 'current', chapterId: 'same');
+      expect(
+        reads,
+        0,
+        reason: 'other catalogue decoded before first chapter returned',
+      );
+      await saving;
+      expect((await store.savedCatalogue('other'))!.id, 'other');
+      expect(reads, 1);
+      // A shelf scan can now reuse both projections without decoding again.
+      expect(await store.cachedBookIds(), {'current', 'other'});
+      expect((await store.stats()).chapterCount, 2);
+      expect(reads, 1);
+    },
+  );
+
   test('cold resume only decodes the requested catalogue', () async {
     var reads = 0;
     Hive.registerAdapter(_BodyMarkerAdapter(() => reads++), override: true);
@@ -782,7 +824,7 @@ void main() {
       );
       addTearDown(download.dispose);
       await store.savedCatalogue('a');
-      final catalog = Hive.box('chapter_cache_catalog_v1');
+      final catalog = Hive.lazyBox('chapter_cache_catalog_v1');
       final counts = <int>[];
       final watch = catalog.watch(key: 'book:a').listen((event) {
         counts.add(event.value['cachedChapterCount'] as int? ?? 0);
