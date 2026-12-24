@@ -1431,21 +1431,6 @@ extension _ReaderPageBuild on _ReaderPageState {
                         ],
                       ),
                     ),
-                    if (classic && !desktop)
-                      Positioned.fill(
-                        child: AnimatedBuilder(
-                          animation: _chrome,
-                          builder: (context, _) => Offstage(
-                            offstage:
-                                _settingsPreviewActive ||
-                                _progressPreviewActive,
-                            child: _buildClassicFloatingCapsule(
-                              preset,
-                              _chrome.value,
-                            ),
-                          ),
-                        ),
-                      ),
                     if (classic)
                       ReaderToast(
                         message: _readerToastMessage,
@@ -1752,9 +1737,18 @@ extension _ReaderPageBuild on _ReaderPageState {
           animation: _chrome,
           interactionThreshold: 0,
           maintainSize: true,
-          slide: const Offset(0, 1),
           clip: false,
-          child: _buildReaderMenuPlayers(preset, classic: classic),
+          child: IgnorePointer(
+            ignoring: !_controlsVisible,
+            child: FadeTransition(
+              opacity: _chrome,
+              child: SafeArea(
+                top: false,
+                bottom: false,
+                child: _buildReaderMenuPlayers(preset),
+              ),
+            ),
+          ),
         ),
       ),
       Builder(
