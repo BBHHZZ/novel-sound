@@ -237,9 +237,8 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
     final cover = widget.shelfItem?.cover ?? '';
     if (cover.isNotEmpty) return cover;
     try {
-      final saved = await ReaderHistory(
-        LibraryStore.instance,
-      ).load(widget.bookId);
+      final saved = await ReaderHistory(LibraryStore.instance)
+          .load(widget.bookId);
       final previous = saved?['cover'];
       if (previous is String && previous.isNotEmpty) return previous;
     } catch (_) {
@@ -390,9 +389,8 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
   /// 这本书上次读到的章节；找不到返回 -1。
   Future<int> _loadCurrentIndex([List<Chapter>? chapters]) async {
     try {
-      final saved = await ReaderHistory(
-        LibraryStore.instance,
-      ).load(widget.bookId);
+      final saved = await ReaderHistory(LibraryStore.instance)
+          .load(widget.bookId);
       final id = saved?['chapterId']?.toString() ?? '';
       if (id.isEmpty) return -1;
       return (chapters ?? _chapters).indexWhere(
@@ -521,9 +519,8 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
       }
       final page =
           widget.budgetSettingsBuilder?.call() ?? const AiSettingsPage();
-      await Navigator.of(
-        context,
-      ).push<void>(MaterialPageRoute<void>(builder: (_) => page));
+      await Navigator.of(context)
+          .push<void>(MaterialPageRoute<void>(builder: (_) => page));
       if (!mounted) {
         if (runner.phase == AiProofreadPhase.pausedBudget) runner.stop();
         return;
@@ -555,9 +552,8 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
 
   void _snack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   int _indexOf(String chapterId) => _chapterOrder[chapterId] ?? (1 << 30);
@@ -1064,9 +1060,8 @@ class _AiBookProofreadPageState extends State<AiBookProofreadPage> {
             chapterCache: shuqi == null ? null : widget.cache,
           );
       unawaited(
-        Navigator.of(
-          context,
-        ).push<void>(MaterialPageRoute<void>(builder: (_) => page)),
+        Navigator.of(context)
+            .push<void>(MaterialPageRoute<void>(builder: (_) => page)),
       );
     }
   }

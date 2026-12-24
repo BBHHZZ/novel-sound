@@ -162,9 +162,11 @@ void main() {
       loader: loader ?? (chapter) async => '正文 ${chapter.itemId}',
       chapterContentEditLoader: (_) async => null,
       requester: requester.call,
-      commentLoader:
-          ({required bookId, required chapter, required content}) async =>
-              const [],
+      commentLoader: ({
+        required bookId,
+        required chapter,
+        required content,
+      }) async => const [],
       gateBlocked: gateBlocked ?? () => null,
     );
     await tester.pumpWidget(
@@ -863,9 +865,11 @@ void main() {
       loader: (chapter) async => '正文 ${chapter.itemId}',
       chapterContentEditLoader: (_) async => null,
       requester: requester.call,
-      commentLoader:
-          ({required bookId, required chapter, required content}) async =>
-              const [],
+      commentLoader: ({
+        required bookId,
+        required chapter,
+        required content,
+      }) async => const [],
       gateBlocked: () => null,
     );
     await tester.pumpWidget(

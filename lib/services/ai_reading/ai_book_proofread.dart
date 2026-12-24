@@ -159,25 +159,23 @@ Future<AiProofreadPriorHistory> loadAiProofreadPriorHistory(
 /// 读者留言通过 [commentsLoader] 惰性传入：coordinator 只在正式缓存未命中、
 /// 预算/开关/授权等门禁都通过且准备真正请求模型时才调用它，命中缓存或被
 /// 门禁拦下时不会去碰段评接口。
-typedef AiProofreadRequester =
-    Future<AiTaskResult?> Function({
-      required String bookId,
-      required String chapterId,
-      required String chapterTitle,
-      required ChapterContent content,
-      required String? chapterVersion,
-      required bool confirmedOverBudget,
-      required Future<List<AiReaderComment>> Function() commentsLoader,
-      Future<void>? cancelTrigger,
-    });
+typedef AiProofreadRequester = Future<AiTaskResult?> Function({
+  required String bookId,
+  required String chapterId,
+  required String chapterTitle,
+  required ChapterContent content,
+  required String? chapterVersion,
+  required bool confirmedOverBudget,
+  required Future<List<AiReaderComment>> Function() commentsLoader,
+  Future<void>? cancelTrigger,
+});
 
 /// 为全本校对的某一章读取交给模型的读者留言。
-typedef AiProofreadCommentLoader =
-    Future<List<AiReaderComment>> Function({
-      required String bookId,
-      required Chapter chapter,
-      required ChapterContent content,
-    });
+typedef AiProofreadCommentLoader = Future<List<AiReaderComment>> Function({
+  required String bookId,
+  required Chapter chapter,
+  required ChapterContent content,
+});
 
 /// 取消某一章在途请求。
 typedef AiProofreadCanceller = void Function(String chapterId);

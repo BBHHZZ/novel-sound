@@ -202,12 +202,11 @@ typedef ChapterIdeasLoader = Future<ChapterIdeas> Function(String itemId);
 
 /// Resolves the comment bodies for one paragraph's idea bucket. [cursor] is
 /// the previous page's offset while paging, null on the first request.
-typedef ParagraphCommentResolver =
-    Future<BookCommentPage> Function(
-      String itemId,
-      ParagraphIdeas paragraph,
-      String? cursor,
-    );
+typedef ParagraphCommentResolver = Future<BookCommentPage> Function(
+  String itemId,
+  ParagraphIdeas paragraph,
+  String? cursor,
+);
 
 class ReaderPage extends StatefulWidget {
   final String bookId;
