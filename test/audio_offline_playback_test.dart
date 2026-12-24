@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:fqapp/models/audio_time_track.dart';
 import 'package:fqapp/models/chapter_media.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/pages/audio_page.dart';
@@ -208,6 +209,57 @@ void main() {
     expect(calls, ['recognize', 'cancel']);
   });
 
+  for (final mode in ['pause', 'disable', 'manual']) {
+    testWidgets('pending recognition respects automatic cancellation $mode', (
+      tester,
+    ) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final pending = Completer<String>();
+      final calls = <String>[];
+      final task = OfflineTranscript();
+      await task.setAutomatic(true);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'installed') return true;
+        if (call.method == 'recognize') return pending.future;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final chapter = downloaded(keyHex: '');
+      if (mode != 'pause') {
+        final result = task.read(
+          chapter,
+          cached: false,
+          automatic: mode != 'manual',
+        );
+        await task.setAutomatic(false);
+        pending.complete(words);
+        expect((await result).isEmpty, mode == 'disable');
+        expect(calls.contains('cancel'), mode == 'disable');
+        return;
+      }
+      final player = FakeNativePlayer();
+      store.chapters['1|toneA'] = chapter;
+      await tester.pumpWidget(
+        app(
+          player: player,
+          loads: [],
+          subtitleLoader: (_, _) async => SubtitleTrack.empty,
+        ),
+      );
+      await waitForPlayback(tester, player);
+      await tester.pumpAndSettle();
+      expect(calls, contains('recognize'));
+      await tester.tap(find.byTooltip('暂停'));
+      await tester.pumpAndSettle();
+      expect(calls, contains('cancel'));
+      pending.complete(words);
+      await tester.pumpAndSettle();
+      expect(ListeningSession.instance.subtitles?.isNotEmpty, isNot(true));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
   for (final mode in ['cached', 'official', 'manual', 'automatic']) {
     testWidgets('离线字幕路径 $mode', (tester) async {
       final messenger = tester.binding.defaultBinaryMessenger;
@@ -265,6 +317,232 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+
+  Future<void> waitFor(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      if (done()) return;
+    }
+    fail('Timed out waiting for offline playback');
+  }
+
+  Future<BuildContext> listeningSession(
+    WidgetTester tester, {
+    required List<FakeNativePlayer> players,
+    required List<String> requests,
+    String? initialToneId,
+    TimePointLoader? timePoints,
+    MemoryReaderStore? history,
+  }) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        builder: (_, child) =>
+            AudioPlaybackScope(navigatorKey: navigator, child: child!),
+        home: AudioPage(
+          bookId: 'book',
+          title: '测试听书',
+          chapters: [
+            for (final id in ['1', '2'])
+              Chapter(itemId: id, title: '第$id章', volumeName: ''),
+          ],
+          initialToneId: initialToneId,
+          historyStore: history ?? MemoryReaderStore(),
+          downloadStore: store,
+          voicesLoader: () async => const [],
+          extrasLoader: (_) async => const AudioExtras(),
+          sourceLoader: (itemId, {toneId}) async {
+            requests.add('$itemId:$toneId');
+            if (itemId != '1' || requests.length > 1) {
+              throw const SocketException('offline');
+            }
+            return AudioSource(
+              itemId: itemId,
+              toneId: 'toneA',
+              url: 'https://cdn.invalid/1.m4a',
+            );
+          },
+          timePointLoader: timePoints,
+          playerFactory: () {
+            final player = FakeNativePlayer(
+              totalDuration: const Duration(minutes: 10),
+            );
+            players.add(player);
+            return player;
+          },
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+    await waitFor(tester, () => players.isNotEmpty && players.first.isPlaying);
+    return tester.element(find.byType(AudioPage));
+  }
+
+  testWidgets(
+    'automatic voice uses the active download for a cross-chapter seek',
+    (tester) async {
+      store.chapters['2|toneA'] = downloaded(itemId: '2');
+      final players = <FakeNativePlayer>[];
+      final requests = <String>[];
+      final context = await listeningSession(
+        tester,
+        players: players,
+        requests: requests,
+      );
+      expect(requests, ['1:0']);
+
+      expect(
+        AudioPlaybackScope.jumpToChapter(
+          context,
+          '2',
+          const Duration(seconds: 37),
+        ),
+        isTrue,
+      );
+      await waitFor(
+        tester,
+        () =>
+            requests.length > 1 ||
+            (players.length > 1 && players.last.isPlaying),
+      );
+      expect(requests, ['1:0']);
+      expect(players.last.calls, contains(startsWith('create:file://')));
+      expect(players.last.calls, contains('seek:37'));
+      expect(
+        AudioPlaybackScope.jumpToChapter(
+          context,
+          '2',
+          const Duration(seconds: 64),
+        ),
+        isTrue,
+      );
+      await tester.pump();
+      expect(players.last.calls, contains('seek:64'));
+      expect(players, hasLength(2));
+    },
+  );
+
+  testWidgets('cold resume with a saved automatic voice can seek offline', (
+    tester,
+  ) async {
+    store.chapters['1|toneA'] = downloaded();
+    final players = <FakeNativePlayer>[];
+    final requests = <String>[];
+    final context = await listeningSession(
+      tester,
+      players: players,
+      requests: requests,
+      history: MemoryReaderStore(
+        entry: {
+          'id': 'book',
+          'kind': 'audio',
+          'chapterId': '1',
+          'toneId': 'toneA',
+          'automaticTone': true,
+          'position': 25.0,
+        },
+      ),
+    );
+    expect(requests, isEmpty);
+    expect(players.single.calls, contains('seek:25'));
+    expect(
+      AudioPlaybackScope.seekActive(context, const Duration(seconds: 53)),
+      isTrue,
+    );
+    await tester.pump();
+    expect(players.single.calls, contains('seek:53'));
+    expect(requests, isEmpty);
+  });
+
+  testWidgets(
+    'a missing automatic download does not force the previous voice online',
+    (tester) async {
+      store.chapters['2|toneB'] = downloaded(itemId: '2', toneId: 'toneB');
+      final players = <FakeNativePlayer>[];
+      final requests = <String>[];
+      final context = await listeningSession(
+        tester,
+        players: players,
+        requests: requests,
+      );
+      expect(
+        AudioPlaybackScope.jumpToChapter(context, '2', Duration.zero),
+        isTrue,
+      );
+      await waitFor(tester, () => requests.length > 1 || players.length > 1);
+      expect(requests, ['1:0', '2:0']);
+      expect(players, hasLength(1));
+    },
+  );
+
+  testWidgets('an offline paragraph jump reuses the active chapter timeline', (
+    tester,
+  ) async {
+    store.chapters['1|toneA'] = downloaded();
+    final players = <FakeNativePlayer>[];
+    final requests = <String>[];
+    var lookups = 0;
+    final context = await listeningSession(
+      tester,
+      players: players,
+      requests: requests,
+      initialToneId: 'toneA',
+      timePoints: (itemId, toneId) async {
+        if (++lookups > 1) throw const SocketException('offline');
+        return const AudioTimeTrack([
+          AudioSyncPoint(
+            startTime: 42000,
+            startPara: 3,
+            startParaOff: 0,
+            endPara: 3,
+            endParaOff: 12,
+          ),
+        ], novelItemId: '1');
+      },
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('暂停'));
+    await waitFor(tester, () => !players.first.isPlaying);
+    expect(lookups, 1);
+    expect(
+      AudioPlaybackScope.jumpToParagraph(
+        context,
+        '1',
+        paraIndex: 3,
+        ordinal: 3,
+      ),
+      isTrue,
+    );
+    await waitFor(
+      tester,
+      () => players.first.calls.contains('seek:42') || lookups > 1,
+    );
+    expect(lookups, 1);
+    expect(players, hasLength(1));
+    expect(players.first.calls, contains('seek:42'));
+    expect(players.first.isPlaying, isFalse);
+    expect(
+      AudioPlaybackScope.jumpToParagraph(
+        context,
+        '1',
+        paraIndex: 3,
+        ordinal: 3,
+        autoplay: true,
+      ),
+      isTrue,
+    );
+    await waitFor(tester, () => players.first.isPlaying);
+    expect(lookups, 1);
+    expect(players, hasLength(1));
+    expect(requests, isEmpty);
+  });
 
   testWidgets('a downloaded chapter plays the local file, not the network', (
     tester,

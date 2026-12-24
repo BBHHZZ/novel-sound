@@ -79,7 +79,13 @@ class _AudioPlaybackController extends ChangeNotifier
   int? _visibilityResumeGeneration;
   Future<void> _visibilityPause = Future<void>.value();
   bool _loading = true;
-  bool _wantPlay = true;
+  bool _playIntent = true;
+  bool get _wantPlay => _playIntent;
+  set _wantPlay(bool value) {
+    _playIntent = value;
+    if (!value) _transcription.cancelAutomatic();
+  }
+
   bool _completed = false;
   bool _advancing = false;
   bool _autoAdvance = true;
@@ -1305,6 +1311,9 @@ class _AudioPlaybackController extends ChangeNotifier
     _resetTrackRecovery(this);
     _pausedAt = null;
     final generation = ++_generation;
+    if (!skipIntro && position != null) {
+      _outroSeek = (generation: generation, target: position);
+    }
     _automaticAdvanceGeneration = automaticAdvance ? generation : null;
     _lastAdvanceGeneration = _automaticAdvanceGeneration;
     _cancelTrackRequests();
@@ -1619,6 +1628,17 @@ class _AudioPlaybackController extends ChangeNotifier
   }) async {
     final bookId = _bookId;
     final preferred = _preferredToneIds;
+    // Automatic playback requests "0", but downloads are saved under the
+    // resolved voice. Keep this a local lookup only: a miss must still let
+    // the server choose a voice, and explicit preferences keep priority.
+    if (!refresh &&
+        toneId == '0' &&
+        _automaticTone &&
+        _toneId != '0' &&
+        preferred.isEmpty) {
+      final cached = await _localSource(itemId, _toneId, bookId: bookId);
+      if (cached != null) return cached;
+    }
     final fallback = _hasFixedTone
         ? _extras.tones.narratorTones.firstOrNull?.id
         : _firstSelectableTone();
@@ -2210,6 +2230,7 @@ class _AudioPlaybackController extends ChangeNotifier
         _listenTime.elapsedMicroseconds / Duration.microsecondsPerSecond;
     _listenTime.reset();
     final now = DateTime.now().millisecondsSinceEpoch;
+    final spoken = _paraRangeAt(position);
     return _history.save({
       'id': _bookId,
       'bookId': _bookId,
@@ -2230,6 +2251,10 @@ class _AudioPlaybackController extends ChangeNotifier
       'chapterCount': _chapters.length,
       'position': position.inMilliseconds / 1000,
       'duration': duration.inMilliseconds / 1000,
+      if (spoken != null) ...{
+        'listeningParagraph': spoken.startPara,
+        'listeningOffset': spoken.startOff,
+      },
       'maxScroll': duration.inMilliseconds / 1000,
       'progress': duration > Duration.zero
           ? position.inMilliseconds / duration.inMilliseconds
@@ -2242,6 +2267,7 @@ class _AudioPlaybackController extends ChangeNotifier
       'inShelf': _inShelf,
       'completed': _completed,
       'time': now,
+      ...?request.pluginMedia?.historyFields(_chapters[index].itemId),
     }, listenedSeconds: seconds);
   }
 
@@ -2495,7 +2521,7 @@ class _AudioPlaybackController extends ChangeNotifier
     _seekPreview.value = position;
   }
 
-  Future<void> _seekTo(Duration position, {Duration? skippedFrom}) async {
+  Future<void> _seekTo(Duration position, {Duration? skippedFrom, bool startPlayback = false}) async {
     if (skippedFrom == null) {
       ++_manualSeekRevision;
       _outroNotice?.cancel();
@@ -2505,6 +2531,8 @@ class _AudioPlaybackController extends ChangeNotifier
     _introGeneration = null;
     final player = _player;
     if (!_ready || player == null) return;
+    final resume = startPlayback && !_wantPlay;
+    if (resume) _update(() => _wantPlay = true);
     final generation = _generation;
     final seekGeneration = ++_seekGeneration;
     final target = _boundedPosition(position, _duration);
@@ -2528,6 +2556,13 @@ class _AudioPlaybackController extends ChangeNotifier
         playing: _wantPlay && player.playing,
         seekTarget: target,
       );
+      if (resume && _wantPlay) {
+        await _play(player, generation);
+        if (!_current(generation, player) ||
+            seekGeneration != _seekGeneration) {
+          return;
+        }
+      }
       await _persistProgress();
       _syncForeground(seeked: true);
     } catch (error) {
@@ -2633,7 +2668,8 @@ class _AudioPlaybackController extends ChangeNotifier
 
   /// 听书条目的归一化模型：本地收藏库同时服务书架页与这一页。
   MediaItem get _shelfItem => MediaItem(
-    id: _bookId,
+    id: request.pluginMedia?.book ?? _bookId,
+    source: request.pluginMedia?.plugin.id ?? 'fanqie',
     title: _title,
     cover: _cover,
     author: '',

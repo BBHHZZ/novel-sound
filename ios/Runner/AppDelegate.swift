@@ -456,7 +456,8 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
   }()
   private var sink: FlutterEventSink?
   private var utterances: [ObjectIdentifier: String] = [:]
-  private var voice: AVSpeechSynthesisVoice?
+  private(set) var voice: AVSpeechSynthesisVoice?
+  private var engineVoice: AVSpeechSynthesisVoice?
   private var rate = AVSpeechUtteranceDefaultSpeechRate
   private var pitch: Float = 1
   private var volume: Float = 1
@@ -476,7 +477,7 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
     synthesizer.stopSpeaking(at: .immediate)
   }
 
-  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
     case "engines":
@@ -499,18 +500,19 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
       result(list)
     case "initialize":
       stop()
+      engineVoice = AVSpeechSynthesisVoice(language: "zh-CN")
+      if let engine = args["engine"] as? String, engine.hasPrefix("{"),
+         let data = engine.data(using: .utf8),
+         let selection = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] {
+        engineVoice = AVSpeechSynthesisVoice.speechVoices().first {
+          $0.name == selection["name"] && $0.language == selection["locale"]
+        } ?? engineVoice
+      }
+      voice = engineVoice
       if let voiceId = args["voice"] as? String, !voiceId.isEmpty {
         voice = AVSpeechSynthesisVoice.speechVoices().first {
           $0.identifier == voiceId || $0.name == voiceId
-        } ?? AVSpeechSynthesisVoice(language: "zh-CN")
-      } else if let engine = args["engine"] as? String, engine.hasPrefix("{"),
-         let data = engine.data(using: .utf8),
-         let selection = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] {
-        voice = AVSpeechSynthesisVoice.speechVoices().first {
-          $0.name == selection["name"] && $0.language == selection["locale"]
-        }
-      } else {
-        voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        } ?? engineVoice
       }
       guard voice != nil else {
         result(FlutterError(code: "tts_failed", message: "系统语音不可用，请在设置中安装中文语音", details: nil))
@@ -533,9 +535,9 @@ final class SystemTtsBridge: NSObject, FlutterStreamHandler, AVSpeechSynthesizer
       if let voiceId = args["voice"] as? String, !voiceId.isEmpty {
         voice = AVSpeechSynthesisVoice.speechVoices().first {
           $0.identifier == voiceId || $0.name == voiceId
-        } ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        } ?? engineVoice
       } else {
-        voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        voice = engineVoice
       }
       result(nil)
     case "preview":

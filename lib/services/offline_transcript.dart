@@ -55,6 +55,12 @@ class OfflineTranscript {
   static const _autoKey = 'audio_auto_transcript_v1';
   static int _serial = 0;
   String? _job;
+  String? _automaticJob;
+
+  void cancelAutomatic() {
+    if (_job != null && _job == _automaticJob) cancel();
+  }
+
   bool get busy => _job != null;
   final status = ValueNotifier<String>('');
   final installed = ValueNotifier(false);
@@ -79,6 +85,7 @@ class OfflineTranscript {
         throw StateError('未保存');
       }
       automatic.value = enabled;
+      if (!enabled) cancelAutomatic();
     } catch (_) {
       status.value = '自动识别设置保存失败';
     }
@@ -116,6 +123,7 @@ class OfflineTranscript {
   Future<SubtitleTrack> read(
     CachedAudioChapter chapter, {
     required bool cached,
+    bool automatic = false,
   }) async {
     if (chapter.keyHex.isNotEmpty || chapter.filePath.isEmpty || busy) {
       return SubtitleTrack.empty;
@@ -123,6 +131,7 @@ class OfflineTranscript {
     final id = '${++_serial}';
     if (!cached) {
       _job = id;
+      _automaticJob = automatic ? id : null;
       status.value = '正在本机识别，请保持应用在前台…';
     }
     try {

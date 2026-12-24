@@ -1261,8 +1261,28 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       await _engineCall<void>(() async {
         if (!_current(token)) return;
         if (_appliedVoice != voice) {
-          await SystemTts.setVoice(voice);
-          _appliedVoice = voice;
+          // Android can lose a voice pack after the cast was saved.
+          // Keep the assignment intact and cache only the accepted voice.
+          final candidates = <String?>{
+            voice,
+            if (segment?.voice != null &&
+                _roles?.voices[NarrationRoles.fallback] != null)
+              _roles!.voices[NarrationRoles.fallback],
+            _voice,
+            null,
+          };
+          for (final candidate in candidates) {
+            if (!_current(token)) return;
+            if (candidate == _appliedVoice) break;
+            try {
+              await SystemTts.setVoice(candidate);
+              _appliedVoice = candidate;
+              break;
+            } on PlatformException catch (error) {
+              if (error.code != 'voice_unavailable' || candidate == null)
+                rethrow;
+            }
+          }
           if (!_current(token)) return;
         }
         await SystemTts.speak(
@@ -1803,6 +1823,7 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
       'chapterCount': _chapters.length,
       'positionVersion': 2,
       'textOffset': position.offset,
+      'sourceTextLength': position.length,
       'position': 0.0,
       'maxScroll': 0.0,
       'progress':
@@ -1813,10 +1834,11 @@ class SystemTtsPlayback extends ChangeNotifier with WidgetsBindingObserver {
     };
     final operation = _historyWrites.then((_) async {
       final previous = await _history.load(book.bookId);
-      await _history.save({
-        if (previous?['kind'] == 'book') ...previous!,
-        ...snapshot,
-      }, createHistory: true);
+      // A paragraph timestamp from the visual reader belongs to its old
+      // anchor, not necessarily to the sentence currently being spoken.
+      final entry = {if (previous?['kind'] == 'book') ...previous!, ...snapshot}
+        ..remove('readingStartMs');
+      await _history.save(entry, createHistory: true);
     });
     _historyWrites = operation.catchError((Object _) {});
     return _historyWrites;

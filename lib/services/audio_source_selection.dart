@@ -269,6 +269,16 @@ extension _AudioSourceSelection on _AudioPlaybackController {
     final originalTone = originalKind == AudioSourceKind.narrator
         ? '0'
         : (request.initialToneId ?? _toneId);
+    // A text fraction is independent of the selected intelligent voice.
+    // Keep it until the target player reports its own duration.
+    final keepFraction =
+        request.startFraction != null &&
+        request.startPosition == null &&
+        request.startParagraph == null &&
+        choice.kind == AudioSourceKind.intelligent &&
+        choice.bookId == request.bookId &&
+        originalChapter != null &&
+        directory.any((c) => c.itemId == originalChapter.itemId);
     int index;
     _TextAudioAnchor? anchor;
     if (explicit && originalChapter != null) {
@@ -312,7 +322,7 @@ extension _AudioSourceSelection on _AudioPlaybackController {
             );
           }
         }
-      } else if (changed && request.startParagraph == null) {
+      } else if (changed && !keepFraction && request.startParagraph == null) {
         final original = AudioSourceChoice(
           workId: choice.workId,
           kind: originalKind,
@@ -359,7 +369,7 @@ extension _AudioSourceSelection on _AudioPlaybackController {
     );
     if (_closed) return;
     Duration? position;
-    if (explicit && changed) {
+    if (explicit && changed && !keepFraction) {
       final track = await _selectionTrack(
         choice,
         directory[index].itemId,
@@ -425,7 +435,7 @@ extension _AudioSourceSelection on _AudioPlaybackController {
     _versionHasFixedTone = choice.kind == AudioSourceKind.narrator;
     _resolvedInitialTone = choice.toneId;
     _resolvedStartSource = source;
-    if (changed || !explicit) {
+    if ((changed && !keepFraction) || !explicit) {
       _resolvedStartPosition = position;
       _resolvedStartParagraph = null;
       _resolvedStartFraction = null;
@@ -720,6 +730,12 @@ extension _AudioSourceSelection on _AudioPlaybackController {
         title: choice.title,
         cover: choice.cover,
       );
+      // Permanent focus loss can precede the first position and _subscribe.
+      player.onAudioFocusLost = () {
+        if (current() && !transaction.installed) {
+          unawaited(_pauseForOtherMedia());
+        }
+      };
       transaction.subscriptions.add(
         player.positionStream.listen((position) {
           if (player.playing &&

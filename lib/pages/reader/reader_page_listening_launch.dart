@@ -311,6 +311,7 @@ extension _ReaderPageListeningLaunch on _ReaderPageState {
             chapter.itemId,
             paraIndex: paragraph.paraIndex,
             ordinal: paragraph.ordinal,
+            autoplay: true,
           );
         }
         if (!mounted) return;

@@ -216,7 +216,9 @@ extension _ReaderPageProgress on _ReaderPageState {
         _sessionActive = true;
         _readStart = DateTime.now();
       }
-      unawaited(_persistProgress(createHistory: initialRestore));
+      unawaited(
+        _persistProgress(createHistory: initialRestore, fromLayout: true),
+      );
       if (widget.listenOnOpen && !_initialListenHandled) {
         _initialListenHandled = true;
         if (_appActive &&
@@ -703,6 +705,7 @@ extension _ReaderPageProgress on _ReaderPageState {
   Future<void> _persistProgress({
     bool createHistory = false,
     bool lifecycleFlush = false,
+    bool fromLayout = false,
   }) async {
     if (!_progressReady || _progressPreviewActive || _settingsPreviewActive) {
       return;
@@ -730,6 +733,39 @@ extension _ReaderPageProgress on _ReaderPageState {
         _chapterLayout!.pages.isNotEmpty &&
         _pageIndex >= _chapterLayout!.pages.length - 1;
     final completed = isLastChapter && (onPagedLastPage || progress >= 1.0);
+    final layout = joined?.chapter.layout ?? _chapterLayout;
+    final offset = joined != null
+        ? joined.chapter.layout.textOffsetAtScroll(joined.scroll)
+        : _textOffset;
+    final startMs = layout?.blockAtOffset(offset)?.startMs;
+    // Opening the reader at an audio checkpoint is not a new user move.
+    // Keep the tie so an immediate return to audio still has the exact second.
+    final saved = _savedPosition;
+    final sourceOffset = layout?.sourceOffsetForDisplay(offset) ?? offset;
+    final previous = _listeningCheckpoint;
+    if (createHistory) {
+      final time = saved?['time'];
+      _listeningCheckpoint =
+          saved?['chapterId'] == chapterId &&
+              saved?['listeningFraction'] != null &&
+              time is int
+          ? (chapter: chapterId, offset: sourceOffset, time: time)
+          : null;
+    } else if (previous != null) {
+      // Reflow can round the viewport to a different line start. Once the
+      // reader moves, never restore the old listening timestamp on reflow.
+      if (previous.chapter != chapterId ||
+          (!fromLayout && previous.offset != sourceOffset)) {
+        _listeningCheckpoint = null;
+      } else if (fromLayout) {
+        _listeningCheckpoint = (
+          chapter: chapterId,
+          offset: sourceOffset,
+          time: previous.time,
+        );
+      }
+    }
+    final listeningTime = _listeningCheckpoint?.time;
     final entry = {
       'id': widget.bookId,
       'kind': 'book',
@@ -744,15 +780,14 @@ extension _ReaderPageProgress on _ReaderPageState {
       'position': position,
       'maxScroll': max,
       'positionVersion': 2,
-      'textOffset': joined != null
-          ? joined.chapter.layout.sourceOffsetForDisplay(
-              joined.chapter.layout.textOffsetAtScroll(joined.scroll),
-            )
-          : _chapterLayout?.sourceOffsetForDisplay(_textOffset) ?? _textOffset,
+      'textOffset': sourceOffset,
+      if (layout != null && !_nativeEpub)
+        'sourceTextLength': layout.sourceTextLength,
+      'readingStartMs': ?startMs,
       'progress': progress,
       if (completed) 'completed': true,
       'cover': widget.cover,
-      'time': DateTime.now().millisecondsSinceEpoch,
+      'time': listeningTime ?? DateTime.now().millisecondsSinceEpoch,
     };
     await _history.save(
       entry,

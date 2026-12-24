@@ -514,63 +514,90 @@ void main() {
     });
   }
 
-  testWidgets('字幕迟到时主动拖到片尾仍继续播放，拖回正文恢复智能跳过', (tester) async {
-    final first = _NativeEndingPlayer();
-    final next = _NativeEndingPlayer();
-    final delayed = Completer<SubtitleTrack>();
-    SubtitleTrack track(String item) => SubtitleTrack([
-      const SubtitleCue(startMs: 0, text: '欢迎收听长篇有声小说'),
-      const SubtitleCue(startMs: 5000, text: '本节目由听书工作室制作'),
-      SubtitleCue(startMs: 10000, text: '第$item章正文'),
-      const SubtitleCue(startMs: 108000, text: '今天的故事就讲到这里'),
-      const SubtitleCue(startMs: 114000, text: '感谢您的收听明天再见'),
-    ]);
-    addTearDown(() {
-      if (!delayed.isCompleted) delayed.complete(track('2'));
-    });
-    await AudioPreferences.instance.saveBookPlayback(
-      'boundary-book',
-      smartSkip: true,
-    );
-    await _mount(
-      tester,
-      player: first,
-      secondPlayer: next,
-      subtitleLoader: (item, _) async =>
-          item == '1' ? track(item) : delayed.future,
-    );
-    await _flush(tester);
-    first.endPlayback();
-    await _flush(tester);
-    await _flush(tester);
-    expect(next.isPlaying, isTrue);
-
-    Future<void> seek(double ms) async {
-      final row = tester.widget<AudioTimeSeekRow>(
-        find.byType(AudioTimeSeekRow),
+  for (final bookmark in [false, true]) {
+    testWidgets('字幕迟到时跨章书签=$bookmark 主动拖到片尾仍继续播放，拖回正文恢复智能跳过', (tester) async {
+      final first = _NativeEndingPlayer();
+      final next = _NativeEndingPlayer();
+      final delayed = Completer<SubtitleTrack>();
+      SubtitleTrack track(String item) => SubtitleTrack([
+        const SubtitleCue(startMs: 0, text: '欢迎收听长篇有声小说'),
+        const SubtitleCue(startMs: 5000, text: '本节目由听书工作室制作'),
+        SubtitleCue(startMs: 10000, text: '第$item章正文'),
+        const SubtitleCue(startMs: 108000, text: '今天的故事就讲到这里'),
+        const SubtitleCue(startMs: 114000, text: '感谢您的收听明天再见'),
+      ]);
+      addTearDown(() {
+        if (!delayed.isCompleted) delayed.complete(track('2'));
+      });
+      await AudioPreferences.instance.saveBookPlayback(
+        'boundary-book',
+        smartSkip: true,
       );
-      row.onChanged!(ms);
-      row.onChangeEnd!(ms);
+      await _mount(
+        tester,
+        player: first,
+        secondPlayer: next,
+        subtitleLoader: (item, _) async =>
+            item == '1' ? track(item) : delayed.future,
+      );
       await _flush(tester);
-    }
+      if (bookmark) {
+        await Hive.openBox<dynamic>(
+          AudioBookmarkStore.boxName,
+          bytes: Uint8List(0),
+        );
+        addTearDown(Hive.close);
+        await AudioBookmarkStore.add(
+          const AudioBookmark(
+            bookId: 'boundary-book',
+            chapterId: '2',
+            title: '第二章',
+            toneId: '0',
+            position: Duration(seconds: 109),
+            createdAt: 1,
+            excerpt: '跨章片尾',
+          ),
+        );
+        await tester.tap(find.byTooltip('更多'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('听书书签'));
+        await tester.tap(find.text('听书书签'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('跨章片尾'));
+        await tester.pumpAndSettle();
+      } else {
+        first.endPlayback();
+      }
+      await _flush(tester);
+      await _flush(tester);
+      expect(next.isPlaying, isTrue);
 
-    // 本章还没有字幕时，先通过播放器进度条明确选择片尾位置。
-    await seek(109000);
-    expect(next.calls, contains('seek:109000ms'));
-    delayed.complete(track('2'));
-    await _flush(tester);
-    next.emitPosition(const Duration(seconds: 110));
-    await _flush(tester);
-    expect(next.isPlaying, isTrue);
-    expect(ListeningSession.instance.completed, isFalse);
+      Future<void> seek(double ms) async {
+        final row = tester.widget<AudioTimeSeekRow>(
+          find.byType(AudioTimeSeekRow),
+        );
+        row.onChanged!(ms);
+        row.onChangeEnd!(ms);
+        await _flush(tester);
+      }
 
-    // 用户改选正文位置后，下一次自然进入片尾应恢复智能跳过。
-    await seek(60000);
-    next.emitPosition(const Duration(seconds: 109));
-    await _flush(tester);
-    expect(next.isPlaying, isFalse);
-  });
+      // 本章还没有字幕时，先通过播放器进度条明确选择片尾位置。
+      if (!bookmark) await seek(109000);
+      expect(next.calls, contains('seek:109000ms'));
+      delayed.complete(track('2'));
+      await _flush(tester);
+      next.emitPosition(const Duration(seconds: 110));
+      await _flush(tester);
+      expect(next.isPlaying, isTrue);
+      expect(ListeningSession.instance.completed, isFalse);
 
+      // 用户改选正文位置后，下一次自然进入片尾应恢复智能跳过。
+      await seek(60000);
+      next.emitPosition(const Duration(seconds: 109));
+      await _flush(tester);
+      expect(next.isPlaying, isFalse);
+    });
+  }
   test('听书书签写盘重开，保留原位置、字幕和备注，按书隔离', () async {
     final directory = await Directory.systemTemp.createTemp(
       'fqapp-audio-marks-',
