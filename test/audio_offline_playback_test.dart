@@ -347,6 +347,8 @@ void main() {
       },
     );
     await tester.pump();
+    await tester.tap(find.byTooltip('暂停'));
+    await waitFor(tester, () => !players.first.isPlaying);
     expect(lookups, 1);
     expect(
       AudioPlaybackScope.jumpToParagraph(
@@ -364,6 +366,20 @@ void main() {
     expect(lookups, 1);
     expect(players, hasLength(1));
     expect(players.first.calls, contains('seek:42'));
+    expect(players.first.isPlaying, isFalse);
+    expect(
+      AudioPlaybackScope.jumpToParagraph(
+        context,
+        '1',
+        paraIndex: 3,
+        ordinal: 3,
+        autoplay: true,
+      ),
+      isTrue,
+    );
+    await waitFor(tester, () => players.first.isPlaying);
+    expect(lookups, 1);
+    expect(players, hasLength(1));
     expect(requests, isEmpty);
   });
 

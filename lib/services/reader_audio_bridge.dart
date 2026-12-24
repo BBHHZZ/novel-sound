@@ -150,6 +150,7 @@ abstract final class ReaderAudioBridge {
     String chapterId, {
     required int? paraIndex,
     required int ordinal,
+    bool autoplay = false,
   }) {
     final override = AudioPlaybackScope.jumpToParagraphOverride;
     if (override != null) {
@@ -162,6 +163,7 @@ abstract final class ReaderAudioBridge {
       chapterId,
       paraIndex: paraIndex,
       ordinal: ordinal,
+      autoplay: autoplay,
     );
   }
 
@@ -604,6 +606,7 @@ abstract final class ReaderAudioBridge {
     String chapterId, {
     required int? paraIndex,
     required int ordinal,
+    required bool autoplay,
   }) {
     final session = owner._session;
     if (session == null || session._closed) return false;
@@ -625,7 +628,9 @@ abstract final class ReaderAudioBridge {
         ordinal: ordinal,
       );
       if (ms != null) {
-        unawaited(session._seekTo(Duration(milliseconds: ms)));
+        unawaited(
+          session._seekTo(Duration(milliseconds: ms), startPlayback: autoplay),
+        );
         return true;
       }
     }
