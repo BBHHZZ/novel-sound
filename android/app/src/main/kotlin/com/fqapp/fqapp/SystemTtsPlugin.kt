@@ -196,9 +196,10 @@ class SystemTtsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                     val instance = tts
                     if (instance == null || !ready) {
                         result.error("not_ready", "朗读引擎尚未就绪", null)
-                    } else {
-                        applyVoice(instance, voiceName)
+                    } else if (applyVoice(instance, voiceName)) {
                         result.success(null)
+                    } else {
+                        result.error("voice_unavailable", "所选音色不可用", null)
                     }
                 }
                 // 暂停：停引擎但保住焦点，等 focus_resume 或用户点继续。
@@ -287,17 +288,16 @@ class SystemTtsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
         }
     }
 
-    private fun applyVoice(instance: TextToSpeech, voiceName: String?) {
-        try {
+    private fun applyVoice(instance: TextToSpeech, voiceName: String?): Boolean {
+        return try {
             if (voiceName.isNullOrBlank()) {
-                instance.setLanguage(Locale.SIMPLIFIED_CHINESE)
-                return
+                instance.setLanguage(Locale.SIMPLIFIED_CHINESE) >= TextToSpeech.LANG_AVAILABLE
+            } else {
+                val matched = instance.voices?.firstOrNull { it.name == voiceName } ?: return false
+                instance.setVoice(matched) == TextToSpeech.SUCCESS
             }
-            val voices = instance.voices ?: return
-            val matched = voices.firstOrNull { it.name == voiceName } ?: return
-            instance.voice = matched
         } catch (_: Exception) {
-            // Keep SIMPLIFIED_CHINESE fallback if engine rejects custom voice.
+            false
         }
     }
 

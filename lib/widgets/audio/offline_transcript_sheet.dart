@@ -38,7 +38,11 @@ extension _LocalTranscriptPlayback on _AudioPlaybackController {
       _transcription.status.value = '本章已有官方字幕';
       return;
     }
-    final result = await _transcription.read(chapter, cached: false);
+    final result = await _transcription.read(
+      chapter,
+      cached: false,
+      automatic: automatic,
+    );
     if (!_current(generation) ||
         result.isEmpty ||
         (_subtitles.isNotEmpty && !_subtitlesEstimated)) {

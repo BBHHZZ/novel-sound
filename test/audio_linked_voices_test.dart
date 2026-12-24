@@ -174,6 +174,26 @@ void main() {
     },
   );
 
+  testWidgets(
+    'permanent focus loss during voice staging cancels both play intents',
+    (tester) async {
+      final session = _Session(advanceCandidates: false);
+      await _mount(tester, session);
+      await _showVoices(tester);
+      await tester.tap(find.byKey(const ValueKey('voice_option_85')));
+      await _flush(tester);
+      expect(session.players, hasLength(2));
+      final candidate = session.players.last;
+      expect(candidate.isPlaying, isTrue);
+      candidate.onAudioFocusLost!();
+      await _flush(tester);
+      await tester.pump(const Duration(seconds: 21));
+      await _flush(tester);
+      expect(session.players.first.isPlaying, isFalse);
+      expect(candidate.isPlaying, isFalse);
+    },
+  );
+
   testWidgets('retains the original player until the candidate advances', (
     tester,
   ) async {

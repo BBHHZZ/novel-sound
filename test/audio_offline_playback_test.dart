@@ -209,6 +209,57 @@ void main() {
     expect(calls, ['recognize', 'cancel']);
   });
 
+  for (final mode in ['pause', 'disable', 'manual']) {
+    testWidgets('pending recognition respects automatic cancellation $mode', (
+      tester,
+    ) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final pending = Completer<String>();
+      final calls = <String>[];
+      final task = OfflineTranscript();
+      await task.setAutomatic(true);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'installed') return true;
+        if (call.method == 'recognize') return pending.future;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final chapter = downloaded(keyHex: '');
+      if (mode != 'pause') {
+        final result = task.read(
+          chapter,
+          cached: false,
+          automatic: mode != 'manual',
+        );
+        await task.setAutomatic(false);
+        pending.complete(words);
+        expect((await result).isEmpty, mode == 'disable');
+        expect(calls.contains('cancel'), mode == 'disable');
+        return;
+      }
+      final player = FakeNativePlayer();
+      store.chapters['1|toneA'] = chapter;
+      await tester.pumpWidget(
+        app(
+          player: player,
+          loads: [],
+          subtitleLoader: (_, _) async => SubtitleTrack.empty,
+        ),
+      );
+      await waitForPlayback(tester, player);
+      await tester.pumpAndSettle();
+      expect(calls, contains('recognize'));
+      await tester.tap(find.byTooltip('暂停'));
+      await tester.pumpAndSettle();
+      expect(calls, contains('cancel'));
+      pending.complete(words);
+      await tester.pumpAndSettle();
+      expect(ListeningSession.instance.subtitles?.isNotEmpty, isNot(true));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
   for (final mode in ['cached', 'official', 'manual', 'automatic']) {
     testWidgets('离线字幕路径 $mode', (tester) async {
       final messenger = tester.binding.defaultBinaryMessenger;

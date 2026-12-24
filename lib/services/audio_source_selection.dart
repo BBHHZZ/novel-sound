@@ -730,6 +730,12 @@ extension _AudioSourceSelection on _AudioPlaybackController {
         title: choice.title,
         cover: choice.cover,
       );
+      // Permanent focus loss can precede the first position and _subscribe.
+      player.onAudioFocusLost = () {
+        if (current() && !transaction.installed) {
+          unawaited(_pauseForOtherMedia());
+        }
+      };
       transaction.subscriptions.add(
         player.positionStream.listen((position) {
           if (player.playing &&

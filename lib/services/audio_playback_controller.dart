@@ -75,7 +75,13 @@ class _AudioPlaybackController extends ChangeNotifier
   int? _visibilityResumeGeneration;
   Future<void> _visibilityPause = Future<void>.value();
   bool _loading = true;
-  bool _wantPlay = true;
+  bool _playIntent = true;
+  bool get _wantPlay => _playIntent;
+  set _wantPlay(bool value) {
+    _playIntent = value;
+    if (!value) _transcription.cancelAutomatic();
+  }
+
   bool _completed = false;
   bool _advancing = false;
   bool _autoAdvance = true;
@@ -1246,6 +1252,9 @@ class _AudioPlaybackController extends ChangeNotifier
     final chapterId = _chapters[index].itemId;
     _resetTrackRecovery(this);
     final generation = ++_generation;
+    if (!skipIntro && position != null) {
+      _outroSeek = (generation: generation, target: position);
+    }
     _automaticAdvanceGeneration = automaticAdvance ? generation : null;
     _cancelTrackRequests();
     final trackCancellation = Completer<void>();

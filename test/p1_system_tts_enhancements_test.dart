@@ -58,6 +58,9 @@ void main() {
     messenger.setMockMethodCallHandler(_playerMethods, (_) async => null);
     messenger.setMockMethodCallHandler(_methods, (call) async {
       calls.add(call);
+      if (call.method == 'setVoice' && call.arguments['voice'] == 'removed') {
+        throw PlatformException(code: 'voice_unavailable');
+      }
       if (call.method == 'engines') {
         return {
           'defaultEngine': 'com.google.android.tts',
@@ -181,6 +184,60 @@ void main() {
           .where((c) => c.method == 'setVoice')
           .map((c) => c.arguments['voice']),
       ['zh-cn-local-1', null],
+    );
+  });
+
+  test('相邻角色语音包被移除后使用默认对话，再恢复旁白', () async {
+    const text = '“你来了。”“是的。”她点了点头。';
+    final script = NarrationRoles('roles', 'c', text, null)..enabled = true;
+    script.manual.addAll({0: '韩立', 1: '小马'});
+    script.voices['小马'] = 'removed';
+    script.voices[NarrationRoles.fallback] = 'dialogue';
+    script.voices['韩立'] = 'zh-cn-local-1';
+    await script.save();
+    final playback = SystemTtsPlayback(
+      SystemTtsBook(
+        bookId: 'roles',
+        title: '测试',
+        chapters: [Chapter(itemId: 'c', title: '', volumeName: '')],
+        startIndex: 0,
+        initialContent: ChapterContent.fromCacheText(text),
+        historyStore: MemoryReaderStore(),
+      ),
+      beforePlay: () async {},
+      onStop: () {},
+    );
+    addTearDown(playback.close);
+    playback.start();
+    Future<void> waitFor(int count) async {
+      for (
+        var i = 0;
+        i < 100 && calls.where((c) => c.method == 'speak').length < count;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(calls.where((c) => c.method == 'speak'), hasLength(count));
+    }
+
+    await waitFor(1);
+    for (var i = 1; i <= 2; i++) {
+      final id = calls.lastWhere((c) => c.method == 'speak').arguments['id'];
+      await emitTtsEvent({'type': 'done', 'id': id});
+      await waitFor(i + 1);
+    }
+    expect(
+      calls
+          .where((c) => c.method == 'speak')
+          .map((c) => c.arguments['text'])
+          .join(),
+      text,
+    );
+    expect(
+      calls
+          .where((c) => c.method == 'setVoice')
+          .map((c) => c.arguments['voice']),
+      ['zh-cn-local-1', 'removed', 'dialogue', null],
     );
   });
 
