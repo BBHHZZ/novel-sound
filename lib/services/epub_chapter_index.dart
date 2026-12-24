@@ -47,6 +47,7 @@ class _OutlineEntry {
   final children = <_OutlineEntry>[];
   final extra = <int>[];
   int? section, start, end;
+  int get firstOffset => start ?? children.first.firstOffset;
   int words = 0;
   ReaderEpubNavigationNode freeze() => ReaderEpubNavigationNode(
     label: source.label,
@@ -63,8 +64,9 @@ class _OutlineEntry {
 /// Publisher chapters overlay the immutable spine. One section can own many
 /// ranges and a range may continue through additional unlisted resources.
 class EpubChapterIndex {
-  static const version = 1;
-  EpubChapterIndex._(this.roots) {
+  static const version = 2;
+  final EpubChapterIndex? _original;
+  EpubChapterIndex._(this.roots, [this._original]) {
     void add(ReaderEpubNavigationNode n) {
       _numbers[n] = _numbers.length;
       if (n.start != null && n.sectionIndex != null) {
@@ -80,7 +82,8 @@ class EpubChapterIndex {
     roots.forEach(add);
     readable.sort((a, b) {
       final order = a.sectionIndex!.compareTo(b.sectionIndex!);
-      return order == 0 ? a.start!.compareTo(b.start!) : order;
+      if (order == 0) return a.start!.compareTo(b.start!);
+      return _original == null ? order : -order;
     });
     for (var i = 0; i < readable.length; i++) {
       _readableNumbers[readable[i]] = i;
@@ -88,6 +91,51 @@ class EpubChapterIndex {
     for (final entries in _bySection.values) {
       entries.sort((a, b) => a.start!.compareTo(b.start!));
     }
+  }
+
+  // The reader reverses files, never the text inside a file. Mirror that
+  // ordering for the TOC, navigation buttons, narration and shelf ordinals.
+  EpubChapterIndex ordered(bool reverse) {
+    final original = _original ?? this;
+    return reverse ? original._reversed : original;
+  }
+
+  late final EpubChapterIndex _reversed = _reverseFiles();
+  EpubChapterIndex _reverseFiles() {
+    int sectionOf(ReaderEpubNavigationNode node) =>
+        node.sectionIndex ?? sectionOf(node.children.first);
+    List<ReaderEpubNavigationNode> arrange(
+      List<ReaderEpubNavigationNode> nodes,
+    ) {
+      final result = <ReaderEpubNavigationNode>[];
+      for (final n in nodes) {
+        if (n.children.isEmpty) {
+          result.add(n);
+        } else {
+          result.add(
+            ReaderEpubNavigationNode(
+              label: n.label,
+              chapterId: n.chapterId,
+              fragment: n.fragment,
+              sectionIndex: n.sectionIndex,
+              start: n.start,
+              end: n.end,
+              words: n.words,
+              continuations: n.continuations,
+              children: arrange(n.children),
+            ),
+          );
+        }
+      }
+      final ordinal = {for (final (i, n) in result.indexed) n: i};
+      result.sort((a, b) {
+        final order = sectionOf(b).compareTo(sectionOf(a));
+        return order != 0 ? order : ordinal[a]!.compareTo(ordinal[b]!);
+      });
+      return result;
+    }
+
+    return EpubChapterIndex._(arrange(roots), this).._chapterIds = _chapterIds;
   }
 
   final List<ReaderEpubNavigationNode> roots;
@@ -117,6 +165,15 @@ class EpubChapterIndex {
     int offset,
     int length,
   ) {
+    return (numberOf(node) + fraction(node, chapterId, offset, length)) / count;
+  }
+
+  double fraction(
+    ReaderEpubNavigationNode node,
+    String chapterId,
+    int offset,
+    int length,
+  ) {
     final first = node.chapterId == chapterId;
     final start = first ? node.start! : 0;
     final end = first ? node.end! : length;
@@ -126,9 +183,33 @@ class EpubChapterIndex {
     final part = first
         ? 0
         : node.continuations.indexWhere((i) => _chapterIds[i] == chapterId) + 1;
-    return (numberOf(node) +
-            (part + fraction) / (1 + node.continuations.length)) /
-        count;
+    return (part + fraction) / (1 + node.continuations.length);
+  }
+
+  ({int section, double fraction}) partAt(
+    ReaderEpubNavigationNode node,
+    double fraction,
+  ) {
+    final value = fraction.clamp(0.0, 1.0) * (node.continuations.length + 1);
+    final part = value.floor().clamp(0, node.continuations.length);
+    return (
+      section: part == 0 ? node.sectionIndex! : node.continuations[part - 1],
+      fraction: value - part,
+    );
+  }
+
+  int sourceAt(
+    ReaderEpubNavigationNode node,
+    int section,
+    double fraction,
+    int length,
+  ) {
+    final first = section == node.sectionIndex;
+    final start = first ? node.start! : 0;
+    final end = first ? node.end! : length;
+    // The end is exclusive. Never hand the next chapter's start to the slider.
+    if (end <= start) return start;
+    return start + ((end - start - 1) * fraction.clamp(0.0, 1.0)).round();
   }
 
   Map<int, String> _chapterIds = const {};
@@ -178,7 +259,7 @@ class EpubChapterIndex {
     final used = <(int, int)>{};
     int compare(_OutlineEntry a, _OutlineEntry b) {
       final order = a.section!.compareTo(b.section!);
-      return order != 0 ? order : (a.start ?? -1).compareTo(b.start ?? -1);
+      return order != 0 ? order : a.firstOffset.compareTo(b.firstOffset);
     }
 
     _OutlineEntry? visit(ReaderEpubNavigationNode node) {
@@ -190,11 +271,26 @@ class EpubChapterIndex {
       }
       entry.children.sort(compare);
       final first = entry.children.firstOrNull;
-      if (i != null && !sections[i].exclude && i != first?.section) {
+      if (i != null && !sections[i].exclude) {
         final offset = node.fragment == null
             ? 0
             : sections[i].offsets[node.fragment];
-        if (offset != null && used.add((i, offset))) {
+        // A parent and its child can target distinct parts of one file.
+        // Keep a preface, but don't turn a bare volume heading into a chapter.
+        bool hasBody(int start) {
+          if (first == null || first.section != i) return true;
+          if (start >= first.firstOffset) return false;
+          final prefix = sections[i].text
+              .substring(start, first.firstOffset)
+              .replaceAll(EpubSectionText._ignored, '');
+          final label = node.label.replaceAll(EpubSectionText._ignored, '');
+          final title = files[i].title.replaceAll(EpubSectionText._ignored, '');
+          return prefix.isNotEmpty &&
+              prefix != label &&
+              !(start == 0 && (prefix == title || prefix == title + label));
+        }
+
+        if (offset != null && hasBody(offset) && used.add((i, offset))) {
           entry.section = i;
           entry.start = offset;
         }

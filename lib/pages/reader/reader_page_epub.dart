@@ -34,7 +34,33 @@ extension _ReaderPageEpub on _ReaderPageState {
             : null)
       : _chapterLayout?.pages.length;
 
-  EpubChapterIndex? get _epubOutline => _epubDocument?.outline;
+  EpubChapterIndex? get _epubOutline => _epubDocument?.outline?.ordered(
+    ReaderChapterOrder.instance.isReversed(widget.bookId),
+  );
+
+  void _pinEpubTarget(int source) {
+    final layout = _chapterLayout;
+    if (_epubOutline == null || layout == null) return;
+    _textOffset = layout.displayOffsetForSource(source);
+    _epubTarget = (
+      id: _chapter.itemId,
+      offset: source,
+      scroll: _lastPosition,
+      page: _pageIndex,
+    );
+  }
+
+  int? _pinnedSource(String id, double scroll, int page) {
+    final target = _epubTarget;
+    if (target == null) return null;
+    if (target.id != id ||
+        (target.scroll - scroll).abs() > 0.5 ||
+        (_paged && page != target.page)) {
+      _epubTarget = null;
+      return null;
+    }
+    return target.offset;
+  }
 
   ReaderEpubNavigationNode? _epubEntryAt(String id, int offset) {
     final outline = _epubOutline;
@@ -44,9 +70,10 @@ extension _ReaderPageEpub on _ReaderPageState {
 
   ReaderEpubNavigationNode? get _currentEpubEntry {
     if (_epubOutline == null || _chapters.isEmpty) return null;
-    final offset = _nativeEpub && _epubPositionChapterId == _chapter.itemId
-        ? _epubPosition?.textOffset
-        : _chapterLayout?.sourceOffsetForDisplay(_textOffset);
+    if (_progressPreviewActive && _epubScrubEntry != null) {
+      return _epubScrubEntry;
+    }
+    final offset = _chapterLayout?.sourceOffsetForDisplay(_textOffset);
     return _epubEntryAt(_chapter.itemId, offset ?? 0);
   }
 
@@ -680,8 +707,25 @@ extension _ReaderPageEpub on _ReaderPageState {
       _epubPosition = position;
       _epubPositionChapterId = _chapter.itemId;
       _pageIndex = position.pageIndex;
-      _textOffset = layout.displayOffsetForSource(position.textOffset);
       _lastPosition = position.scroll;
+      final saved = first && _savedPosition?['chapterId'] == _chapter.itemId
+          ? (_savedPosition?['textOffset'] as int?)
+          : null;
+      final pinned = _pinnedSource(
+        _chapter.itemId,
+        position.scroll,
+        position.pageIndex,
+      );
+      if (saved != null &&
+          _epubOutline != null &&
+          saved >= position.textOffset &&
+          saved < position.endOffset) {
+        _pinEpubTarget(saved);
+      } else {
+        _textOffset = layout.displayOffsetForSource(
+          pinned ?? position.textOffset,
+        );
+      }
       _lastMaxScroll = position.maxScroll;
       _progressReady = true;
       _keepChapterEndAnchor = false;
@@ -935,14 +979,20 @@ extension _ReaderPageEpub on _ReaderPageState {
       if (current()) _recordDesktopJump(origin);
       return;
     }
-    await _goToEpubSection(chapterId, section, entry.fragment);
+    await _goToEpubSection(
+      chapterId,
+      section,
+      entry.fragment,
+      targetOffset: entry.start,
+    );
   }
 
   Future<void> _goToEpubSection(
     String chapterId,
     int section,
-    String? fragment,
-  ) async {
+    String? fragment, {
+    int? targetOffset,
+  }) async {
     final index = _chapters.indexWhere((item) => item.itemId == chapterId);
     if (index < 0 || section < 0 || section >= _epubDocument!.sections.length) {
       return;
@@ -952,6 +1002,7 @@ extension _ReaderPageEpub on _ReaderPageState {
     await WidgetsBinding.instance.endOfFrame;
     if (!await _awaitEpubReady(chapterId)) return;
     try {
+      final revision = ++_epubSeekRevision;
       await _epubController.command('goTo', {
         'section': section,
         if (fragment != null && fragment.isNotEmpty)
@@ -959,6 +1010,13 @@ extension _ReaderPageEpub on _ReaderPageState {
         else
           'offset': 0,
       });
+      if (targetOffset != null &&
+          mounted &&
+          revision == _epubSeekRevision &&
+          _chapter.itemId == chapterId) {
+        _setState(() => _pinEpubTarget(targetOffset));
+        await _persistProgress();
+      }
       _recordDesktopJump(origin);
     } on PlatformException catch (error) {
       if (mounted) _showMessage('本书链接定位失败：${error.message}');

@@ -209,7 +209,12 @@ extension _ReaderPageProgress on _ReaderPageState {
       if (_nativeEpub) return;
       if (!_paged && !joinedAnchor) {
         if (!_scrollController.hasClients) return;
+        final source = layout!.sourceOffsetForDisplay(_textOffset);
         _jumpScroll(restored.scroll);
+        if (_epubOutline != null) {
+          _captureScrollProgress();
+          _pinEpubTarget(source);
+        }
       }
       _setState(() => _progressReady = true);
       if (_appActive && !_sessionActive) {
@@ -384,7 +389,10 @@ extension _ReaderPageProgress on _ReaderPageState {
         ? layout?.maxScroll ?? 0
         : layout?.maxScroll ?? _scrollController.position.maxScrollExtent;
     if (updateTextOffset && layout != null) {
-      _textOffset = layout.textOffsetAtScroll(_lastPosition);
+      final pinned = _pinnedSource(_chapter.itemId, _lastPosition, _pageIndex);
+      _textOffset = pinned == null
+          ? layout.textOffsetAtScroll(_lastPosition)
+          : layout.displayOffsetForSource(pinned);
     }
   }
 
@@ -408,6 +416,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     _clearLocationHighlight();
     if (_settingsPreviewSourceOffset == null) {
       _setState(() {
+        _epubTarget = null;
         _pageIndex = page;
         _textOffset = _chapterLayout!.pages[page].start;
       });
@@ -550,7 +559,7 @@ extension _ReaderPageProgress on _ReaderPageState {
         await _prev(startAtEnd: true, fromGesture: _autoReadResumeAfterGesture);
       }
     } else {
-      await _next(fromGesture: _autoReadResumeAfterGesture);
+      await _next(fromGesture: _autoReadResumeAfterGesture, pageBoundary: true);
     }
   }
 
@@ -741,7 +750,10 @@ extension _ReaderPageProgress on _ReaderPageState {
     // Opening the reader at an audio checkpoint is not a new user move.
     // Keep the tie so an immediate return to audio still has the exact second.
     final saved = _savedPosition;
-    final sourceOffset = layout?.sourceOffsetForDisplay(offset) ?? offset;
+    final sourceOffset =
+        _pinnedSource(chapterId, position, _pageIndex) ??
+        layout?.sourceOffsetForDisplay(offset) ??
+        offset;
     final logical = _epubEntryAt(chapterId, sourceOffset);
     final previous = _listeningCheckpoint;
     if (createHistory) {
@@ -929,8 +941,14 @@ extension _ReaderPageProgress on _ReaderPageState {
     }
   }
 
-  Future<void> _next({bool fromGesture = false}) async {
-    if (!fromGesture && !_autoReadCommitting && _currentEpubEntry != null) {
+  Future<void> _next({
+    bool fromGesture = false,
+    bool pageBoundary = false,
+  }) async {
+    if (!pageBoundary &&
+        !fromGesture &&
+        !_autoReadCommitting &&
+        _currentEpubEntry != null) {
       return _selectLogicalChapter(_logicalIndex + 1);
     }
     final automatic = _autoReadCommitting;

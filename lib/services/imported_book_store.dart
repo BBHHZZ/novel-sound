@@ -1590,13 +1590,27 @@ List<ReaderEpubNavigationNode> _parseEpubNavigation({
 }) {
   final sectionByPath = <String, int>{};
   List<ReaderEpubNavigationNode> unverifiedNav = const [];
-  bool usable(ReaderEpubNavigationNode node) {
-    final i = node.sectionIndex;
-    return (i != null &&
-            !sectionText[i].exclude &&
-            (node.fragment == null ||
-                sectionText[i].offsets.containsKey(node.fragment))) ||
-        node.children.any(usable);
+  // A working cover link alone must not mask broken body fragments.
+  ({int targets, bool broken}) coverage(List<ReaderEpubNavigationNode> tree) {
+    final targets = <(int, int)>{};
+    var broken = false;
+    void visit(ReaderEpubNavigationNode node) {
+      final i = node.sectionIndex;
+      if (i != null && !sectionText[i].exclude) {
+        final offset = node.fragment == null
+            ? 0
+            : sectionText[i].offsets[node.fragment];
+        if (offset == null) {
+          broken = true;
+        } else if (!sectionText[i].cover) {
+          targets.add((i, offset));
+        }
+      }
+      node.children.forEach(visit);
+    }
+
+    tree.forEach(visit);
+    return (targets: targets.length, broken: broken);
   }
 
   for (var index = 0; index < sections.length; index++) {
@@ -1629,7 +1643,8 @@ List<ReaderEpubNavigationNode> _parseEpubNavigation({
             depth: 0,
             visited: () => ++visited,
           );
-          if (tree.any(usable)) return tree;
+          final nav = coverage(tree);
+          if (nav.targets > 0 && !nav.broken) return tree;
           unverifiedNav = tree;
         }
       } catch (_) {
@@ -1660,7 +1675,7 @@ List<ReaderEpubNavigationNode> _parseEpubNavigation({
     final navMap = _firstElement(ncx, 'navMap');
     if (navMap == null) return unverifiedNav;
     var visited = 0;
-    return _parseEpubNcxNavigationPoints(
+    final tree = _parseEpubNcxNavigationPoints(
       navMap,
       ncxPath,
       sectionByPath,
@@ -1668,6 +1683,16 @@ List<ReaderEpubNavigationNode> _parseEpubNavigation({
       depth: 0,
       visited: () => ++visited,
     );
+    final nav = coverage(unverifiedNav);
+    final ncxQuality = coverage(tree);
+    return unverifiedNav.isEmpty ||
+            ncxQuality.targets > nav.targets ||
+            (nav.broken &&
+                !ncxQuality.broken &&
+                ncxQuality.targets > 0 &&
+                ncxQuality.targets == nav.targets)
+        ? tree
+        : unverifiedNav;
   } catch (_) {
     return unverifiedNav;
   }

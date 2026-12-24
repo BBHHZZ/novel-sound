@@ -415,9 +415,7 @@ extension _ReaderPageListeningLaunch on _ReaderPageState {
           _epubPositionChapterId != _chapter.itemId) {
         return (startMs: null, textId: null);
       }
-      final offset = layout.displayOffsetForSource(
-        _epubPosition?.textOffset ?? 0,
-      );
+      final offset = _textOffset;
       final end = layout.displayOffsetForSource(
         _epubPosition?.endOffset ?? layout.sourceTextLength,
         bias: TextBoundaryBias.end,

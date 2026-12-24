@@ -324,10 +324,15 @@ class NarrationRoles {
 
   String get _bookKey => 'tts_roles_v1_$bookId';
   String get _voiceKey => 'tts_cast_v1_${jsonEncode([bookId, engine])}';
-  String get _lineKey =>
-      'tts_lines_v1_${sha256.convert(utf8.encode(jsonEncode([bookId, chapterId, text])))}';
+  String _linesFor(String id, String body) =>
+      'tts_lines_v1_${sha256.convert(utf8.encode(jsonEncode([bookId, id, body])))}';
+  String get _lineKey => _linesFor(chapterId, text);
 
-  Future<void> load() async {
+  Future<void> load({
+    String? originalId,
+    String? originalText,
+    int originalOffset = 0,
+  }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       enabled = prefs.getBool(_bookKey) ?? false;
@@ -345,13 +350,32 @@ class NarrationRoles {
           remembered.clear();
         }
       }
-      final saved = jsonDecode(prefs.getString(_lineKey) ?? '{}');
+      var raw = prefs.getString(_lineKey);
+      Map<int, int>? remap;
+      // Before EPUB splitting, manual edits were keyed by the whole file.
+      // Inherit only exact matching ranges until this chapter has its own edits.
+      if (raw == null && originalId != null && originalText != null) {
+        raw = prefs.getString(_linesFor(originalId, originalText));
+        if (raw != null && originalText != text) {
+          final local = {
+            for (final (i, line) in lines.indexed)
+              (originalOffset + line.start, originalOffset + line.end): i,
+          };
+          remap = {};
+          for (final (i, line) in _dialogues(originalText).indexed) {
+            final index = local[(line.start, line.end)];
+            if (index != null) remap[i] = index;
+          }
+        }
+      }
+      final saved = jsonDecode(raw ?? '{}');
       if (saved is! Map) return;
       for (final key in ['manual', 'inferred']) {
         final map = saved[key];
         if (map is! Map) continue;
         for (final entry in map.entries) {
-          final i = int.tryParse(entry.key.toString());
+          final old = int.tryParse(entry.key.toString());
+          final i = remap == null ? old : remap[old];
           if (i != null &&
               i >= 0 &&
               i < lines.length &&

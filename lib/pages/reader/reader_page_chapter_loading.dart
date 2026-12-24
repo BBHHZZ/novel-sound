@@ -594,6 +594,9 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
     _aiPreviewSourceStart = null;
     _aiPreviewSourceEnd = null;
     final generation = ++_loadGeneration;
+    ++_epubSeekRevision;
+    _epubTarget = null;
+    _epubScrubEntry = null;
     _replacementCancellation?.cancel();
     ++_replacementGeneration;
     final chapter = _chapter;
