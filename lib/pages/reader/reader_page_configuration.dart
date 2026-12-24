@@ -256,8 +256,9 @@ class _ReaderPageProgressControlState
       color: widget.preset.paletteOf(context).mutedTextColor,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final labelScaler = MediaQuery.textScalerOf(context)
-        .clamp(maxScaleFactor: 1.35);
+    final labelScaler = MediaQuery.textScalerOf(
+      context,
+    ).clamp(maxScaleFactor: 1.35);
     return LayoutBuilder(
       builder: (context, constraints) {
         final showPrefix = constraints.maxWidth >= 190;

@@ -207,8 +207,9 @@ class _AiFeedbackManagePageState extends State<AiFeedbackManagePage> {
 
   void _snack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _chapterLabel(String chapterId) {
