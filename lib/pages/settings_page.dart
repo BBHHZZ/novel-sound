@@ -68,6 +68,7 @@ import '../l10n/app_localizations.dart';
 import '../services/app_locale_service.dart';
 import 'language_settings_page.dart';
 import 'theme_page.dart';
+import 'appearance_page.dart';
 import 'reader_preferences_page.dart';
 import 'ai_reading/settings/ai_settings_page.dart';
 
@@ -178,6 +179,23 @@ class _SettingsPageState extends State<SettingsPage> {
           SettingsCategorySection(
             title: '主题与语言',
             items: [
+              SettingsItem(
+                icon: CupertinoIcons.paintbrush_fill,
+                title: '外观定制',
+                subtitle: '主题管理、配色、背景与字体',
+                keywords: const [
+                  '自定义颜色',
+                  '组件材质',
+                  '液态玻璃',
+                  '切换图标',
+                  '字体大小',
+                  '界面字体',
+                ],
+                onTap: (context, _) => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const AppearancePage()),
+                ),
+              ),
               _themeModeItem(),
               SettingsItem(
                 icon: CupertinoIcons.paintbrush,

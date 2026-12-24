@@ -315,6 +315,7 @@ class _ClassicShellDockState extends State<ClassicShellDock> {
     final glassDark = palette.dark || widget.overVideo;
     final eink = einkModeNotifier.value;
     final oled = oledActive();
+    final allowBlur = PerformanceScope.of(context).blur;
     final surfaceColor = eink
         ? Colors.white
         : palette.custom != null && !widget.overVideo
@@ -409,7 +410,7 @@ class _ClassicShellDockState extends State<ClassicShellDock> {
     final bar = Container(
       key: const ValueKey('classic-dock-surface'),
       decoration: ShapeDecoration(
-        color: surfaceColor,
+        color: allowBlur ? surfaceColor : surfaceColor.withValues(alpha: 1),
         shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
       ),
       foregroundDecoration: ShapeDecoration(
@@ -462,7 +463,7 @@ class _ClassicShellDockState extends State<ClassicShellDock> {
                       eink ||
                           (widget.showDrama && widget.selectedIndex == 1) ||
                           oled ||
-                          !PerformanceScope.of(context).blur ||
+                          !allowBlur ||
                           usesSoftwareGpuRendering
                       ? bar
                       : BackdropFilter(
