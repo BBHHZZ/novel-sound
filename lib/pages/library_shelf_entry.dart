@@ -364,6 +364,13 @@ int? _unreadCount(
           ? total - 1 - cached.sourceIndex
           : cached.sourceIndex;
     }
+    // A reversed index moves when the source appends chapters. Wait for
+    // a matching catalogue instead of guessing from a newer count.
+    if (ReaderChapterOrder.instance.isReversed(item.id) &&
+        cached?.total != total &&
+        (_chapterCountOf(history) ?? cached?.total) != total) {
+      return null;
+    }
     final legacy = history['chapterIndex'];
     if (episode == null && legacy is int && legacy >= 0) episode = legacy;
     // 仅导入书架也会生成时间为零的历史占位。未解析的阅读锚点不能当作未读。

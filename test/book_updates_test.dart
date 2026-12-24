@@ -1,3 +1,4 @@
+import 'package:fqapp/services/reader_chapter_order.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -192,6 +193,48 @@ void main() {
       await pumpReaderAndSettle(tester);
       expect(find.text('81'), findsNothing);
       expect(find.text('0'), findsNothing);
+    });
+
+    testWidgets('倒序读至末章后仅更新章数不误报未读', (tester) async {
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      setSingleChapterPrefs({
+        'shelfLayout': 'grid',
+        'shelfShowUnreadCount': true,
+      });
+      await tester.runAsync(() async {
+        await ReaderChapterOrder.instance.setReversed(_book.id, true);
+        await ShelfStore.instance.add(_book);
+        await LibraryStore.instance.addHistory({
+          'id': _book.id,
+          'kind': 'book',
+          'title': _book.title,
+          'chapterId': '1',
+          'episode': 2,
+          'chapterCount': 3,
+          'progress': 1.0,
+        });
+      });
+      final cache = MemoryChapterCache();
+      await cache.saveBook(
+        CachedBook(id: _book.id, title: _book.title, chapters: _chapters),
+      );
+      await pumpReaderWidget(
+        tester,
+        MaterialApp(
+          home: LibraryPage(
+            cacheStore: cache,
+            connectivity: () async => (online: true, metered: false),
+            chapterCountLoader: (_) async => 4,
+          ),
+        ),
+      );
+      await pumpReaderAndSettle(tester);
+      expect(ReaderChapterOrder.instance.isReversed(_book.id), isTrue);
+      expect(
+        find.text('1'),
+        findsNothing,
+        reason: 'A still last in DCBA order',
+      );
     });
 
     testWidgets('未读角标用缓存目录的章节 ID 校正前插章节', (tester) async {
