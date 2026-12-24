@@ -439,7 +439,13 @@ class ChapterDownload extends ValueNotifier<ChapterDownloadState> {
           continue;
         }
         final error = ahead.error;
-        if (error != null && (offline == null || previous == null)) throw error;
+        // The reader may have saved a complete chapter while this request
+        // was failing. Use the same cache hit we would accept at prefetch.
+        if (error != null &&
+            (previous == null ||
+                (offline == null && previous.needsImageRefresh()))) {
+          throw error;
+        }
         final refresh =
             ahead.content == null &&
             error == null &&
