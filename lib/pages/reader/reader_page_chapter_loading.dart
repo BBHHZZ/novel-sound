@@ -33,7 +33,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
     // An empty body shows the recovery actions instead of mounting a pager.
     // No animation callback will arrive to release the outgoing page.
     if (_chapterTurnRequest != null && result.bodyIsEmpty(_chapter.title)) {
-      _finishChapterTurn();
+      _chapterTurnRequest = null;
     }
   }
 
@@ -637,8 +637,6 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       _requestedStartAtEnd = startAtEnd;
       _sessionActive = false;
       _chapterTurnRequest = chapterTurn;
-      _pendingTurnIdeas = null;
-      _pendingTurnUnderlines = null;
       // Keep sliced work that still belongs to a neighbour of the chapter we
       // are moving to; only drop what can no longer be used.
       _prunePrebuildForCurrentChapter();
@@ -1203,6 +1201,9 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
     final loadGeneration = _loadGeneration;
     final replacement =
         preparedReplacement ?? await _replaceContent(content, chapter.title);
+    // An initial, sliced layout can be superseded immediately. Once the
+    // pager is visible, swapping it mid-turn would replay the outgoing page.
+    if (_chapterLayout != null) await _waitForPageTurns(loadGeneration);
     if (!mounted ||
         _editedChapterText(chapter.itemId) != null ||
         generation != _replacementGeneration ||
@@ -1236,7 +1237,9 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       _chapterContent = content;
       _applyChapterReplacement(replacement);
       _selection = null;
-      _chapterLayout = null;
+      // Keep the last committed page visible until the refreshed layout is
+      // ready. A null layout mode prevents reusing its measurements.
+      if (!_paged) _chapterLayout = null;
       _layoutMode = null;
       _needsRestore = true;
       _progressReady = false;

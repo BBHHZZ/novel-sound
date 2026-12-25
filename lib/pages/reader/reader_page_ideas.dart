@@ -98,6 +98,7 @@ extension _ReaderPageIdeas on _ReaderPageState {
       if (!mounted || generation != _loadGeneration) return;
       final ideas = await (loader ?? _defaultIdeas)(chapter.itemId);
       result = ideas;
+      await _waitForPageTurns(generation);
       if (!mounted || generation != _loadGeneration) return;
       if (!_paragraphCommentsEnabled) return;
       if (chapter.itemId != _chapters[_index].itemId) return;
@@ -110,12 +111,6 @@ extension _ReaderPageIdeas on _ReaderPageState {
       _ideasCache[cacheKey] = (version: chapter.version, ideas: ideas);
       while (_ideasCache.length > 12) {
         _ideasCache.remove(_ideasCache.keys.first);
-      }
-      if (_chapterTurnRequest != null) {
-        // A boundary animation is mid-flight. Re-measuring the layout now
-        // would swallow it; the result is applied when the turn completes.
-        _pendingTurnIdeas = ideas;
-        return;
       }
       _setState(() {
         _ideas = ideas;

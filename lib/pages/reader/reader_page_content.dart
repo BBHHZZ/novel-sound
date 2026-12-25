@@ -305,6 +305,8 @@ extension _ReaderPageContent on _ReaderPageState {
         child: Stack(
           fit: StackFit.expand,
           children: [
+            // Filter the paper as well as the text, just like the live page.
+            ColoredBox(color: _contentBackgroundColor),
             ReaderPageContent(
               page: chapterTurn.page,
               spec: chapterTurn.spec,

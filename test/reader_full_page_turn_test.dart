@@ -6,10 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:fqapp/models/chapter_ideas.dart';
 import 'package:fqapp/models/media_item.dart';
 import 'package:fqapp/models/text_replacement_rule.dart';
 import 'package:fqapp/pages/reader_page.dart';
+import 'package:fqapp/services/chapter_text_formatter.dart';
 import 'package:fqapp/services/reader_preferences.dart';
+import 'package:fqapp/services/reader_underline_store.dart';
 import 'package:fqapp/services/text_replacement_store.dart';
 import 'package:fqapp/widgets/reader/reader_page_curl.dart';
 import 'package:fqapp/widgets/reader/reader_page_ripple.dart';
@@ -18,6 +21,33 @@ import 'package:fqapp/widgets/reader/reader_status_bar.dart';
 import 'support/fakes.dart';
 import 'support/pump_until.dart';
 import 'support/reader_settings_nav.dart';
+
+class _DelayedUnderlines extends ReaderUnderlineStore {
+  final ready = Completer<void>();
+
+  @override
+  Future<Map<String, ReaderUnderline>> load(
+    String bookId,
+    String chapterId,
+  ) async {
+    if (chapterId != 'c-2') return {};
+    await ready.future;
+    final mark = ReaderUnderline(
+      bookId: bookId,
+      chapterId: chapterId,
+      paraIndex: 2,
+      blockIndex: 2,
+      text: '第二章的第2段，山中的回信。',
+    );
+    return {mark.key: mark};
+  }
+
+  @override
+  Future<List<ReaderRangeUnderline>> loadRanges(
+    String bookId,
+    String chapterId,
+  ) async => [];
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -49,6 +79,8 @@ void main() {
     int paragraphsPerChapter = 60,
     Map<String, Object> preferences = const {},
     ChapterTextLoader? chapterLoader,
+    ChapterIdeasLoader? ideasLoader,
+    ReaderUnderlineStore? underlineStore,
     MemoryChapterCache? chapterCache,
     List<TextReplacementRule> rules = const [],
     bool disableAnimations = false,
@@ -97,6 +129,8 @@ void main() {
           startIndex: 0,
           readerStore: MemoryReaderStore(),
           chapterCache: chapterCache ?? MemoryChapterCache(),
+          ideasLoader: ideasLoader,
+          underlineStore: underlineStore,
           replacementStore: replacements,
           chapterLoader:
               chapterLoader ??
@@ -300,6 +334,7 @@ void main() {
         expect((active as ReaderFullPageChapterTurn).style, style);
         // Shader snapshots finish on the raster thread outside the fake clock.
         if (style.usesPageShader) {
+          var paintedShader = false;
           for (
             var frame = 0;
             frame < 180 && overlayFinder.evaluate().isNotEmpty;
@@ -309,7 +344,16 @@ void main() {
               () => Future<void>.delayed(const Duration(milliseconds: 10)),
             );
             await tester.pump(const Duration(milliseconds: 50));
+            if (active.animation.value > 0 && active.animation.value < 1) {
+              // A failed shader capture still completes via FadeTransition.
+              tester.element(find.byType(ReaderPageRipple)).visitChildElements((
+                child,
+              ) {
+                if (child.widget is CustomPaint) paintedShader = true;
+              });
+            }
           }
+          expect(paintedShader, isTrue, reason: '${style.label} 应实际绘制着色器');
         }
         await pumpReaderAndSettle(tester);
         await turn;
@@ -354,6 +398,123 @@ void main() {
     await turn;
     expect(overlayFinder, findsNothing);
     expect(find.textContaining('第二章的正文终于加载完成了'), findsOneWidget);
+  });
+
+  testWidgets('负亮度下跨章慢加载的等待帧与翻页前保持一致', (tester) async {
+    final next = Completer<String>();
+    await pumpFullPageReader(
+      tester,
+      style: ReaderPageTurnStyle.curl,
+      preferences: const {'reader_negative_brightness': 0.45},
+      chapterLoader: (chapter) async =>
+          chapter.itemId == 'c-1' ? '第一章的末页。' : next.future,
+    );
+    final screen = find.byKey(screenKey);
+    final before = tester
+        .renderObject<RenderRepaintBoundary>(screen)
+        .toImageSync();
+    addTearDown(before.dispose);
+    final pager = find.byType(ReaderPagedView);
+    final turn = tester.state<ReaderPagedViewState>(pager).turnPage(1);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(pager, findsNothing);
+    await expectLater(screen, matchesReferenceImage(before));
+    next.complete('第二章的正文。');
+    await pumpUntilFound(tester, pager);
+    await expectLater(screen, matchesReferenceImage(before));
+    await pumpReaderAndSettle(tester);
+    await turn;
+    expect(overlayFinder, findsNothing);
+  });
+
+  testWidgets('跨章动画中刷新长章缓存不卸载分页器或重播旧页', (tester) async {
+    final cache = MemoryChapterCache();
+    cache.content['full-page-turn-test'] = {'c-2': '第二章的旧缓存。'};
+    final refresh = Completer<String>();
+    await pumpFullPageReader(
+      tester,
+      style: ReaderPageTurnStyle.curl,
+      preferences: const {'reader_neighbor_chapter_prefetch_count': 0},
+      chapterCache: cache,
+      chapterLoader: (chapter) async =>
+          chapter.itemId == 'c-1' ? '第一章的末页。' : refresh.future,
+    );
+    final pager = find.byType(ReaderPagedView);
+    final turn = tester.state<ReaderPagedViewState>(pager).turnPage(1);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final incoming = tester.state<ReaderPagedViewState>(pager);
+    final controller = tester
+        .widget<ReaderPagedView>(pager)
+        .fullPageTurnController!;
+    final animation = (controller.state as ReaderFullPageChapterTurn).animation;
+    final before = animation.value;
+    expect(before, inExclusiveRange(0, 1));
+    refresh.complete('第二章刷新的新正文。\n${'山中的回信，正在分片排版。\n' * 1800}');
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.state<ReaderPagedViewState>(pager), same(incoming));
+    expect(animation.value, greaterThan(before));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(overlayFinder, findsNothing);
+    expect(pager, findsOneWidget);
+    await pumpReaderAndSettle(tester);
+    await turn;
+    expect(tester.state<ReaderPagedViewState>(pager), same(incoming));
+    expect(find.textContaining('第二章刷新的新正文'), findsOneWidget);
+    expect(overlayFinder, findsNothing);
+  });
+
+  testWidgets('跨章连翻遇到延迟段评和划线时保留排队操作', (tester) async {
+    final ideas = Completer<ChapterIdeas>();
+    final underlines = _DelayedUnderlines();
+    await pumpFullPageReader(
+      tester,
+      style: ReaderPageTurnStyle.curl,
+      preferences: const {'reader_neighbor_chapter_prefetch_count': 0},
+      chapterLoader: (chapter) async => chapter.itemId == 'c-1'
+          ? '第一章的末页。'
+          : parseChapterContent(
+              List.generate(
+                60,
+                (i) => '<p idx="$i">第二章的第$i段，山中的回信。</p>',
+              ).join(),
+            ).toCacheText(),
+      ideasLoader: (id) async =>
+          id == 'c-1' ? ChapterIdeas.empty : ideas.future,
+      underlineStore: underlines,
+    );
+    final pager = find.byType(ReaderPagedView);
+    final state = tester.state<ReaderPagedViewState>(pager);
+    final turn = state.turnPage(1);
+    unawaited(state.turnPage(1));
+    await tester.pump();
+    await pumpUntilFound(tester, pager);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.state<ReaderPagedViewState>(pager).pendingTurnDirections, [
+      1,
+    ]);
+    ideas.complete(
+      const ChapterIdeas(paragraphs: [ParagraphIdeas(paraIndex: 1, count: 17)]),
+    );
+    underlines.ready.complete();
+    await pumpReaderAndSettle(tester);
+    await turn;
+    expect(tester.takeException(), isNull);
+    final current = tester.widget<ReaderPagedView>(pager);
+    expect(current.pageIndex, 1);
+    expect(
+      current.layout.blocks.any((block) => block.bubbleCount == 17),
+      isTrue,
+    );
+    expect(
+      current.layout.blocks.any(
+        (block) => block.paraIndex == 2 && block.underlined,
+      ),
+      isTrue,
+    );
+    expect(overlayFinder, findsNothing);
   });
 
   testWidgets('跨章分片排版中刷新缓存后自动恢复并显示新正文', (tester) async {
@@ -436,6 +597,40 @@ void main() {
     await pumpReaderAndSettle(tester);
     expect(tester.widget<ReaderStatusBar>(status).chapterIndex, 1);
     expect(find.textContaining('第二章的滚动正文'), findsOneWidget);
+  });
+
+  testWidgets('跨章等待时启动滚动式自动阅读，停止后不重播旧章', (tester) async {
+    final next = Completer<String>();
+    await pumpFullPageReader(
+      tester,
+      style: ReaderPageTurnStyle.curl,
+      preferences: const {
+        'reader_auto_read_page_mode': 'scroll',
+        'reader_scroll_chapter_mode': 'replace',
+      },
+      chapterLoader: (chapter) async =>
+          chapter.itemId == 'c-1' ? '第一章的末页。' : next.future,
+    );
+    final pager = find.byType(ReaderPagedView);
+    final turn = tester.state<ReaderPagedViewState>(pager).turnPage(1);
+    await tester.pump();
+    await tester.tapAt(fullRect.center);
+    await pumpReaderAndSettle(tester);
+    await tester.tap(find.byKey(const ValueKey('reader-classic-auto-entry')));
+    await tester.pump();
+    next.complete('第二章自动阅读。\n${'山中的回信。\n' * 60}');
+    await pumpUntilFound(tester, find.textContaining('第二章自动阅读'));
+    await turn;
+    expect(find.textContaining('第二章自动阅读'), findsOneWidget);
+    expect(pager, findsNothing);
+    await tester.binding.handlePopRoute();
+    await pumpUntilFound(tester, pager);
+    expect(tester.widget<ReaderPagedView>(pager).chapterTurn, isNull);
+    expect(overlayFinder, findsNothing);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    await pumpReaderAndSettle(tester);
+    expect(find.textContaining('第二章自动阅读'), findsOneWidget);
   });
 
   for (final disabled in [false, true]) {

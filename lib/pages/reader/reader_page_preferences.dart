@@ -10,6 +10,12 @@ extension _ReaderPagePreferences on _ReaderPageState {
 
   bool get _paged => _effectivePageMode == ReaderPageMode.paged;
 
+  // Both settings and auto-read can remove the pager that would complete
+  // a chapter turn. A later return to paging must not replay it.
+  void _cancelTurnIfScrolling() {
+    if (!_paged) _chapterTurnRequest = null;
+  }
+
   bool get _ownsDesktopShell =>
       isWindowsDesktop &&
       mounted &&
@@ -645,8 +651,7 @@ extension _ReaderPagePreferences on _ReaderPageState {
     _setState(() {
       if (joinChanged) _chapterLayout = null;
       _preferences = preferences.normalized();
-      // Scrolling removes the pager that would complete the chapter turn.
-      if (!_paged && _chapterTurnRequest != null) _finishChapterTurn();
+      _cancelTurnIfScrolling();
       if (_preferences.themePreset != ReaderThemePreset.dark) {
         _dayTheme = _preferences.themePreset;
       }
@@ -655,7 +660,6 @@ extension _ReaderPagePreferences on _ReaderPageState {
       if (commentsChanged && !_preferences.showParagraphBubbles) {
         // 段评开关关闭：丢掉已加载段评和预取缓存，加载/预取/重排分支随开关跳过。
         _ideas = ChapterIdeas.empty;
-        _pendingTurnIdeas = null;
         _ideasCache.clear();
         ++_ideasRevision;
       }
