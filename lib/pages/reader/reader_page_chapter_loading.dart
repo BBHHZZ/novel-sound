@@ -728,15 +728,16 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
         _showMessage('本章替换失败，已显示原文：${replacement.error}');
       }
       unawaited(_prefetchAround(_index));
-      if (_paragraphCommentsEnabled) {
-        unawaited(_loadIdeas(chapter, generation));
-      }
-      unawaited(_loadUnderlines());
+      // Register the cache upgrade before ideas can request the same chapter.
       if (!loaded.fetched && content.needsRefresh()) {
         unawaited(
           _refreshCachedChapterWithImages(chapter, content, generation),
         );
       }
+      if (_paragraphCommentsEnabled) {
+        unawaited(_loadIdeas(chapter, generation));
+      }
+      unawaited(_loadUnderlines());
     } catch (e) {
       if (!mounted || generation != _loadGeneration) return;
       _stopAutoTurn();

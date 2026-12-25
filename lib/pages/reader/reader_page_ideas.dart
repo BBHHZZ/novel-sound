@@ -89,11 +89,14 @@ extension _ReaderPageIdeas on _ReaderPageState {
       // for the network behind its back.
       return;
     }
-    // Only the production path asks the server for the switch; an injected
-    // loader is authoritative and must not pay an extra round trip.
+    // An upgrade also fetches paragraph IDs. Remember it before awaiting ideas
+    // or page turns: a fast offline failure can already have left the map.
+    final upgrading = _chapterRefreshes.containsKey(chapter.itemId);
     ChapterIdeas? result;
     var failed = false;
     try {
+      // Only the production path asks the server for the switch; an injected
+      // loader is authoritative and must not pay an extra round trip.
       if (loader == null && !await _commentsAllowedByServer()) return;
       if (!mounted || generation != _loadGeneration) return;
       final ideas = await (loader ?? _defaultIdeas)(chapter.itemId);
@@ -119,7 +122,8 @@ extension _ReaderPageIdeas on _ReaderPageState {
       // Note: Old image-aware caches can still lack paragraph ids. Refresh
       // only when ideas need them; never fabricate ids from display order.
       // .agents/notes/implemented/feature/2026-09-11-reader-paragraph-bubble.md
-      if (!_chapterContent.paragraphIdsChecked &&
+      if (!upgrading &&
+          !_chapterContent.paragraphIdsChecked &&
           ideas.paragraphs.any((paragraph) => paragraph.showsBubble)) {
         unawaited(_refreshCachedChapter(chapter));
       }
