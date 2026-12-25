@@ -603,29 +603,31 @@ extension _ReaderPageProgress on _ReaderPageState {
   /// shows through. The chapter switch itself was already committed.
   void _onChapterTurnCompleted(ReaderChapterTurn turn) {
     if (!mounted || !identical(_chapterTurnRequest, turn)) return;
+    _setState(_finishChapterTurn);
+  }
+
+  void _finishChapterTurn() {
     final pendingIdeas = _pendingTurnIdeas;
     final pendingUnderlines = _pendingTurnUnderlines;
+    _chapterTurnRequest = null;
     _pendingTurnIdeas = null;
     _pendingTurnUnderlines = null;
-    _setState(() {
-      _chapterTurnRequest = null;
-      if (pendingIdeas != null) {
-        _ideas = pendingIdeas;
-        ++_ideasRevision;
-      }
-      if (pendingUnderlines != null) {
-        final underlinesChanged =
-            !setEquals(_underlines, pendingUnderlines.ids) ||
-            !mapEquals(
-              _paragraphUnderlineColors,
-              pendingUnderlines.paragraphColors,
-            );
-        _underlines = pendingUnderlines.ids;
-        _paragraphUnderlineColors = pendingUnderlines.paragraphColors;
-        _rangeUnderlines = pendingUnderlines.ranges;
-        if (underlinesChanged) ++_underlineRevision;
-      }
-    });
+    if (pendingIdeas != null) {
+      _ideas = pendingIdeas;
+      ++_ideasRevision;
+    }
+    if (pendingUnderlines != null) {
+      final underlinesChanged =
+          !setEquals(_underlines, pendingUnderlines.ids) ||
+          !mapEquals(
+            _paragraphUnderlineColors,
+            pendingUnderlines.paragraphColors,
+          );
+      _underlines = pendingUnderlines.ids;
+      _paragraphUnderlineColors = pendingUnderlines.paragraphColors;
+      _rangeUnderlines = pendingUnderlines.ranges;
+      if (underlinesChanged) ++_underlineRevision;
+    }
   }
 
   Future<void> _maybeAiPrefetch() async {

@@ -645,6 +645,8 @@ extension _ReaderPagePreferences on _ReaderPageState {
     _setState(() {
       if (joinChanged) _chapterLayout = null;
       _preferences = preferences.normalized();
+      // Scrolling removes the pager that would complete the chapter turn.
+      if (!_paged && _chapterTurnRequest != null) _finishChapterTurn();
       if (_preferences.themePreset != ReaderThemePreset.dark) {
         _dayTheme = _preferences.themePreset;
       }

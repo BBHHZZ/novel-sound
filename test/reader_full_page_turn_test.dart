@@ -1,17 +1,23 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fqapp/models/media_item.dart';
+import 'package:fqapp/models/text_replacement_rule.dart';
 import 'package:fqapp/pages/reader_page.dart';
 import 'package:fqapp/services/reader_preferences.dart';
+import 'package:fqapp/services/text_replacement_store.dart';
 import 'package:fqapp/widgets/reader/reader_page_curl.dart';
+import 'package:fqapp/widgets/reader/reader_page_ripple.dart';
 import 'package:fqapp/widgets/reader/reader_paged_view.dart';
 import 'package:fqapp/widgets/reader/reader_status_bar.dart';
 import 'support/fakes.dart';
+import 'support/pump_until.dart';
+import 'support/reader_settings_nav.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,6 +36,7 @@ void main() {
   const screenSize = Size(400, 800);
   const safePadding = EdgeInsets.only(top: 32, bottom: 24);
   final fullRect = Offset.zero & screenSize;
+  const screenKey = ValueKey('reader-test-screen');
   final overlayFinder = find.byKey(
     const ValueKey('reader-full-page-turn-overlay'),
   );
@@ -40,13 +47,30 @@ void main() {
     required ReaderPageTurnStyle style,
     int chapterCount = 2,
     int paragraphsPerChapter = 60,
+    Map<String, Object> preferences = const {},
+    ChapterTextLoader? chapterLoader,
+    MemoryChapterCache? chapterCache,
+    List<TextReplacementRule> rules = const [],
+    bool disableAnimations = false,
   }) async {
+    if (disableAnimations) {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+    }
     SharedPreferences.setMockInitialValues({
       'reader_page_mode': 'paged',
       'reader_page_turn_style': style.name,
       'reader_info_mode': 'detailed',
       'reader_show_reading_info': true,
+      ...preferences,
     });
+    final replacements = TextReplacementStore();
+    if (rules.isNotEmpty) {
+      await replacements.save(enabled: true, rules: rules);
+    }
     await tester.binding.setSurfaceSize(screenSize);
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final chapters = [
@@ -64,7 +88,7 @@ void main() {
           data: MediaQuery.of(
             context,
           ).copyWith(padding: safePadding, viewPadding: safePadding),
-          child: child!,
+          child: RepaintBoundary(key: screenKey, child: child),
         ),
         home: ReaderPage(
           bookId: 'full-page-turn-test',
@@ -72,12 +96,17 @@ void main() {
           chapters: chapters,
           startIndex: 0,
           readerStore: MemoryReaderStore(),
-          chapterCache: MemoryChapterCache(),
-          chapterLoader: (chapter) async => List.generate(
-            paragraphsPerChapter,
-            (index) =>
-                '${chapter.title} 第$index段：清晨的风从窗边吹来，带着山间草木的清香，林舟推开木窗望向远山。',
-          ).join('\n\n'),
+          chapterCache: chapterCache ?? MemoryChapterCache(),
+          replacementStore: replacements,
+          chapterLoader:
+              chapterLoader ??
+              (chapter) async => List.generate(
+                paragraphsPerChapter,
+                // Different line lengths distinguish chapters even in the test font.
+                (index) => chapter.itemId == 'c-2'
+                    ? '${chapter.title} 第$index段：雨停了。'
+                    : '${chapter.title} 第$index段：清晨的风从窗边吹来，带着山间草木的清香，林舟推开木窗望向远山。',
+              ).join('\n\n'),
         ),
       ),
     );
@@ -230,6 +259,251 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  for (final style in ReaderPageTurnStyle.values) {
+    if (style == ReaderPageTurnStyle.none) continue;
+    testWidgets('系统关闭动画时${style.label}双向跨章首帧保留旧页', (tester) async {
+      if (style.usesPageShader) {
+        await tester.runAsync(() => ReaderPageRipple.preload(style));
+      }
+      await pumpFullPageReader(
+        tester,
+        style: style,
+        paragraphsPerChapter: 2,
+        disableAnimations: true,
+      );
+      final screen = find.byKey(screenKey);
+      final pager = find.byType(ReaderPagedView);
+      final status = find.byType(ReaderStatusBar);
+      for (final direction in [1, -1]) {
+        final before = tester
+            .renderObject<RenderRepaintBoundary>(screen)
+            .toImageSync();
+        addTearDown(before.dispose);
+        final oldIndex = tester.widget<ReaderStatusBar>(status).chapterIndex;
+        final turn = tester
+            .state<ReaderPagedViewState>(pager)
+            .turnPage(direction);
+        // Check the frame before the pager's post-frame notification reaches
+        // the full-page overlay. The next pump already paints the animation.
+        await tester.pump();
+        final incoming = tester.widget<ReaderPagedView>(pager);
+        expect(incoming.chapterTurn?.direction, direction);
+        expect(overlayFinder, findsOneWidget);
+        expect(tester.getRect(overlayFinder), fullRect);
+        await expectLater(screen, matchesReferenceImage(before));
+
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(overlayFinder, findsOneWidget);
+        final active = incoming.fullPageTurnController?.state;
+        expect(active, isA<ReaderFullPageChapterTurn>());
+        expect((active as ReaderFullPageChapterTurn).style, style);
+        // Shader snapshots finish on the raster thread outside the fake clock.
+        if (style.usesPageShader) {
+          for (
+            var frame = 0;
+            frame < 180 && overlayFinder.evaluate().isNotEmpty;
+            frame++
+          ) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+        }
+        await pumpReaderAndSettle(tester);
+        await turn;
+        expect(overlayFinder, findsNothing);
+        expect(
+          tester.widget<ReaderStatusBar>(status).chapterIndex,
+          oldIndex + direction,
+        );
+      }
+    });
+  }
+
+  testWidgets('跨章等待加载期间和新章首帧都保留完整旧页', (tester) async {
+    final next = Completer<String>();
+    await pumpFullPageReader(
+      tester,
+      style: ReaderPageTurnStyle.curl,
+      disableAnimations: true,
+      chapterLoader: (chapter) async =>
+          chapter.itemId == 'c-1' ? '第一章的末页。' : next.future,
+    );
+    final screen = find.byKey(screenKey);
+    final before = tester
+        .renderObject<RenderRepaintBoundary>(screen)
+        .toImageSync();
+    addTearDown(before.dispose);
+    final pager = find.byType(ReaderPagedView);
+    final turn = tester.state<ReaderPagedViewState>(pager).turnPage(1);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(pager, findsNothing);
+    await expectLater(screen, matchesReferenceImage(before));
+
+    next.complete('第二章的正文终于加载完成了。');
+    // Stop on the first frame that mounts the incoming pager.
+    await pumpUntilFound(tester, pager);
+    expect(tester.widget<ReaderPagedView>(pager).chapterTurn?.direction, 1);
+    await expectLater(screen, matchesReferenceImage(before));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.byType(ReaderPageCurl), findsOneWidget);
+    await pumpReaderAndSettle(tester);
+    await turn;
+    expect(overlayFinder, findsNothing);
+    expect(find.textContaining('第二章的正文终于加载完成了'), findsOneWidget);
+  });
+
+  testWidgets('跨章分片排版中刷新缓存后自动恢复并显示新正文', (tester) async {
+    final cache = MemoryChapterCache();
+    // Legacy plain-text caches trigger an illustration refresh after loading.
+    cache.content['full-page-turn-test'] = {
+      'c-2': List.filled(1800, '长章节正在分片排版，等待插图刷新。').join('\n'),
+    };
+    final refresh = Completer<String>();
+    var refreshing = false;
+    await pumpFullPageReader(
+      tester,
+      style: ReaderPageTurnStyle.curl,
+      disableAnimations: true,
+      preferences: const {'reader_neighbor_chapter_prefetch_count': 0},
+      chapterCache: cache,
+      chapterLoader: (chapter) async {
+        if (chapter.itemId == 'c-1') return '第一章的末页。';
+        refreshing = true;
+        return refresh.future;
+      },
+    );
+    final pager = find.byType(ReaderPagedView);
+    final turn = tester.state<ReaderPagedViewState>(pager).turnPage(1);
+    await pumpUntilFound(tester, overlayFinder);
+    expect(overlayFinder, findsOneWidget);
+    expect(pager, findsNothing);
+    expect(refreshing, isTrue);
+
+    refresh.complete('缓存刷新后的新正文。');
+    await pumpUntilFound(tester, pager);
+    expect(pager, findsOneWidget);
+    expect(tester.widget<ReaderPagedView>(pager).chapterTurn?.direction, 1);
+    await pumpReaderAndSettle(tester);
+    await turn;
+    expect(overlayFinder, findsNothing);
+    expect(find.textContaining('缓存刷新后的新正文'), findsOneWidget);
+  });
+
+  testWidgets('跨章等待时切换滚动，再切回分页不会重播旧章动画', (tester) async {
+    final next = Completer<String>();
+    await pumpFullPageReader(
+      tester,
+      style: ReaderPageTurnStyle.curl,
+      disableAnimations: true,
+      chapterLoader: (chapter) async =>
+          chapter.itemId == 'c-1' ? '第一章的末页。' : next.future,
+    );
+    final pager = find.byType(ReaderPagedView);
+    final turn = tester.state<ReaderPagedViewState>(pager).turnPage(1);
+    await tester.pump();
+    expect(pager, findsNothing);
+    await tester.tapAt(fullRect.center);
+    await pumpReaderAndSettle(tester);
+    await tester.tap(find.byKey(const ValueKey('reader-settings')));
+    await pumpReaderAndSettle(tester);
+    await openReaderSettingsCategory(tester, 'turn');
+    // The settings sheet batches changes before previewing them in the reader.
+    const previewDelay = Duration(milliseconds: 120);
+    await tester.tap(find.byKey(const ValueKey('reader-mode-scroll')));
+    await tester.pump(previewDelay);
+    // Give joined scrolling enough height to keep chapter 2 at the top.
+    next.complete('第二章的滚动正文。\n${'山中的回信。\n' * 60}');
+    await pumpReaderAndSettle(tester);
+    await turn;
+    expect(pager, findsNothing);
+    final status = find.byType(ReaderStatusBar);
+    expect(tester.widget<ReaderStatusBar>(status).chapterIndex, 1);
+    expect(find.textContaining('第二章的滚动正文'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('reader-turn-curl')));
+    await tester.pump(previewDelay);
+    await pumpUntilFound(tester, pager);
+    expect(pager, findsOneWidget);
+    expect(tester.widget<ReaderPagedView>(pager).chapterTurn, isNull);
+    expect(overlayFinder, findsNothing);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.byType(ReaderPageCurl), findsNothing);
+    await closeReaderSettingsSheet(tester);
+    await pumpReaderAndSettle(tester);
+    expect(tester.widget<ReaderStatusBar>(status).chapterIndex, 1);
+    expect(find.textContaining('第二章的滚动正文'), findsOneWidget);
+  });
+
+  for (final disabled in [false, true]) {
+    testWidgets('替换清空新章时移除旧页，停用后恢复新章（系统关闭动画 $disabled）', (tester) async {
+      const body = '这一章的正文会被清空。';
+      await pumpFullPageReader(
+        tester,
+        style: ReaderPageTurnStyle.curl,
+        disableAnimations: disabled,
+        chapterLoader: (chapter) async =>
+            chapter.itemId == 'c-1' ? '第一章的末页。' : body,
+        rules: const [
+          TextReplacementRule(id: 'empty', pattern: body, replacement: ''),
+        ],
+      );
+      final pager = find.byType(ReaderPagedView);
+      final turn = tester.state<ReaderPagedViewState>(pager).turnPage(1);
+      await completeReaderIo(tester, () => turn);
+      await pumpReaderAndSettle(tester);
+      expect(find.text('本章正文已被替换规则清空'), findsOneWidget);
+      expect(overlayFinder, findsNothing);
+      expect(find.textContaining('第一章的末页'), findsNothing);
+
+      await tester.tap(find.text('停用正文替换'));
+      await pumpReaderAndSettle(tester);
+      expect(tester.widget<ReaderPagedView>(pager).chapterTurn, isNull);
+      expect(find.textContaining(body), findsOneWidget);
+      expect(overlayFinder, findsNothing);
+    });
+  }
+
+  for (final (label, style, preferences) in [
+    ('无动画', ReaderPageTurnStyle.none, <String, Object>{}),
+    (
+      '立即翻页',
+      ReaderPageTurnStyle.curl,
+      <String, Object>{'reader_instant_swipe_turn': true},
+    ),
+    (
+      '墨水屏纸色',
+      ReaderPageTurnStyle.curl,
+      <String, Object>{'reader_theme_preset': 'eink'},
+    ),
+  ]) {
+    testWidgets('$label跨章首帧直接显示新页', (tester) async {
+      await pumpFullPageReader(
+        tester,
+        style: style,
+        paragraphsPerChapter: 2,
+        preferences: preferences,
+      );
+      final pager = tester.state<ReaderPagedViewState>(
+        find.byType(ReaderPagedView),
+      );
+      final turn = pager.turnPage(1);
+      await tester.pump();
+      expect(overlayFinder, findsNothing);
+      expect(
+        tester
+            .widget<ReaderStatusBar>(find.byType(ReaderStatusBar))
+            .chapterIndex,
+        1,
+      );
+      await pumpReaderAndSettle(tester);
+      await turn;
+      expect(overlayFinder, findsNothing);
+    });
+  }
 
   testWidgets('跨章仿真翻页时旧章与新章页眉/页脚整页一起卷动', (tester) async {
     await pumpFullPageReader(

@@ -866,10 +866,7 @@ extension _ReaderPageBuild on _ReaderPageState {
           final holdAfterLoad =
               !_loading &&
               pendingTurn != null &&
-              _preferences.pageTurnStyle != ReaderPageTurnStyle.none &&
-              !_preferences.instantSwipeTurn &&
-              !einkModeNotifier.value &&
-              !_reduceReaderMotion;
+              _pageTurnFor(preset).style != ReaderPageTurnStyle.none;
           if (!holdAfterLoad) return const SizedBox.shrink();
           final chrome =
               pendingTurn.chrome ??
