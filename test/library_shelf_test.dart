@@ -519,10 +519,11 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('移出书架免确认，撤销按原加入时间恢复', (tester) async {
+    Future<DateTime> removeBook(WidgetTester tester) async {
       await tester.runAsync(() async {
         await ShelfStore.instance.add(_item('a', title: '甲书'));
       });
+      final addedAt = ShelfStore.instance.records().single.addedAt;
       await pumpReaderWidget(tester, _app());
       await pumpReaderAndSettle(tester);
 
@@ -535,15 +536,18 @@ void main() {
         await tester.tap(find.byKey(const Key('shelf-remove-action')));
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
-      // SnackBar 入场只用短 pump 推进：pumpAndSettle 会快进 4s 计时把撤销条冲掉。
+      // 只推进入场动画，保留完整的撤销窗口。
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(ShelfStore.instance.records(), isEmpty);
-      final undo = find.byKey(const Key('shelf-undo-button'));
-      expect(undo, findsOneWidget);
+      expect(find.byKey(const Key('shelf-undo-button')), findsOneWidget);
+      return addedAt;
+    }
 
+    testWidgets('移出书架免确认，撤销按原加入时间恢复', (tester) async {
+      final addedAt = await removeBook(tester);
       await tester.runAsync(() async {
-        await tester.tap(undo);
+        await tester.tap(find.byKey(const Key('shelf-undo-button')));
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       for (var i = 0; i < 50 && ShelfStore.instance.records().isEmpty; i++) {
@@ -555,30 +559,50 @@ void main() {
       expect(ShelfStore.instance.records().map((record) => record.item.id), [
         'a',
       ]);
+      expect(ShelfStore.instance.records().single.addedAt, addedAt);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('移出书架的撤销条到时自动消失（issue #211）', (tester) async {
-      await tester.runAsync(() async {
-        await ShelfStore.instance.add(_item('a', title: '甲书'));
-      });
-      await pumpReaderWidget(tester, _app());
-      await pumpReaderAndSettle(tester);
-
-      await tester.longPress(find.byKey(const ValueKey('shelf-book-book:a')));
-      await pumpReaderAndSettle(tester);
-      await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('shelf-remove-action')));
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byKey(const Key('shelf-undo-button')), findsOneWidget);
-
+      await removeBook(tester);
       await tester.pump(const Duration(seconds: 4));
       await pumpReaderAndSettle(tester);
       expect(find.byKey(const Key('shelf-undo-button')), findsNothing);
       expect(find.textContaining('已移出'), findsNothing);
+      expect(ShelfStore.instance.records(), isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('移出书架开启无障碍导航时延长撤销时间，10 秒后提示自动消失', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await removeBook(tester);
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.byKey(const Key('shelf-undo-button')), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 6));
+      await pumpReaderAndSettle(tester);
+      expect(find.byKey(const Key('shelf-undo-button')), findsNothing);
+      expect(find.textContaining('已移出'), findsNothing);
+      expect(ShelfStore.instance.records(), isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('移出书架后可以立即关闭提示，不会撤销移除', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await removeBook(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.byIcon(Icons.close),
+        ),
+      );
+      await pumpReaderAndSettle(tester);
+      expect(find.byType(SnackBar), findsNothing);
       expect(ShelfStore.instance.records(), isEmpty);
       expect(tester.takeException(), isNull);
     });
