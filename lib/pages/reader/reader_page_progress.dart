@@ -74,6 +74,7 @@ extension _ReaderPageProgress on _ReaderPageState {
     // builder alone would leave an empty gap at the paragraph end.
     final bubblesVisible = _preferences.showParagraphBubbles;
     final reusable =
+        _layoutMode != null &&
         _chapterLayout?.spec == spec &&
         _layoutRulesMatchStores(_chapterLayout!) &&
         _layoutIdeasRevision == _ideasRevision &&
@@ -603,29 +604,22 @@ extension _ReaderPageProgress on _ReaderPageState {
   /// shows through. The chapter switch itself was already committed.
   void _onChapterTurnCompleted(ReaderChapterTurn turn) {
     if (!mounted || !identical(_chapterTurnRequest, turn)) return;
-    final pendingIdeas = _pendingTurnIdeas;
-    final pendingUnderlines = _pendingTurnUnderlines;
-    _pendingTurnIdeas = null;
-    _pendingTurnUnderlines = null;
-    _setState(() {
-      _chapterTurnRequest = null;
-      if (pendingIdeas != null) {
-        _ideas = pendingIdeas;
-        ++_ideasRevision;
-      }
-      if (pendingUnderlines != null) {
-        final underlinesChanged =
-            !setEquals(_underlines, pendingUnderlines.ids) ||
-            !mapEquals(
-              _paragraphUnderlineColors,
-              pendingUnderlines.paragraphColors,
-            );
-        _underlines = pendingUnderlines.ids;
-        _paragraphUnderlineColors = pendingUnderlines.paragraphColors;
-        _rangeUnderlines = pendingUnderlines.ranges;
-        if (underlinesChanged) ++_underlineRevision;
-      }
-    });
+    _setState(() => _chapterTurnRequest = null);
+  }
+
+  // The pager drains accepted taps after completing the chapter animation.
+  // Let it commit their anchors before replacing its layout. Observe frames
+  // driven by the pager itself, without pumping frames during a held gesture.
+  Future<void> _waitForPageTurns(int generation) async {
+    while (mounted &&
+        generation == _loadGeneration &&
+        _paged &&
+        (_chapterTurnRequest != null ||
+            (_pagedKey.currentState?.isTurning ?? false))) {
+      final frame = Completer<void>();
+      WidgetsBinding.instance.addPostFrameCallback((_) => frame.complete());
+      await frame.future;
+    }
   }
 
   Future<void> _maybeAiPrefetch() async {

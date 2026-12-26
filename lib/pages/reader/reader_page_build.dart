@@ -781,6 +781,23 @@ extension _ReaderPageBuild on _ReaderPageState {
     );
   }
 
+  EdgeInsets get _readerSafeMinimum => EdgeInsets.only(
+    bottom: isMediaDesktop && !DesktopPlatform.isMiniWindow && _desktopDockFixed
+        ? 48
+        : 0,
+  );
+
+  // The live reader filters the paper and text, leaving the header, footer
+  // and controls unchanged. Use the same layers for moving sheets.
+  Widget _filterPagePaper(Widget child) => ImageFiltered(
+    imageFilter: _readerWhitePointFilter(_preferences.negativeBrightness),
+    enabled: _preferences.negativeBrightness > 0,
+    child: child,
+  );
+
+  Widget _filteredReadingBackground(BuildContext context) =>
+      _filterPagePaper(_buildReadingBackground(context));
+
   Widget _buildFullPageSheet(
     BuildContext context,
     ReaderThemePreset preset, {
@@ -820,10 +837,17 @@ extension _ReaderPageBuild on _ReaderPageState {
         ? null
         : footer ?? playerPlaceholder;
     final sheetContent = SafeArea(
+      minimum: _readerSafeMinimum,
       child: Column(
         children: [
           ?header,
-          Expanded(child: body),
+          Expanded(
+            child: _preferences.negativeBrightness > 0
+                ? _filterPagePaper(
+                    ColoredBox(color: _contentBackgroundColor, child: body),
+                  )
+                : body,
+          ),
           ?effectiveFooter,
         ],
       ),
@@ -832,7 +856,7 @@ extension _ReaderPageBuild on _ReaderPageState {
     return Stack(
       fit: StackFit.expand,
       children: [
-        Positioned.fill(child: _buildReadingBackground(context)),
+        Positioned.fill(child: _filteredReadingBackground(context)),
         sheetContent,
       ],
     );
@@ -841,14 +865,7 @@ extension _ReaderPageBuild on _ReaderPageState {
   Widget _wrapFullPageTurnSurface(Widget child) => ClipRect(
     key: const ValueKey('reader-full-page-turn-overlay'),
     child: ExcludeSemantics(
-      child: ReaderIllustrationBookScope(
-        bookId: widget.bookId,
-        child: ImageFiltered(
-          imageFilter: _readerWhitePointFilter(_preferences.negativeBrightness),
-          enabled: _preferences.negativeBrightness > 0,
-          child: child,
-        ),
-      ),
+      child: ReaderIllustrationBookScope(bookId: widget.bookId, child: child),
     ),
   );
 
@@ -860,9 +877,9 @@ extension _ReaderPageBuild on _ReaderPageState {
     final preserveBackdrop =
         _contentBackgroundColor.a < 1 ||
         _displayPreferences.effectiveBackgroundColor.a < 1;
-    final paperColor = Color.alphaBlend(
-      _effectiveBackgroundColor,
-      preset.backgroundColor,
+    final paperColor = _readerTurnPaperColor(
+      Color.alphaBlend(_effectiveBackgroundColor, preset.backgroundColor),
+      _preferences.negativeBrightness,
     );
     return ListenableBuilder(
       listenable: _fullPageTurnController,
@@ -878,10 +895,7 @@ extension _ReaderPageBuild on _ReaderPageState {
           final holdAfterLoad =
               !_loading &&
               pendingTurn != null &&
-              _preferences.pageTurnStyle != ReaderPageTurnStyle.none &&
-              !_preferences.instantSwipeTurn &&
-              !einkModeNotifier.value &&
-              !_reduceReaderMotion;
+              _pageTurnFor(preset).style != ReaderPageTurnStyle.none;
           if (!holdAfterLoad) return const SizedBox.shrink();
           final chrome =
               pendingTurn.chrome ??
@@ -996,7 +1010,7 @@ extension _ReaderPageBuild on _ReaderPageState {
             );
             final fixedBackground = cover
                 ? null
-                : RepaintBoundary(child: _buildReadingBackground(context));
+                : RepaintBoundary(child: _filteredReadingBackground(context));
             return _wrapFullPageTurnSurface(
               ValueListenableBuilder<double>(
                 valueListenable: state.fraction,
@@ -1088,7 +1102,7 @@ extension _ReaderPageBuild on _ReaderPageState {
             }
             final cover = state.style == ReaderPageTurnStyle.cover;
             final fixedBackground = slide
-                ? RepaintBoundary(child: _buildReadingBackground(context))
+                ? RepaintBoundary(child: _filteredReadingBackground(context))
                 : null;
             return _wrapFullPageTurnSurface(
               AnimatedBuilder(
@@ -1158,19 +1172,9 @@ extension _ReaderPageBuild on _ReaderPageState {
                   key: _readingBackgroundKey,
                   fit: StackFit.expand,
                   children: [
-                    Positioned.fill(
-                      child: ImageFiltered(
-                        imageFilter: _readerWhitePointFilter(
-                          _preferences.negativeBrightness,
-                        ),
-                        enabled: _preferences.negativeBrightness > 0,
-                        child: _buildReadingBackground(context),
-                      ),
-                    ),
+                    Positioned.fill(child: _filteredReadingBackground(context)),
                     SafeArea(
-                      minimum: EdgeInsets.only(
-                        bottom: desktop && _desktopDockFixed ? 48 : 0,
-                      ),
+                      minimum: _readerSafeMinimum,
                       child: Column(
                         children: [
                           ?_buildReaderHeader(
@@ -1981,6 +1985,27 @@ class _ReaderBackgroundCrop extends FlowDelegate {
 
   @override
   bool shouldRepaint(_ReaderBackgroundCrop oldDelegate) => true;
+}
+
+// The curl's reverse side and the shader use a solid color, outside the
+// filtered sheets. Apply the same linear-light scaling to those RGB values.
+Color _readerTurnPaperColor(Color paper, double negativeBrightness) {
+  if (negativeBrightness <= 0) return paper;
+  double dim(double channel) {
+    final linear = channel <= .04045
+        ? channel / 12.92
+        : math.pow((channel + .055) / 1.055, 2.4).toDouble();
+    final scaled = linear * (1 - negativeBrightness);
+    return scaled <= .0031308
+        ? scaled * 12.92
+        : 1.055 * math.pow(scaled, 1 / 2.4) - .055;
+  }
+
+  return paper.withValues(
+    red: dim(paper.r),
+    green: dim(paper.g),
+    blue: dim(paper.b),
+  );
 }
 
 double? _readerWhitePointFilterInput;

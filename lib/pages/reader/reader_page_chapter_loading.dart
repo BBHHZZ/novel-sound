@@ -28,6 +28,15 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
   String get _displayChapterTitle =>
       _currentEpubEntry?.label ?? _replacement?.displayTitle ?? _chapter.title;
 
+  void _applyChapterReplacement(TextReplacementResult result) {
+    _replacement = result;
+    // An empty body shows the recovery actions instead of mounting a pager.
+    // No animation callback will arrive to release the outgoing page.
+    if (_chapterTurnRequest != null && result.bodyIsEmpty(_chapter.title)) {
+      _chapterTurnRequest = null;
+    }
+  }
+
   /// 阅读器当前生效的自定义替换快照：受本书「使用替换规则」开关控制。
   TextReplacementSnapshot get _effectiveReplacementSnapshot {
     final storedSnapshot = _replacementStore.snapshot;
@@ -534,7 +543,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
         ? (_savedPosition?['textOffset'] as int?) ?? beforeAnchor
         : _aiAnchorOffset();
     _setState(() {
-      _replacement = result;
+      _applyChapterReplacement(result);
       _chapterLayout = null;
       _layoutDisplayRevision = _aiRevision;
       _savedPosition = <String, dynamic>{
@@ -628,8 +637,6 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       _requestedStartAtEnd = startAtEnd;
       _sessionActive = false;
       _chapterTurnRequest = chapterTurn;
-      _pendingTurnIdeas = null;
-      _pendingTurnUnderlines = null;
       // Keep sliced work that still belongs to a neighbour of the chapter we
       // are moving to; only drop what can no longer be used.
       _prunePrebuildForCurrentChapter();
@@ -671,7 +678,8 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       if (latestText != null && latestText != text) {
         await _load(
           startAtEnd: startAtEnd,
-          chapterTurn: chapterTurn,
+          // A switch to scrolling may have cancelled the original turn.
+          chapterTurn: _chapterTurnRequest,
           restorePosition: restorePosition,
         );
         return;
@@ -691,7 +699,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
           ? cachedUnderlines
           : null;
       _setState(() {
-        _replacement = replacement;
+        _applyChapterReplacement(replacement);
         _content = text;
         _chapterContent = content;
         _savedPosition = saved;
@@ -720,15 +728,16 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
         _showMessage('本章替换失败，已显示原文：${replacement.error}');
       }
       unawaited(_prefetchAround(_index));
-      if (_paragraphCommentsEnabled) {
-        unawaited(_loadIdeas(chapter, generation));
-      }
-      unawaited(_loadUnderlines());
+      // Register the cache upgrade before ideas can request the same chapter.
       if (!loaded.fetched && content.needsRefresh()) {
         unawaited(
           _refreshCachedChapterWithImages(chapter, content, generation),
         );
       }
+      if (_paragraphCommentsEnabled) {
+        unawaited(_loadIdeas(chapter, generation));
+      }
+      unawaited(_loadUnderlines());
     } catch (e) {
       if (!mounted || generation != _loadGeneration) return;
       _stopAutoTurn();
@@ -1193,6 +1202,9 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
     final loadGeneration = _loadGeneration;
     final replacement =
         preparedReplacement ?? await _replaceContent(content, chapter.title);
+    // An initial, sliced layout can be superseded immediately. Once the
+    // pager is visible, swapping it mid-turn would replay the outgoing page.
+    if (_chapterLayout != null) await _waitForPageTurns(loadGeneration);
     if (!mounted ||
         _editedChapterText(chapter.itemId) != null ||
         generation != _replacementGeneration ||
@@ -1224,9 +1236,11 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       }
       _content = text;
       _chapterContent = content;
-      _replacement = replacement;
+      _applyChapterReplacement(replacement);
       _selection = null;
-      _chapterLayout = null;
+      // Keep the last committed page visible until the refreshed layout is
+      // ready. A null layout mode prevents reusing its measurements.
+      if (!_paged) _chapterLayout = null;
       _layoutMode = null;
       _needsRestore = true;
       _progressReady = false;
@@ -1681,8 +1695,10 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
     }
     final job = _foregroundLayoutJob;
     if (job == null) return;
+    // The outgoing page can hide the build that invalidated this job. Rebuild
+    // once the job is released so the new content can start its own layout.
     if (!_foregroundJobStillValid(job)) {
-      _foregroundLayoutJob = null;
+      _setState(() => _foregroundLayoutJob = null);
       return;
     }
     final watch = Stopwatch()..start();
@@ -1694,7 +1710,7 @@ extension _ReaderPageChapterLoading on _ReaderPageState {
       return;
     }
     if (!_foregroundJobStillValid(job)) {
-      _foregroundLayoutJob = null;
+      _setState(() => _foregroundLayoutJob = null);
       return;
     }
     _foregroundLayoutJob = null;
